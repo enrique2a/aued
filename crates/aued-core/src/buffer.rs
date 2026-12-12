@@ -194,7 +194,7 @@ impl Buffer {
             return;
         }
         let at = self.cursor;
-        self.rope.insert(at, text);
+        self.rope_insert(at, text);
         self.cursor = at + text.chars().count();
         let single = single_char(text);
         if let (Some(c), true) = (single, self.group_open) {
@@ -295,10 +295,32 @@ impl Buffer {
         self.group_open = single.is_some();
     }
 
+    /// Inserts into the text, keeping the mark on the same character: an
+    /// insert before the mark pushes it forward, one at or after it
+    /// doesn't move it. All text insertions go through here.
+    fn rope_insert(&mut self, at: usize, text: &str) {
+        self.rope.insert(at, text);
+        if let Some(mark) = self.mark.as_mut() {
+            if at < *mark {
+                *mark += text.chars().count();
+            }
+        }
+    }
+
+    /// Removes `start..end` from the text and returns it, keeping the mark
+    /// on the same character: a removal before the mark pulls it back, and
+    /// one that contains the mark moves it to `start`. All text removals
+    /// go through here.
     fn remove_range(&mut self, start: usize, end: usize) -> String {
         let removed = self.rope.slice(start..end).to_string();
         self.rope.remove(start..end);
-        self.clamp_mark();
+        if let Some(mark) = self.mark.as_mut() {
+            if *mark >= end {
+                *mark -= end - start;
+            } else if *mark > start {
+                *mark = start;
+            }
+        }
         removed
     }
 
@@ -319,14 +341,6 @@ impl Buffer {
     fn move_to(&mut self, pos: usize) {
         self.cursor = pos;
         self.group_open = false;
-    }
-
-    /// Keeps the mark inside the text after an edit shortened it.
-    fn clamp_mark(&mut self) {
-        let len = self.rope.len_chars();
-        if let Some(mark) = self.mark.as_mut() {
-            *mark = (*mark).min(len);
-        }
     }
 
     pub fn move_left(&mut self, count: usize) {
@@ -506,7 +520,7 @@ impl Buffer {
             return false;
         }
         let old_text = self.remove_range(start, end);
-        self.rope.insert(start, replacement);
+        self.rope_insert(start, replacement);
         self.cursor = start + replacement.chars().count();
         self.push_edit(Edit::Replace {
             at: start,
@@ -525,7 +539,7 @@ impl Buffer {
         match &edit {
             Edit::Insert { at, text } => {
                 let len = text.chars().count();
-                self.rope.remove(*at..*at + len);
+                self.remove_range(*at, *at + len);
                 self.cursor = *at;
             }
             Edit::Delete {
@@ -533,7 +547,7 @@ impl Buffer {
                 text,
                 cursor_before,
             } => {
-                self.rope.insert(*at, text);
+                self.rope_insert(*at, text);
                 self.cursor = *cursor_before;
             }
             Edit::Replace {
@@ -542,14 +556,13 @@ impl Buffer {
                 new_text,
             } => {
                 let new_len = new_text.chars().count();
-                self.rope.remove(*at..*at + new_len);
-                self.rope.insert(*at, old_text);
+                self.remove_range(*at, *at + new_len);
+                self.rope_insert(*at, old_text);
                 self.cursor = *at + old_text.chars().count();
             }
         }
         self.redo_stack.push(edit);
         self.group_open = false;
-        self.clamp_mark();
         true
     }
 
@@ -561,12 +574,12 @@ impl Buffer {
         };
         match &edit {
             Edit::Insert { at, text } => {
-                self.rope.insert(*at, text);
+                self.rope_insert(*at, text);
                 self.cursor = *at + text.chars().count();
             }
             Edit::Delete { at, text, .. } => {
                 let len = text.chars().count();
-                self.rope.remove(*at..*at + len);
+                self.remove_range(*at, *at + len);
                 self.cursor = *at;
             }
             Edit::Replace {
@@ -575,14 +588,13 @@ impl Buffer {
                 new_text,
             } => {
                 let old_len = old_text.chars().count();
-                self.rope.remove(*at..*at + old_len);
-                self.rope.insert(*at, new_text);
+                self.remove_range(*at, *at + old_len);
+                self.rope_insert(*at, new_text);
                 self.cursor = *at + new_text.chars().count();
             }
         }
         self.undo_stack.push(edit);
         self.group_open = false;
-        self.clamp_mark();
         true
     }
 }
@@ -1112,6 +1124,117 @@ mod tests {
         buf.delete_forward(3);
         assert_eq!(buf.mark(), Some(0));
         assert_eq!(buf.selected_text(), Some(String::new()));
+    }
+
+    /// Puts the mark at `mark` and the cursor at `cursor`.
+    fn mark_at(buf: &mut Buffer, mark: usize, cursor: usize) {
+        buf.set_cursor(mark);
+        buf.toggle_mark();
+        buf.set_cursor(cursor);
+    }
+
+    #[test]
+    fn typing_before_the_mark_keeps_the_same_selection() {
+        let mut buf = Buffer::new();
+        buf.insert("uno dos 你好");
+        mark_at(&mut buf, 4, 12);
+        assert_eq!(buf.selected_text().as_deref(), Some("dos 你好"));
+
+        buf.set_cursor(0);
+        type_str(&mut buf, "¡ñ🙂");
+        assert_eq!(buf.mark(), Some(7));
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("dos 你好"));
+    }
+
+    #[test]
+    fn pasting_before_the_mark_keeps_the_same_selection() {
+        let mut buf = Buffer::new();
+        buf.insert("abc def");
+        mark_at(&mut buf, 4, 7);
+        buf.set_cursor(0);
+        buf.insert("pegado ");
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("def"));
+    }
+
+    #[test]
+    fn typing_at_or_after_the_mark_does_not_move_it() {
+        let mut buf = Buffer::new();
+        buf.insert("abc");
+        mark_at(&mut buf, 1, 1);
+        type_str(&mut buf, "xy");
+        assert_eq!(buf.mark(), Some(1));
+        assert_eq!(buf.selected_text().as_deref(), Some("xy"));
+    }
+
+    #[test]
+    fn deleting_before_the_mark_pulls_it_back() {
+        let mut buf = Buffer::new();
+        buf.insert("añadir texto");
+        mark_at(&mut buf, 7, 12);
+        buf.set_cursor(3);
+        buf.delete_backward(3);
+        assert_eq!(buf.mark(), Some(4));
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("texto"));
+    }
+
+    #[test]
+    fn deleting_a_range_containing_the_mark_moves_it_to_the_start() {
+        let mut buf = Buffer::new();
+        buf.insert("0123456789");
+        mark_at(&mut buf, 5, 5);
+        buf.set_cursor(3);
+        buf.delete_forward(4);
+        assert_eq!(buf.text(), "012789");
+        assert_eq!(buf.mark(), Some(3));
+    }
+
+    #[test]
+    fn replacing_before_the_mark_shifts_it_by_the_length_change() {
+        let mut buf = Buffer::new();
+        buf.insert("ab cd ef");
+        mark_at(&mut buf, 6, 8);
+        assert!(buf.replace_range(0, 2, "你好世界"));
+        assert_eq!(buf.mark(), Some(8));
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("ef"));
+    }
+
+    #[test]
+    fn undo_and_redo_before_the_mark_keep_the_same_selection() {
+        let mut buf = Buffer::new();
+        buf.insert("uno dos");
+        mark_at(&mut buf, 4, 7);
+        buf.set_cursor(0);
+        buf.insert("cero ");
+        assert_eq!(buf.mark(), Some(9));
+
+        assert!(buf.undo(), "undo the paste before the mark");
+        assert_eq!(buf.mark(), Some(4));
+        assert!(buf.redo());
+        assert_eq!(buf.mark(), Some(9));
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("dos"));
+    }
+
+    #[test]
+    fn undo_that_removes_the_text_up_to_the_mark_leaves_it_there() {
+        // Once the text before the mark is gone, nothing records which side
+        // of a later insert the mark was on, so redo inserting exactly at
+        // the mark follows the usual rule and leaves the mark in place.
+        let mut buf = Buffer::new();
+        buf.insert("fin");
+        buf.set_cursor(0);
+        buf.insert("inicio ");
+        mark_at(&mut buf, 7, 10);
+        assert!(buf.undo());
+        assert_eq!(buf.mark(), Some(0));
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("fin"));
+        assert!(buf.redo());
+        assert_eq!(buf.mark(), Some(0));
     }
 
     #[test]
