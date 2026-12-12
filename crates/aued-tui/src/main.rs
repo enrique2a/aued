@@ -21,7 +21,7 @@ Arrows          Move cursor
 Home / End      Start / end of line
 Ctrl+Home / End Start / end of document
 Alt+M           Middle of line
-F8              Mark start / cancel mark
+F8 / Ctrl+K     Mark start / cancel mark
 Ctrl+C          Copy from mark to cursor, clears the mark
 Ctrl+V          Paste
 Alt+W           Copy current/next word
@@ -273,7 +273,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     format!("{status}{readonly_tag}")
                 }
             } else if buffer.mark().is_some() {
-                format!("-- MARK --  Ctrl+C copy  F8 cancel{readonly_tag}  F10/Ctrl+H help")
+                format!("-- MARK --  Ctrl+C copy  F8/Ctrl+K cancel{readonly_tag}  F10/Ctrl+H help")
             } else {
                 let suffix = format!("{dirty_marker}{readonly_tag}  F10/Ctrl+H help");
                 let available = (status_area.width as usize)
@@ -378,7 +378,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                         };
                         clipboard = text;
                     } else {
-                        status = "Nothing marked (press F8 to mark)".to_string();
+                        status = "Nothing marked (press F8/Ctrl+K to mark)".to_string();
                     }
                 }
                 'v' | 'V' if read_only => {
@@ -397,6 +397,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     };
                 }
                 'h' | 'H' => help_visible = true,
+                'k' | 'K' => buffer.toggle_mark(),
                 _ => {}
             },
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
