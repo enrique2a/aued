@@ -28,6 +28,7 @@ pub struct Buffer {
     path: Option<PathBuf>,
     dirty: bool,
     cursor: usize,
+    mark: Option<usize>,
     undo_stack: Vec<Edit>,
     redo_stack: Vec<Edit>,
 }
@@ -40,6 +41,7 @@ impl Buffer {
             path: None,
             dirty: false,
             cursor: 0,
+            mark: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         }
@@ -54,6 +56,7 @@ impl Buffer {
             path: Some(path.to_path_buf()),
             dirty: false,
             cursor: 0,
+            mark: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
         })
@@ -120,6 +123,11 @@ impl Buffer {
 
     pub fn len_lines(&self) -> usize {
         self.rope.len_lines()
+    }
+
+    /// The char index where `line` starts.
+    pub fn line_start_char(&self, line: usize) -> usize {
+        self.rope.line_to_char(line)
     }
 
     /// The content of `line`, excluding its line terminator (`\n` or
@@ -270,6 +278,85 @@ impl Buffer {
     pub fn goto_line(&mut self, line: usize) {
         let line = line.min(self.rope.len_lines().saturating_sub(1));
         self.cursor = self.rope.line_to_char(line);
+    }
+
+    /// The mark position set by [`Buffer::toggle_mark`], if any.
+    pub fn mark(&self) -> Option<usize> {
+        self.mark
+    }
+
+    /// Sets the mark at the cursor, or clears it if already set.
+    pub fn toggle_mark(&mut self) {
+        self.mark = if self.mark.is_some() {
+            None
+        } else {
+            Some(self.cursor)
+        };
+    }
+
+    pub fn clear_mark(&mut self) {
+        self.mark = None;
+    }
+
+    /// The char range between the mark and the cursor, sorted. `None` if
+    /// no mark is set.
+    pub fn selection_range(&self) -> Option<(usize, usize)> {
+        self.mark.map(|m| (m.min(self.cursor), m.max(self.cursor)))
+    }
+
+    /// The text between the mark and the cursor. `None` if no mark is set.
+    pub fn selected_text(&self) -> Option<String> {
+        self.selection_range()
+            .map(|(start, end)| self.rope.slice(start..end).to_string())
+    }
+
+    /// The word at (or, if the cursor sits on whitespace/punctuation, the
+    /// next word after) the cursor. Word chars are Unicode alphanumerics
+    /// plus `_`, so this works for Chinese text too. Doesn't move the
+    /// cursor. `None` if there's no word to find.
+    pub fn copy_word(&self) -> Option<String> {
+        fn is_word_char(c: char) -> bool {
+            c.is_alphanumeric() || c == '_'
+        }
+
+        let len = self.rope.len_chars();
+        let mut start = self.cursor;
+        if start >= len {
+            return None;
+        }
+        if is_word_char(self.rope.char(start)) {
+            while start > 0 && is_word_char(self.rope.char(start - 1)) {
+                start -= 1;
+            }
+        } else {
+            while start < len && !is_word_char(self.rope.char(start)) {
+                start += 1;
+            }
+            if start >= len {
+                return None;
+            }
+        }
+        let mut end = start;
+        while end < len && is_word_char(self.rope.char(end)) {
+            end += 1;
+        }
+        Some(self.rope.slice(start..end).to_string())
+    }
+
+    /// The text of the line `offset` lines away from the cursor's current
+    /// line (0 = current, -1 = previous, 1 = next), including its trailing
+    /// `\n`. Doesn't move the cursor. `None` if `offset` goes out of range.
+    pub fn copy_line(&self, offset: i32) -> Option<String> {
+        let (line, _) = self.cursor_line_col();
+        let target = line as i32 + offset;
+        if target < 0 {
+            return None;
+        }
+        let target = target as usize;
+        if target >= self.rope.len_lines() {
+            return None;
+        }
+        Some(format!("{}\n", self.line_text(target)))
     }
 
     /// Reverts the last edit. Returns `false` if there was nothing to undo.
@@ -504,6 +591,74 @@ mod tests {
         assert_eq!(buf.cursor_line_col(), (1, 0));
         buf.goto_line(100); // clamp to the last line
         assert_eq!(buf.cursor_line_col(), (2, 0));
+    }
+
+    #[test]
+    fn mark_and_selection() {
+        let mut buf = Buffer::new();
+        buf.insert("café 你好 end");
+        assert_eq!(buf.mark(), None);
+        assert_eq!(buf.selected_text(), None);
+
+        buf.goto_line(0);
+        buf.move_right(5); // after "café "
+        buf.toggle_mark();
+        assert_eq!(buf.mark(), Some(5));
+
+        buf.move_right(2); // over "你好"
+        assert_eq!(buf.selection_range(), Some((5, 7)));
+        assert_eq!(buf.selected_text(), Some("你好".to_string()));
+
+        buf.toggle_mark(); // cancel
+        assert_eq!(buf.mark(), None);
+        assert_eq!(buf.selected_text(), None);
+    }
+
+    #[test]
+    fn selection_range_is_sorted_regardless_of_direction() {
+        let mut buf = Buffer::new();
+        buf.insert("abcdef");
+        buf.move_left(2); // cursor at 4
+        buf.toggle_mark(); // mark at 4
+        buf.move_left(3); // cursor at 1, before the mark
+        assert_eq!(buf.selection_range(), Some((1, 4)));
+        assert_eq!(buf.selected_text(), Some("bcd".to_string()));
+    }
+
+    #[test]
+    fn copy_word_on_or_before_a_word() {
+        let mut buf = Buffer::new();
+        buf.insert("foo 你好吗 bar");
+
+        buf.goto_line(0);
+        buf.move_right(1); // inside "foo"
+        assert_eq!(buf.copy_word(), Some("foo".to_string()));
+
+        buf.move_right(2); // on the space after "foo"
+        assert_eq!(buf.copy_word(), Some("你好吗".to_string()));
+        assert_eq!(buf.cursor(), 3); // copy_word never moves the cursor
+    }
+
+    #[test]
+    fn copy_word_at_end_of_document_is_none() {
+        let mut buf = Buffer::new();
+        buf.insert("foo   ");
+        assert_eq!(buf.copy_word(), None); // trailing whitespace, nothing after it
+    }
+
+    #[test]
+    fn copy_line_current_previous_and_next() {
+        let mut buf = Buffer::new();
+        buf.insert("a\n你好\nz");
+        buf.goto_line(1);
+
+        assert_eq!(buf.copy_line(0), Some("你好\n".to_string()));
+        assert_eq!(buf.copy_line(-1), Some("a\n".to_string()));
+        assert_eq!(buf.copy_line(1), Some("z\n".to_string()));
+        assert_eq!(buf.copy_line(-2), None);
+        assert_eq!(buf.copy_line(2), None);
+
+        assert_eq!(buf.cursor_line_col(), (1, 0)); // copy_line didn't move the cursor
     }
 
     #[test]

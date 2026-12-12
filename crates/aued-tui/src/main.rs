@@ -1,12 +1,34 @@
 use std::env;
-use std::io;
+use std::io::{self, Write};
 use std::path::Path;
 
 use aued_core::Buffer;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+};
+use crossterm::execute;
 use ratatui::layout::{Constraint, Layout};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
+
+const HELP_TEXT: &str = "\
+Ctrl+S          Save
+Ctrl+Q          Quit (asks if there are unsaved changes)
+Ctrl+G          Go to line
+Arrows          Move cursor
+Home / End      Start / end of line
+Ctrl+Home / End Start / end of document
+Alt+M           Middle of line
+F8              Mark start / cancel mark
+Ctrl+C          Copy from mark to cursor, clears the mark
+Ctrl+V          Paste
+Alt+W           Copy current/next word
+Alt+L           Copy current line
+Alt+Up / Down   Copy previous / next line
+
+F10 or Esc to close this help";
 
 fn main() -> io::Result<()> {
     let mut args = env::args();
@@ -23,7 +45,9 @@ fn main() -> io::Result<()> {
     };
 
     let mut terminal = ratatui::try_init()?;
+    execute!(io::stdout(), EnableBracketedPaste)?;
     let result = run(&mut terminal, &mut buffer);
+    let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::try_restore()?;
     result
 }
@@ -42,10 +66,123 @@ fn wrap_chars(text: &str, width: usize) -> Vec<String> {
         .collect()
 }
 
+const BASE64_ALPHABET: &[u8; 64] =
+    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+/// Standard base64 encoding (with `=` padding), used for OSC 52.
+fn base64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = chunk.get(1).copied().unwrap_or(0);
+        let b2 = chunk.get(2).copied().unwrap_or(0);
+        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        out.push(BASE64_ALPHABET[(n >> 18 & 0x3F) as usize] as char);
+        out.push(BASE64_ALPHABET[(n >> 12 & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            BASE64_ALPHABET[(n >> 6 & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            BASE64_ALPHABET[(n & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// Pushes `text` to the system clipboard via OSC 52, which terminals that
+/// support it (and SSH clients that forward it) apply on the user's local
+/// machine even when aued is running on a remote host.
+fn write_osc52(text: &str) -> io::Result<()> {
+    let encoded = base64_encode(text.as_bytes());
+    let mut stdout = io::stdout();
+    write!(stdout, "\x1b]52;c;{encoded}\x07")?;
+    stdout.flush()
+}
+
+/// One visual (post-wrap) row: its line-number label (only on a line's
+/// first row), its text, and the absolute char offset `text` starts at.
+struct VisualRow {
+    label: Option<usize>,
+    text: String,
+    abs_start: usize,
+}
+
+fn build_visual_rows(buffer: &Buffer, content_width: usize) -> (Vec<usize>, Vec<VisualRow>) {
+    let total_lines = buffer.len_lines();
+    let mut line_start_row = Vec::with_capacity(total_lines);
+    let mut rows = Vec::new();
+    for line_idx in 0..total_lines {
+        line_start_row.push(rows.len());
+        let text = buffer.line_text(line_idx);
+        let line_abs_start = buffer.line_start_char(line_idx);
+        for (i, chunk) in wrap_chars(&text, content_width).into_iter().enumerate() {
+            rows.push(VisualRow {
+                label: if i == 0 { Some(line_idx + 1) } else { None },
+                abs_start: line_abs_start + i * content_width,
+                text: chunk,
+            });
+        }
+    }
+    (line_start_row, rows)
+}
+
+/// Renders one visual row as gutter + content, splitting the content into
+/// styled spans where it overlaps `selection` (an absolute char range).
+fn render_row(
+    row: &VisualRow,
+    gutter_width: usize,
+    selection: Option<(usize, usize)>,
+) -> Line<'static> {
+    let number = match row.label {
+        Some(n) => format!("{n:>gutter_width$}"),
+        None => " ".repeat(gutter_width),
+    };
+    let mut spans = vec![Span::raw(format!("{number} "))];
+
+    let Some((sel_start, sel_end)) = selection else {
+        spans.push(Span::raw(row.text.clone()));
+        return Line::from(spans);
+    };
+
+    let mut run = String::new();
+    let mut run_highlighted = false;
+    let mut started = false;
+    for (i, ch) in row.text.chars().enumerate() {
+        let highlighted = {
+            let abs = row.abs_start + i;
+            abs >= sel_start && abs < sel_end
+        };
+        if started && highlighted != run_highlighted {
+            spans.push(make_span(std::mem::take(&mut run), run_highlighted));
+        }
+        run_highlighted = highlighted;
+        started = true;
+        run.push(ch);
+    }
+    if !run.is_empty() {
+        spans.push(make_span(run, run_highlighted));
+    }
+    Line::from(spans)
+}
+
+fn make_span(text: String, highlighted: bool) -> Span<'static> {
+    if highlighted {
+        Span::styled(text, Style::new().add_modifier(Modifier::REVERSED))
+    } else {
+        Span::raw(text)
+    }
+}
+
 fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
     let mut status = String::new();
     let mut confirm_quit = false;
     let mut goto_input: Option<String> = None;
+    let mut help_visible = false;
+    let mut clipboard = String::new();
     let mut scroll: u16 = 0;
 
     loop {
@@ -55,25 +192,18 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
             let text_area = chunks[0];
             let status_area = chunks[1];
 
-            let total_lines = buffer.len_lines();
-            let gutter_width = total_lines.to_string().len().max(1);
+            if help_visible {
+                frame.render_widget(Paragraph::new(HELP_TEXT), text_area);
+                frame.render_widget(Paragraph::new("F10 or Esc to close"), status_area);
+                return;
+            }
+
+            let gutter_width = buffer.len_lines().to_string().len().max(1);
             let content_width = (text_area.width as usize)
                 .saturating_sub(gutter_width + 1)
                 .max(1);
 
-            // Wrap every line and remember where each one's visual rows
-            // start, so the cursor's logical (line, col) can be mapped to
-            // a visual row/col below.
-            let mut line_start_row = Vec::with_capacity(total_lines);
-            let mut visual_rows: Vec<(Option<usize>, String)> = Vec::new();
-            for line_idx in 0..total_lines {
-                line_start_row.push(visual_rows.len());
-                let text = buffer.line_text(line_idx);
-                for (i, chunk) in wrap_chars(&text, content_width).into_iter().enumerate() {
-                    let label = if i == 0 { Some(line_idx + 1) } else { None };
-                    visual_rows.push((label, chunk));
-                }
-            }
+            let (line_start_row, visual_rows) = build_visual_rows(buffer, content_width);
 
             let (cur_line, cur_col) = buffer.cursor_line_col();
             let line_rows = line_start_row
@@ -94,20 +224,14 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
                 }
             }
 
-            let visible_text = visual_rows
+            let selection = buffer.selection_range();
+            let lines: Vec<Line> = visual_rows
                 .iter()
                 .skip(scroll as usize)
                 .take(height)
-                .map(|(label, content)| {
-                    let number = match label {
-                        Some(n) => format!("{n:>gutter_width$}"),
-                        None => " ".repeat(gutter_width),
-                    };
-                    format!("{number} {content}")
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            frame.render_widget(Paragraph::new(visible_text), text_area);
+                .map(|row| render_row(row, gutter_width, selection))
+                .collect();
+            frame.render_widget(Paragraph::new(lines), text_area);
 
             let path_display = buffer
                 .path()
@@ -120,8 +244,10 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
                 format!("Go to line: {input}")
             } else if !status.is_empty() {
                 status.clone()
+            } else if buffer.mark().is_some() {
+                "-- MARK --  Ctrl+C copy  F8 cancel  F10 help".to_string()
             } else {
-                format!("{path_display}{dirty_marker}  Ctrl+S save  Ctrl+Q quit  Ctrl+G go to line")
+                format!("{path_display}{dirty_marker}  F10 help")
             };
             frame.render_widget(Paragraph::new(status_line), status_area);
 
@@ -134,10 +260,20 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
             frame.set_cursor_position((cursor_x, cursor_y));
         })?;
 
-        let Event::Key(key) = event::read()? else {
-            continue;
+        let key = match event::read()? {
+            Event::Key(k) if k.kind == KeyEventKind::Press => k,
+            Event::Paste(text) => {
+                buffer.insert(&text);
+                status.clear();
+                continue;
+            }
+            _ => continue,
         };
-        if key.kind != KeyEventKind::Press {
+
+        if help_visible {
+            if matches!(key.code, KeyCode::F(10) | KeyCode::Esc) {
+                help_visible = false;
+            }
             continue;
         }
 
@@ -171,6 +307,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
         }
 
         match key.code {
+            KeyCode::F(10) => help_visible = true,
+            KeyCode::F(8) => buffer.toggle_mark(),
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
                 's' | 'S' => {
                     status = match buffer.save() {
@@ -189,10 +327,68 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
                     goto_input = Some(String::new());
                     status.clear();
                 }
+                'c' | 'C' => {
+                    if let Some(text) = buffer.selected_text() {
+                        buffer.clear_mark();
+                        status = match write_osc52(&text) {
+                            Ok(()) => "Copied".to_string(),
+                            Err(e) => format!("Copied (OSC 52 failed: {e})"),
+                        };
+                        clipboard = text;
+                    } else {
+                        status = "Nothing marked (press F8 to mark)".to_string();
+                    }
+                }
+                'v' | 'V' if !clipboard.is_empty() => {
+                    buffer.insert(&clipboard);
+                    status.clear();
+                }
                 _ => {}
             },
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
                 buffer.move_line_middle();
+            }
+            KeyCode::Char('w' | 'W') if key.modifiers.contains(KeyModifiers::ALT) => {
+                if let Some(word) = buffer.copy_word() {
+                    status = match write_osc52(&word) {
+                        Ok(()) => "Copied word".to_string(),
+                        Err(e) => format!("Copied word (OSC 52 failed: {e})"),
+                    };
+                    clipboard = word;
+                } else {
+                    status = "No word to copy".to_string();
+                }
+            }
+            KeyCode::Char('l' | 'L') if key.modifiers.contains(KeyModifiers::ALT) => {
+                if let Some(text) = buffer.copy_line(0) {
+                    status = match write_osc52(&text) {
+                        Ok(()) => "Copied line".to_string(),
+                        Err(e) => format!("Copied line (OSC 52 failed: {e})"),
+                    };
+                    clipboard = text;
+                }
+            }
+            KeyCode::Up if key.modifiers.contains(KeyModifiers::ALT) => {
+                if let Some(text) = buffer.copy_line(-1) {
+                    status = match write_osc52(&text) {
+                        Ok(()) => "Copied previous line".to_string(),
+                        Err(e) => format!("Copied previous line (OSC 52 failed: {e})"),
+                    };
+                    clipboard = text;
+                } else {
+                    status = "No previous line".to_string();
+                }
+            }
+            KeyCode::Down if key.modifiers.contains(KeyModifiers::ALT) => {
+                if let Some(text) = buffer.copy_line(1) {
+                    status = match write_osc52(&text) {
+                        Ok(()) => "Copied next line".to_string(),
+                        Err(e) => format!("Copied next line (OSC 52 failed: {e})"),
+                    };
+                    clipboard = text;
+                } else {
+                    status = "No next line".to_string();
+                }
             }
             KeyCode::Char(c) => {
                 buffer.insert(&c.to_string());
@@ -224,5 +420,27 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
             KeyCode::End => buffer.move_line_end(),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_matches_known_vectors() {
+        assert_eq!(base64_encode(b""), "");
+        assert_eq!(base64_encode(b"f"), "Zg==");
+        assert_eq!(base64_encode(b"fo"), "Zm8=");
+        assert_eq!(base64_encode(b"foo"), "Zm9v");
+        assert_eq!(base64_encode(b"hello world"), "aGVsbG8gd29ybGQ=");
+    }
+
+    #[test]
+    fn wrap_chars_always_returns_at_least_one_chunk() {
+        assert_eq!(wrap_chars("", 10), vec![""]);
+        assert_eq!(wrap_chars("abc", 0), vec!["abc"]);
+        assert_eq!(wrap_chars("abcde", 2), vec!["ab", "cd", "e"]);
+        assert_eq!(wrap_chars("你好吗世界", 2), vec!["你好", "吗世", "界"]);
     }
 }
