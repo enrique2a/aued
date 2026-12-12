@@ -4,7 +4,9 @@ use std::path::{Path, PathBuf};
 
 mod browser;
 mod clipboard;
+mod tr;
 
+use aued_core::i18n::{self, Lang};
 use aued_core::Buffer;
 use browser::{Action, Browser, Mode};
 use crossterm::event::{
@@ -17,55 +19,44 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
+use tr::{t, tf};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
-
-const HELP_TEXT: &str = "\
-Ctrl+S          Save (untitled: pick a folder and type a name)
-Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
-                goes up, typing filters (asks first if unsaved)
-Ctrl+Z          Undo (a word at a time when typing)
-Ctrl+Y          Redo
-Ctrl+Q          Quit (asks if there are unsaved changes)
-Ctrl+G          Go to line
-Arrows          Move cursor (↑/↓ by screen row, keeping the column)
-PgUp / PgDn     Move a screen up / down
-Home / End      Start / end of line
-Ctrl+Home / End Start / end of document
-Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
-Alt+M           Middle of line
-F8 / Ctrl+K     Mark start / cancel mark
-Ctrl+C          Copy from mark to cursor, clears the mark
-Ctrl+V          Paste
-Alt+W           Copy current/next word
-Alt+L           Copy current line
-Alt+Up / Down   Copy previous / next line
-Ctrl+F          Find (highlights matches, ignores case/accents)
-Ctrl+R          Find and replace (Tab switches field, Enter replaces
-                and advances, Ctrl+A replaces all as one undo step)
-Ctrl+L          Toggle read-only mode
-F10 / Ctrl+H    This help
-
-Mouse           Click moves the cursor, drag selects, double-click
-                selects a word, wheel scrolls. In the file browser,
-                click selects and a second click opens. Hold Shift for the
-                terminal's own selection, or start with --no-mouse.
-
-Esc to close this help";
 
 fn main() -> io::Result<()> {
     let mut read_only = false;
     let mut mouse = true;
     let mut file_arg: Option<String> = None;
+    let mut lang_arg: Option<String> = None;
     let mut args = env::args();
     let program = args.next().unwrap_or_else(|| "aued".to_string());
-    for arg in args {
+    // The system language first, so errors about --lang itself are shown in
+    // it; --lang then takes over.
+    tr::set_lang(i18n::detect_system_lang(|name| env::var(name).ok()).unwrap_or(Lang::En));
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "-r" | "--read-only" => read_only = true,
             "--no-mouse" => mouse = false,
+            "--lang" => match args.next() {
+                Some(code) => lang_arg = Some(code),
+                None => {
+                    eprintln!("{program}: {}", t("cli-missing-lang"));
+                    std::process::exit(2);
+                }
+            },
+            _ if arg.starts_with("--lang=") => lang_arg = Some(arg["--lang=".len()..].to_string()),
             _ => {
                 if file_arg.is_none() {
                     file_arg = Some(arg);
                 }
+            }
+        }
+    }
+    if let Some(code) = lang_arg {
+        match Lang::from_code(&code) {
+            Some(lang) => tr::set_lang(lang),
+            None => {
+                eprintln!("{program}: {}", tf("cli-unknown-lang", &[("lang", &code)]));
+                std::process::exit(2);
             }
         }
     }
@@ -125,8 +116,8 @@ fn short_name(path: &Path) -> String {
 /// Saves `buffer` to `path` and returns the status-bar message.
 fn save_to(buffer: &mut Buffer, path: &Path) -> String {
     match buffer.save_as(path) {
-        Ok(()) => format!("Saved as {}", short_name(path)),
-        Err(e) => format!("Save failed: {e}"),
+        Ok(()) => tf("saved-as", &[("file", &short_name(path))]),
+        Err(e) => tf("save-failed", &[("error", &e.to_string())]),
     }
 }
 
@@ -135,16 +126,17 @@ fn save_to(buffer: &mut Buffer, path: &Path) -> String {
 /// created there on the first save. Errors come back as a status message.
 fn load_file(path: &Path) -> Result<Buffer, String> {
     if path.is_dir() {
-        return Err(format!("{} is a folder", short_name(path)));
+        return Err(tf("is-folder", &[("name", &short_name(path))]));
     }
     if !path.exists() {
         return Ok(Buffer::new_with_path(path));
     }
     Buffer::open(path).map_err(|e| match e.kind() {
-        io::ErrorKind::InvalidData => {
-            format!("Can't open {}: not a UTF-8 text file", short_name(path))
-        }
-        _ => format!("Can't open {}: {e}", short_name(path)),
+        io::ErrorKind::InvalidData => tf("open-not-utf8", &[("file", &short_name(path))]),
+        _ => tf(
+            "open-failed",
+            &[("file", &short_name(path)), ("error", &e.to_string())],
+        ),
     })
 }
 
@@ -535,8 +527,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             let status_area = chunks[1];
 
             if help_visible {
-                frame.render_widget(Paragraph::new(HELP_TEXT), text_area);
-                frame.render_widget(Paragraph::new("F10 / Ctrl+H or Esc to close"), status_area);
+                frame.render_widget(Paragraph::new(t("help-text")), text_area);
+                frame.render_widget(Paragraph::new(t("help-close-hint")), status_area);
                 return;
             }
 
@@ -545,7 +537,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 let hint = if status.is_empty() {
                     b.hint()
                 } else {
-                    status.as_str()
+                    status.clone()
                 };
                 frame.render_widget(Paragraph::new(hint), status_area);
                 frame.set_cursor_position(cursor);
@@ -583,7 +575,9 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     .map(|(i, r)| RowSpan {
                         start: r.abs_start,
                         widths: r.text.chars().map(char_width).collect(),
-                        last_of_line: visual_rows.get(i + 1).is_none_or(|next| next.label.is_some()),
+                        last_of_line: visual_rows
+                            .get(i + 1)
+                            .is_none_or(|next| next.label.is_some()),
                     })
                     .collect(),
             };
@@ -616,17 +610,25 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             frame.render_widget(Paragraph::new(lines), text_area);
 
             let dirty_marker = if buffer.is_dirty() { "*" } else { "" };
-            let readonly_tag = if read_only { " [READ-ONLY]" } else { "" };
+            let readonly_tag = if read_only {
+                format!(" {}", t("status-read-only-tag"))
+            } else {
+                String::new()
+            };
+            // The read-only hint wins over other status lines, so a blocked
+            // key always explains itself.
+            let read_only_hint = t("read-only-hint");
+            let help_hint = t("status-help-hint");
             let status_line = if confirm_quit {
-                "Unsaved changes. Quit anyway? (y/n)".to_string()
+                t("confirm-quit")
             } else if confirm_discard {
-                "Unsaved changes. Discard them and open another file? (y/n)".to_string()
+                t("confirm-discard")
             } else if let Some(path) = &confirm_overwrite {
-                format!("{} exists. Overwrite? (y/n)", short_name(path))
+                tf("confirm-overwrite", &[("file", &short_name(path))])
             } else if let Some(input) = &goto_input {
-                format!("Go to line: {input}")
+                format!("{} {input}", t("goto-prompt"))
             } else if let Some(s) = &search {
-                if status.starts_with("Read-only") {
+                if status == read_only_hint {
                     status.clone()
                 } else {
                     // A message from the last action (e.g. "Replaced 3")
@@ -634,38 +636,50 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     let counter = if !status.is_empty() {
                         status.clone()
                     } else if s.matches.is_empty() {
-                        "No matches".to_string()
+                        t("find-no-matches")
                     } else {
                         format!("{}/{}", s.current + 1, s.matches.len())
                     };
                     if s.is_replace {
-                        let (find_marker, replace_marker) =
-                            if s.editing_replacement { ("", "> ") } else { ("> ", "") };
+                        let (find_marker, replace_marker) = if s.editing_replacement {
+                            ("", "> ")
+                        } else {
+                            ("> ", "")
+                        };
                         format!(
-                            "{find_marker}Find: {}  {replace_marker}Replace: {}  {counter}  [Tab switch, Enter replace+next, Ctrl+A all, Esc cancel]",
-                            s.query, s.replacement
+                            "{find_marker}{} {}  {replace_marker}{} {}  {counter}  {}",
+                            t("find-label"),
+                            s.query,
+                            t("replace-label"),
+                            s.replacement,
+                            t("replace-hint")
                         )
                     } else {
-                        format!("Find: {}  {counter}  [Enter next, Esc cancel]", s.query)
+                        format!(
+                            "{} {}  {counter}  {}",
+                            t("find-label"),
+                            s.query,
+                            t("find-hint")
+                        )
                     }
                 }
             } else if !status.is_empty() {
-                if status.starts_with("Read-only") {
+                if status == read_only_hint {
                     status.clone()
                 } else {
                     format!("{status}{readonly_tag}")
                 }
             } else if buffer.mark().is_some() {
-                format!("-- MARK --  Ctrl+C copy  F8/Ctrl+K cancel{readonly_tag}  F10/Ctrl+H help")
+                format!("{}{readonly_tag}  {help_hint}", t("status-mark"))
             } else {
-                let suffix = format!("{dirty_marker}{readonly_tag}  F10/Ctrl+H help");
+                let suffix = format!("{dirty_marker}{readonly_tag}  {help_hint}");
                 let available = (status_area.width as usize)
                     .saturating_sub(suffix.width())
                     .max(4);
                 let path_display = buffer
                     .path()
                     .map(|p| truncate_path(&p.display().to_string(), available))
-                    .unwrap_or_else(|| "[Untitled]".to_string());
+                    .unwrap_or_else(|| t("status-untitled"));
                 format!("{path_display}{suffix}")
             };
             frame.render_widget(Paragraph::new(status_line), status_area);
@@ -743,7 +757,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
             Event::Paste(text) => {
                 if read_only {
-                    status = "Read-only — Ctrl+L to unlock".to_string();
+                    status = t("read-only-hint");
                 } else {
                     buffer.insert(&text);
                     status.clear();
@@ -770,13 +784,13 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 Action::Cancel => {
                     browser = None;
                     if buffer.path().is_none() {
-                        status = "Not saved".to_string();
+                        status = t("not-saved");
                     }
                 }
                 Action::Save(path) => match check_save_target(path) {
                     // Stay in the browser so another name can be picked.
                     SaveTarget::Directory(path) => {
-                        status = format!("{} is a folder", short_name(&path));
+                        status = tf("is-folder", &[("name", &short_name(&path))]);
                     }
                     SaveTarget::ConfirmOverwrite(path) => {
                         browser = None;
@@ -795,9 +809,9 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     Ok(new_buffer) => {
                         let name = short_name(&path);
                         status = if path.exists() {
-                            format!("Opened {name}")
+                            tf("opened", &[("file", &name)])
                         } else {
-                            format!("New file {name}")
+                            tf("new-file", &[("file", &name)])
                         };
                         *buffer = new_buffer;
                         browser = None;
@@ -837,7 +851,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
         if confirm_quit {
             match key.code {
-                KeyCode::Char('y' | 'Y') => return Ok(()),
+                KeyCode::Char(c) if tr::is_yes(c) => return Ok(()),
                 _ => {
                     confirm_quit = false;
                     status.clear();
@@ -848,18 +862,18 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
         if confirm_discard {
             confirm_discard = false;
-            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+            if matches!(key.code, KeyCode::Char(c) if tr::is_yes(c)) {
                 status = open_browser(Mode::Open, buffer, &mut browser);
             } else {
-                status = "Kept the current file".to_string();
+                status = t("kept-current-file");
             }
             continue;
         }
 
         if let Some(path) = confirm_overwrite.take() {
             status = match key.code {
-                KeyCode::Char('y' | 'Y') => save_to(buffer, &path),
-                _ => "Not saved".to_string(),
+                KeyCode::Char(c) if tr::is_yes(c) => save_to(buffer, &path),
+                _ => t("not-saved"),
             };
             continue;
         }
@@ -892,7 +906,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 KeyCode::Esc => search = None,
                 KeyCode::Char('r' | 'R') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     if read_only {
-                        status = "Read-only — Ctrl+L to unlock".to_string();
+                        status = t("read-only-hint");
                     } else {
                         s.is_replace = true;
                         status.clear();
@@ -904,9 +918,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     let count = buffer.replace_all(&s.query, &s.replacement);
                     s.recompute(buffer);
                     status = match count {
-                        0 => "No matches to replace".to_string(),
-                        1 => "Replaced 1".to_string(),
-                        n => format!("Replaced {n}"),
+                        0 => t("replace-none"),
+                        n => tf("replaced-count", &[("count", &n.to_string())]),
                     };
                 }
                 KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
@@ -952,25 +965,25 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 }
                 's' | 'S' => {
                     status = match buffer.save() {
-                        Ok(()) => "Saved".to_string(),
-                        Err(e) => format!("Save failed: {e}"),
+                        Ok(()) => t("saved"),
+                        Err(e) => tf("save-failed", &[("error", &e.to_string())]),
                     };
                 }
                 'z' | 'Z' | 'y' | 'Y' if read_only => {
-                    status = "Read-only — Ctrl+L to unlock".to_string();
+                    status = t("read-only-hint");
                 }
                 'z' | 'Z' => {
                     status = if buffer.undo() {
                         String::new()
                     } else {
-                        "Nothing to undo".to_string()
+                        t("nothing-to-undo")
                     };
                 }
                 'y' | 'Y' => {
                     status = if buffer.redo() {
                         String::new()
                     } else {
-                        "Nothing to redo".to_string()
+                        t("nothing-to-redo")
                     };
                 }
                 'o' | 'O' => {
@@ -995,14 +1008,14 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 'c' | 'C' => {
                     if let Some(text) = buffer.selected_text() {
                         buffer.clear_mark();
-                        status = clipboard::copy(&text, "Copied");
+                        status = clipboard::copy(&text, &t("copied"));
                         clipboard = text;
                     } else {
-                        status = "Nothing marked (press F8/Ctrl+K to mark)".to_string();
+                        status = t("nothing-marked");
                     }
                 }
                 'v' | 'V' if read_only => {
-                    status = "Read-only — Ctrl+L to unlock".to_string();
+                    status = t("read-only-hint");
                 }
                 'v' | 'V' if !clipboard.is_empty() => {
                     buffer.insert(&clipboard);
@@ -1011,9 +1024,9 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 'l' | 'L' => {
                     read_only = !read_only;
                     status = if read_only {
-                        "Read-only mode".to_string()
+                        t("read-only-on")
                     } else {
-                        "Editing enabled".to_string()
+                        t("read-only-off")
                     };
                 }
                 'h' | 'H' => help_visible = true,
@@ -1024,7 +1037,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 }
                 'r' | 'R' => {
                     if read_only {
-                        status = "Read-only — Ctrl+L to unlock".to_string();
+                        status = t("read-only-hint");
                     } else {
                         match search.as_mut() {
                             Some(s) => s.is_replace = true,
@@ -1046,38 +1059,38 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
             KeyCode::Char('w' | 'W') if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(word) = buffer.copy_word() {
-                    status = clipboard::copy(&word, "Copied word");
+                    status = clipboard::copy(&word, &t("copied-word"));
                     clipboard = word;
                 } else {
-                    status = "No word to copy".to_string();
+                    status = t("no-word");
                 }
             }
             KeyCode::Char('l' | 'L') if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(text) = buffer.copy_line(0) {
-                    status = clipboard::copy(&text, "Copied line");
+                    status = clipboard::copy(&text, &t("copied-line"));
                     clipboard = text;
                 }
             }
             KeyCode::Up if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(text) = buffer.copy_line(-1) {
-                    status = clipboard::copy(&text, "Copied previous line");
+                    status = clipboard::copy(&text, &t("copied-previous-line"));
                     clipboard = text;
                 } else {
-                    status = "No previous line".to_string();
+                    status = t("no-previous-line");
                 }
             }
             KeyCode::Down if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(text) = buffer.copy_line(1) {
-                    status = clipboard::copy(&text, "Copied next line");
+                    status = clipboard::copy(&text, &t("copied-next-line"));
                     clipboard = text;
                 } else {
-                    status = "No next line".to_string();
+                    status = t("no-next-line");
                 }
             }
             KeyCode::Char(_) | KeyCode::Enter | KeyCode::Backspace | KeyCode::Delete
                 if read_only =>
             {
-                status = "Read-only — Ctrl+L to unlock".to_string();
+                status = t("read-only-hint");
             }
             KeyCode::Char(c) => {
                 buffer.insert(&c.to_string());

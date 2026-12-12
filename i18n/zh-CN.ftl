@@ -1,8 +1,117 @@
-# 简体中文
+# 简体中文。键和变量必须与 en.ftl 相同。
+# 语法：见本文件夹中的 README.md。
 
-app-name = aued
-welcome = 欢迎使用 aued
-menu-open = 打开
-menu-save = 保存
-menu-quit = 退出
-unsaved-changes-warning = 有未保存的更改。仍要退出吗？
+## 帮助页面 (F10 / Ctrl+H)
+
+help-text =
+    Ctrl+S          保存（未命名：选择文件夹并输入名称）
+    Ctrl+O          打开文件：用方向键浏览，Enter 打开，Backspace
+                    返回上级，输入文字可筛选（有未保存的更改时会先询问）
+    Ctrl+Z          撤销（输入时一次撤销一个词）
+    Ctrl+Y          重做
+    Ctrl+Q          退出（有未保存的更改时会询问）
+    Ctrl+G          跳转到行
+    方向键          移动光标（↑/↓ 按屏幕行移动，保持列位置）
+    PgUp / PgDn     向上 / 向下翻一屏
+    Home / End      行首 / 行尾
+    Ctrl+Home / End 文档开头 / 结尾
+    Ctrl+← / →      上一个 / 下一个词（也可用 Alt+B / Alt+F）
+    Alt+M           行的中间
+    F8 / Ctrl+K     标记起点 / 取消标记
+    Ctrl+C          复制从标记到光标的内容，并取消标记
+    Ctrl+V          粘贴
+    Alt+W           复制当前或下一个词
+    Alt+L           复制当前行
+    Alt+↑ / ↓       复制上一行 / 下一行
+    Ctrl+F          查找（高亮匹配项，忽略大小写和重音）
+    Ctrl+R          查找并替换（Tab 切换输入框，Enter 替换并跳到
+                    下一个，Ctrl+A 全部替换，可一步撤销）
+    Ctrl+L          切换只读模式
+    F10 / Ctrl+H    本帮助
+
+    鼠标            单击移动光标，拖动选择，双击选择一个词，
+                    滚轮滚动。在文件浏览器中，单击选择，再次单击
+                    打开。按住 Shift 可使用终端自带的选择，
+                    或用 --no-mouse 启动。
+
+    按 Esc 关闭本帮助
+help-close-hint = 按 F10 / Ctrl+H 或 Esc 关闭
+
+## 状态栏
+
+status-untitled = [未命名]
+status-read-only-tag = [只读]
+status-help-hint = F10/Ctrl+H 帮助
+status-mark = -- 标记 --  Ctrl+C 复制  F8/Ctrl+K 取消
+
+## 询问。按 y 表示“是”。
+
+confirm-quit = 有未保存的更改。仍要退出吗？(y/n)
+confirm-discard = 有未保存的更改。放弃更改并打开其他文件吗？(y/n)
+confirm-overwrite = { $file } 已存在。要覆盖吗？(y/n)
+
+## 输入提示和查找栏
+
+goto-prompt = 跳转到行：
+find-label = 查找：
+replace-label = 替换为：
+find-no-matches = 无匹配项
+find-hint = [Enter 下一个，Esc 取消]
+replace-hint = [Tab 切换，Enter 替换并下一个，Ctrl+A 全部，Esc 取消]
+replace-none = 没有可替换的匹配项
+replaced-count = 已替换：{ $count }
+
+## 文件
+
+saved = 已保存
+saved-as = 已另存为 { $file }
+save-failed = 保存失败：{ $error }
+not-saved = 未保存
+opened = 已打开 { $file }
+new-file = 新文件 { $file }
+kept-current-file = 保留当前文件
+is-folder = { $name } 是一个文件夹
+open-not-utf8 = 无法打开 { $file }：不是 UTF-8 文本文件
+open-failed = 无法打开 { $file }：{ $error }
+
+## 编辑
+
+read-only-hint = 只读 — 按 Ctrl+L 解锁
+read-only-on = 只读模式
+read-only-off = 已允许编辑
+nothing-to-undo = 没有可撤销的操作
+nothing-to-redo = 没有可重做的操作
+
+## 复制
+
+nothing-marked = 未标记任何内容（按 F8/Ctrl+K 标记）
+copied = 已复制
+copied-word = 已复制词
+copied-line = 已复制行
+copied-previous-line = 已复制上一行
+copied-next-line = 已复制下一行
+no-word = 没有可复制的词
+no-previous-line = 没有上一行
+no-next-line = 没有下一行
+copied-aued-only = { $label }（仅在 aued 内）— 请安装 wl-clipboard 或 xclip
+copy-osc52-failed = { $label }（OSC 52 失败：{ $error }）
+
+## 文件浏览器
+
+browser-title-open = 打开 — { $dir }
+browser-title-save = 保存到 — { $dir }
+browser-hint-open = ↑↓ 移动  Enter 打开  Backspace 上级  输入以筛选  Esc 取消
+browser-hint-save = 输入名称  ↑↓ 移动  Enter 保存/打开文件夹  Backspace 上级  Esc 取消
+browser-new-file = 新文件：{ $name }
+browser-save-here = 在此保存为：{ $name }
+browser-go-to = 转到：{ $path }
+browser-save-as = 另存为：{ $path }
+browser-open-path = 打开：{ $path }
+browser-empty = （空文件夹）
+folder-open-failed = 无法打开文件夹 { $dir }：{ $error }
+no-such-folder = 文件夹不存在：{ $path }
+
+## 命令行
+
+cli-unknown-lang = 未知语言 "{ $lang }"（请使用 en、es 或 zh-CN）
+cli-missing-lang = --lang 需要指定语言：en、es 或 zh-CN

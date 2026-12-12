@@ -13,6 +13,8 @@ use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
+use crate::tr::{t, tf};
+
 /// What the browser is for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mode {
@@ -134,8 +136,15 @@ impl Browser {
     /// Shows `dir` with an empty filter, selecting `select` if given.
     fn go_to(&mut self, dir: &Path, select: Option<&str>) -> Result<(), String> {
         let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        let entries = files::list_dir(&dir)
-            .map_err(|e| format!("Can't open folder {}: {e}", dir.display()))?;
+        let entries = files::list_dir(&dir).map_err(|e| {
+            tf(
+                "folder-open-failed",
+                &[
+                    ("dir", &dir.display().to_string()),
+                    ("error", &e.to_string()),
+                ],
+            )
+        })?;
         self.dir = dir;
         self.entries = entries;
         self.filter.clear();
@@ -239,9 +248,10 @@ impl Browser {
             Row::NewFile(name) => Action::Open(self.dir.join(name)),
             Row::SaveHere(name) => Action::Save(self.dir.join(name)),
             Row::TypedPath(path) if path.is_dir() => self.enter_dir(&path),
-            Row::TypedPath(path) if self.filter.trim().ends_with('/') => {
-                Action::Message(format!("No such folder: {}", path.display()))
-            }
+            Row::TypedPath(path) if self.filter.trim().ends_with('/') => Action::Message(tf(
+                "no-such-folder",
+                &[("path", &path.display().to_string())],
+            )),
             Row::TypedPath(path) => self.pick(path),
         }
     }
@@ -255,10 +265,10 @@ impl Browser {
     }
 
     /// The status-bar hint for this mode.
-    pub fn hint(&self) -> &'static str {
+    pub fn hint(&self) -> String {
         match self.mode {
-            Mode::Open => "↑↓ move  Enter open  Backspace up  type to filter  Esc cancel",
-            Mode::Save => "Type a name  ↑↓ move  Enter save/open folder  Backspace up  Esc cancel",
+            Mode::Open => t("browser-hint-open"),
+            Mode::Save => t("browser-hint-save"),
         }
     }
 
@@ -277,12 +287,15 @@ impl Browser {
             self.scroll = self.selected + 1 - list_height;
         }
 
-        let title = match self.mode {
-            Mode::Open => "Open",
-            Mode::Save => "Save in",
+        let title_key = match self.mode {
+            Mode::Open => "browser-title-open",
+            Mode::Save => "browser-title-save",
         };
         let mut lines = vec![Line::styled(
-            format!(" {title} — {}", self.dir.display()),
+            format!(
+                " {}",
+                tf(title_key, &[("dir", &self.dir.display().to_string())])
+            ),
             Style::new().add_modifier(Modifier::BOLD),
         )];
         for (i, row) in rows.iter().enumerate().skip(self.scroll).take(list_height) {
@@ -290,13 +303,26 @@ impl Browser {
                 Row::Parent => " ../".to_string(),
                 Row::Entry(e) if e.is_dir => format!(" {}/", e.name),
                 Row::Entry(e) => format!(" {}", e.name),
-                Row::NewFile(name) => format!(" New file: {name}"),
-                Row::SaveHere(name) => format!(" Save here as: {name}"),
-                Row::TypedPath(path) if path.is_dir() => format!(" Go to: {}/", path.display()),
-                Row::TypedPath(path) if self.mode == Mode::Save => {
-                    format!(" Save as: {}", path.display())
-                }
-                Row::TypedPath(path) => format!(" Open: {}", path.display()),
+                Row::NewFile(name) => format!(" {}", tf("browser-new-file", &[("name", name)])),
+                Row::SaveHere(name) => format!(" {}", tf("browser-save-here", &[("name", name)])),
+                Row::TypedPath(path) if path.is_dir() => format!(
+                    " {}",
+                    tf(
+                        "browser-go-to",
+                        &[("path", &format!("{}/", path.display()))]
+                    )
+                ),
+                Row::TypedPath(path) if self.mode == Mode::Save => format!(
+                    " {}",
+                    tf("browser-save-as", &[("path", &path.display().to_string())])
+                ),
+                Row::TypedPath(path) => format!(
+                    " {}",
+                    tf(
+                        "browser-open-path",
+                        &[("path", &path.display().to_string())]
+                    )
+                ),
             };
             let style = if i == self.selected {
                 Style::new().add_modifier(Modifier::REVERSED)
@@ -306,7 +332,7 @@ impl Browser {
             lines.push(Line::styled(text, style));
         }
         if rows.is_empty() {
-            lines.push(Line::raw(" (empty folder)"));
+            lines.push(Line::raw(format!(" {}", t("browser-empty"))));
         }
         while lines.len() < list_height + 1 {
             lines.push(Line::raw(""));

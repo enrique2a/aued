@@ -7,6 +7,8 @@ use std::io::{self, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::tr::tf;
+
 /// A program that reads text on stdin and puts it on the system clipboard.
 #[derive(Debug, PartialEq)]
 pub struct ClipboardProgram {
@@ -115,11 +117,14 @@ fn status_message(
     if !programs.is_empty() {
         // A local desktop, but no clipboard program worked: the copy only
         // reaches aued (and the terminal, if it happens to support OSC 52).
-        return format!("{label} in aued only — install wl-clipboard or xclip");
+        return tf("copied-aued-only", &[("label", label)]);
     }
     match osc52_error {
         None => label.to_string(),
-        Some(e) => format!("{label} (OSC 52 failed: {e})"),
+        Some(e) => tf(
+            "copy-osc52-failed",
+            &[("label", label), ("error", &e.to_string())],
+        ),
     }
 }
 

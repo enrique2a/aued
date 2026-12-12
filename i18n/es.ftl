@@ -1,8 +1,118 @@
-# Español
+# Español. Mismas claves y variables que en.ftl.
+# Sintaxis: ver README.md en esta carpeta.
 
-app-name = aued
-welcome = Bienvenido a aued
-menu-open = Abrir
-menu-save = Guardar
-menu-quit = Salir
-unsaved-changes-warning = Tienes cambios sin guardar. ¿Salir de todos modos?
+## Pantalla de ayuda (F10 / Ctrl+H)
+
+help-text =
+    Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
+    Ctrl+O          Abrir archivo: navega con flechas, Enter abre, Retroceso
+                    sube, escribir filtra (pregunta si hay cambios sin guardar)
+    Ctrl+Z          Deshacer (una palabra a la vez al escribir)
+    Ctrl+Y          Rehacer
+    Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
+    Ctrl+G          Ir a la línea
+    Flechas         Mover el cursor (↑/↓ por fila en pantalla, mantiene la columna)
+    RePág / AvPág   Subir / bajar una pantalla
+    Inicio / Fin    Inicio / fin de la línea
+    Ctrl+Inicio/Fin Inicio / fin del documento
+    Ctrl+← / →      Palabra anterior / siguiente (también Alt+B / Alt+F)
+    Alt+M           Mitad de la línea
+    F8 / Ctrl+K     Marcar inicio / quitar la marca
+    Ctrl+C          Copiar desde la marca hasta el cursor, quita la marca
+    Ctrl+V          Pegar
+    Alt+W           Copiar la palabra actual o la siguiente
+    Alt+L           Copiar la línea actual
+    Alt+↑ / ↓       Copiar la línea anterior / siguiente
+    Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
+    Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza
+                    y avanza, Ctrl+A reemplaza todo en un solo paso de deshacer)
+    Ctrl+L          Activar o quitar el modo de solo lectura
+    F10 / Ctrl+H    Esta ayuda
+
+    Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic
+                    selecciona una palabra, la rueda desplaza. En el navegador
+                    de archivos, clic selecciona y un segundo clic abre. Mantén
+                    Mayús para la selección propia de la terminal, o inicia
+                    con --no-mouse.
+
+    Esc para cerrar esta ayuda
+help-close-hint = F10 / Ctrl+H o Esc para cerrar
+
+## Barra de estado
+
+status-untitled = [Sin nombre]
+status-read-only-tag = [SOLO LECTURA]
+status-help-hint = F10/Ctrl+H ayuda
+status-mark = -- MARCA --  Ctrl+C copiar  F8/Ctrl+K quitar
+
+## Preguntas. En español, s o y responden «sí».
+
+confirm-quit = Hay cambios sin guardar. ¿Salir de todos modos? (s/n)
+confirm-discard = Hay cambios sin guardar. ¿Descartarlos y abrir otro archivo? (s/n)
+confirm-overwrite = { $file } ya existe. ¿Reemplazarlo? (s/n)
+
+## Indicaciones y barra de búsqueda
+
+goto-prompt = Ir a la línea:
+find-label = Buscar:
+replace-label = Reemplazar:
+find-no-matches = Sin coincidencias
+find-hint = [Enter siguiente, Esc cancelar]
+replace-hint = [Tab cambiar, Enter reemplazar+siguiente, Ctrl+A todo, Esc cancelar]
+replace-none = No hay coincidencias para reemplazar
+replaced-count = Reemplazos: { $count }
+
+## Archivos
+
+saved = Guardado
+saved-as = Guardado como { $file }
+save-failed = No se pudo guardar: { $error }
+not-saved = No se guardó
+opened = Abierto { $file }
+new-file = Archivo nuevo { $file }
+kept-current-file = Se mantiene el archivo actual
+is-folder = { $name } es una carpeta
+open-not-utf8 = No se puede abrir { $file }: no es un archivo de texto UTF-8
+open-failed = No se puede abrir { $file }: { $error }
+
+## Edición
+
+read-only-hint = Solo lectura — Ctrl+L para desbloquear
+read-only-on = Modo de solo lectura
+read-only-off = Edición activada
+nothing-to-undo = No hay nada que deshacer
+nothing-to-redo = No hay nada que rehacer
+
+## Copiar
+
+nothing-marked = No hay nada marcado (pulsa F8/Ctrl+K para marcar)
+copied = Copiado
+copied-word = Palabra copiada
+copied-line = Línea copiada
+copied-previous-line = Línea anterior copiada
+copied-next-line = Línea siguiente copiada
+no-word = No hay palabra para copiar
+no-previous-line = No hay línea anterior
+no-next-line = No hay línea siguiente
+copied-aued-only = { $label } solo en aued — instala wl-clipboard o xclip
+copy-osc52-failed = { $label } (falló OSC 52: { $error })
+
+## Navegador de archivos
+
+browser-title-open = Abrir — { $dir }
+browser-title-save = Guardar en — { $dir }
+browser-hint-open = ↑↓ mover  Enter abrir  Retroceso subir  escribe para filtrar  Esc cancelar
+browser-hint-save = Escribe un nombre  ↑↓ mover  Enter guardar/abrir carpeta  Retroceso subir  Esc cancelar
+browser-new-file = Archivo nuevo: { $name }
+browser-save-here = Guardar aquí como: { $name }
+browser-go-to = Ir a: { $path }
+browser-save-as = Guardar como: { $path }
+browser-open-path = Abrir: { $path }
+browser-empty = (carpeta vacía)
+folder-open-failed = No se puede abrir la carpeta { $dir }: { $error }
+no-such-folder = No existe la carpeta: { $path }
+
+## Línea de comandos
+
+cli-unknown-lang = idioma desconocido "{ $lang }" (usa en, es o zh-CN)
+cli-missing-lang = --lang necesita un idioma: en, es o zh-CN

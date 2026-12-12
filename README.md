@@ -24,7 +24,7 @@ graphical mode (including on Windows through RDP from a phone).
 
 ```sh
 cargo build
-cargo run --bin aued -- [-r|--read-only] [--no-mouse] [file]
+cargo run --bin aued -- [-r|--read-only] [--no-mouse] [--lang en|es|zh-CN] [file]
 ```
 
 Without a file, aued opens an empty, untitled document; Ctrl+S then shows
@@ -34,6 +34,13 @@ first save. Ctrl+O opens a file browser: move with the arrows, Enter opens a
 file or folder, Backspace goes up, and typing filters the list (or offers to
 create a new file with that name). It asks first if there are unsaved
 changes.
+
+## Languages
+
+aued is translated into English, Spanish and Simplified Chinese. It uses the
+system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES` or `LANG`), falling back
+to English; `--lang es` (or `en`, `zh-CN`) chooses one explicitly. The texts
+live in `i18n/` and are built into the binary.
 
 ## Mouse
 

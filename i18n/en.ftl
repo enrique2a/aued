@@ -1,8 +1,117 @@
-# English (default language)
+# English (default language). Every key must exist here first.
+# Syntax: see README.md in this folder.
 
-app-name = aued
-welcome = Welcome to aued
-menu-open = Open
-menu-save = Save
-menu-quit = Quit
-unsaved-changes-warning = You have unsaved changes. Quit anyway?
+## Help screen (F10 / Ctrl+H)
+
+help-text =
+    Ctrl+S          Save (untitled: pick a folder and type a name)
+    Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
+                    goes up, typing filters (asks first if unsaved)
+    Ctrl+Z          Undo (a word at a time when typing)
+    Ctrl+Y          Redo
+    Ctrl+Q          Quit (asks if there are unsaved changes)
+    Ctrl+G          Go to line
+    Arrows          Move cursor (↑/↓ by screen row, keeping the column)
+    PgUp / PgDn     Move a screen up / down
+    Home / End      Start / end of line
+    Ctrl+Home / End Start / end of document
+    Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
+    Alt+M           Middle of line
+    F8 / Ctrl+K     Mark start / cancel mark
+    Ctrl+C          Copy from mark to cursor, clears the mark
+    Ctrl+V          Paste
+    Alt+W           Copy current/next word
+    Alt+L           Copy current line
+    Alt+Up / Down   Copy previous / next line
+    Ctrl+F          Find (highlights matches, ignores case/accents)
+    Ctrl+R          Find and replace (Tab switches field, Enter replaces
+                    and advances, Ctrl+A replaces all as one undo step)
+    Ctrl+L          Toggle read-only mode
+    F10 / Ctrl+H    This help
+
+    Mouse           Click moves the cursor, drag selects, double-click
+                    selects a word, wheel scrolls. In the file browser,
+                    click selects and a second click opens. Hold Shift for the
+                    terminal's own selection, or start with --no-mouse.
+
+    Esc to close this help
+help-close-hint = F10 / Ctrl+H or Esc to close
+
+## Status bar
+
+status-untitled = [Untitled]
+status-read-only-tag = [READ-ONLY]
+status-help-hint = F10/Ctrl+H help
+status-mark = -- MARK --  Ctrl+C copy  F8/Ctrl+K cancel
+
+## Questions. The answer key for "yes" is y (and also s in Spanish).
+
+confirm-quit = Unsaved changes. Quit anyway? (y/n)
+confirm-discard = Unsaved changes. Discard them and open another file? (y/n)
+confirm-overwrite = { $file } exists. Overwrite? (y/n)
+
+## Prompts and the find bar
+
+goto-prompt = Go to line:
+find-label = Find:
+replace-label = Replace:
+find-no-matches = No matches
+find-hint = [Enter next, Esc cancel]
+replace-hint = [Tab switch, Enter replace+next, Ctrl+A all, Esc cancel]
+replace-none = No matches to replace
+replaced-count = Replaced: { $count }
+
+## Files
+
+saved = Saved
+saved-as = Saved as { $file }
+save-failed = Save failed: { $error }
+not-saved = Not saved
+opened = Opened { $file }
+new-file = New file { $file }
+kept-current-file = Kept the current file
+is-folder = { $name } is a folder
+open-not-utf8 = Can't open { $file }: not a UTF-8 text file
+open-failed = Can't open { $file }: { $error }
+
+## Editing
+
+read-only-hint = Read-only — Ctrl+L to unlock
+read-only-on = Read-only mode
+read-only-off = Editing enabled
+nothing-to-undo = Nothing to undo
+nothing-to-redo = Nothing to redo
+
+## Copying
+
+nothing-marked = Nothing marked (press F8/Ctrl+K to mark)
+copied = Copied
+copied-word = Copied word
+copied-line = Copied line
+copied-previous-line = Copied previous line
+copied-next-line = Copied next line
+no-word = No word to copy
+no-previous-line = No previous line
+no-next-line = No next line
+copied-aued-only = { $label } in aued only — install wl-clipboard or xclip
+copy-osc52-failed = { $label } (OSC 52 failed: { $error })
+
+## File browser
+
+browser-title-open = Open — { $dir }
+browser-title-save = Save in — { $dir }
+browser-hint-open = ↑↓ move  Enter open  Backspace up  type to filter  Esc cancel
+browser-hint-save = Type a name  ↑↓ move  Enter save/open folder  Backspace up  Esc cancel
+browser-new-file = New file: { $name }
+browser-save-here = Save here as: { $name }
+browser-go-to = Go to: { $path }
+browser-save-as = Save as: { $path }
+browser-open-path = Open: { $path }
+browser-empty = (empty folder)
+folder-open-failed = Can't open folder { $dir }: { $error }
+no-such-folder = No such folder: { $path }
+
+## Command line
+
+cli-unknown-lang = unknown language "{ $lang }" (use en, es or zh-CN)
+cli-missing-lang = --lang needs a language: en, es or zh-CN
