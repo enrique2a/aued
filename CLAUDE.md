@@ -39,6 +39,8 @@ Repository: https://github.com/enrique2a/aued
 - Copy current or next word; current, previous or next line.
 - "Mark start" and "copy up to here".
 - Go to start, middle and end of line; start and end of document; go to line.
+- In the console, ↑/↓ move by screen row (wrapped lines) and keep the
+  screen column across shorter rows; PgUp/PgDn move a screen.
 
 ## Tabs (GUI mode)
 - Like Notepad++ or Chrome: each tab holds one file.

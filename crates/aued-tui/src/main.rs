@@ -27,7 +27,8 @@ Ctrl+Z          Undo (a word at a time when typing)
 Ctrl+Y          Redo
 Ctrl+Q          Quit (asks if there are unsaved changes)
 Ctrl+G          Go to line
-Arrows          Move cursor
+Arrows          Move cursor (↑/↓ by screen row, keeping the column)
+PgUp / PgDn     Move a screen up / down
 Home / End      Start / end of line
 Ctrl+Home / End Start / end of document
 Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
@@ -441,24 +442,60 @@ impl TextView {
             return doc_end;
         };
         let col = (x.saturating_sub(self.area.x) as usize).saturating_sub(self.gutter_width + 1);
-        // The char whose cells cover the clicked column; either half of a
-        // double-width char lands on it.
+        span.position_at_col(col)
+    }
+
+    /// The visual row showing `pos`. At a wrap point that's the next row,
+    /// matching where the cursor is drawn.
+    fn row_of(&self, pos: usize) -> usize {
+        self.rows.iter().rposition(|r| r.start <= pos).unwrap_or(0)
+    }
+
+    /// Moves `pos` by `delta` visual rows (negative is up), keeping the
+    /// screen column `goal` (the cursor's own column when `None`). Returns
+    /// the new position and the column to remember, or `None` when there
+    /// is no row in that direction.
+    fn vertical(&self, pos: usize, goal: Option<usize>, delta: isize) -> Option<(usize, usize)> {
+        let row = self.row_of(pos);
+        let span = self.rows.get(row)?;
+        let goal = goal.unwrap_or_else(|| span.col_of(pos));
+        let last = self.rows.len() - 1;
+        let target = row.saturating_add_signed(delta).min(last);
+        if target == row {
+            return None;
+        }
+        Some((self.rows[target].position_at_col(goal), goal))
+    }
+}
+
+impl RowSpan {
+    /// The position for screen column `col` of this row: the char whose
+    /// cells cover it (either half of a double-width char lands on it), or
+    /// past the text the end of the row. On a wrapped row that's before its
+    /// last char, since one more would be the start of the next row.
+    fn position_at_col(&self, col: usize) -> usize {
         let mut left = 0;
-        for (i, w) in span.widths.iter().enumerate() {
+        for (i, w) in self.widths.iter().enumerate() {
             if col < left + w {
-                return span.start + i;
+                return self.start + i;
             }
             left += w;
         }
-        // Past the text. On a wrapped row its last char is the furthest a
-        // click can land; one more would be the start of the next row.
-        let len = span.widths.len();
-        span.start
-            + if span.last_of_line {
+        let len = self.widths.len();
+        self.start
+            + if self.last_of_line {
                 len
             } else {
                 len.saturating_sub(1)
             }
+    }
+
+    /// The screen column of `pos` within this row.
+    fn col_of(&self, pos: usize) -> usize {
+        self.widths
+            .iter()
+            .take(pos.saturating_sub(self.start))
+            .sum()
     }
 }
 
@@ -486,6 +523,9 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut view = TextView::default();
     let mut drag_anchor: Option<usize> = None;
     let mut last_click: Option<(std::time::Instant, u16, u16)> = None;
+    // The screen column ↑/↓/PgUp/PgDn keep while moved through shorter
+    // rows; any other action forgets it.
+    let mut goal_col: Option<usize> = None;
 
     loop {
         terminal.draw(|frame| {
@@ -773,8 +813,18 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
         }
 
         let Some(key) = key else {
+            // A mouse action places the cursor anew.
+            goal_col = None;
             continue;
         };
+        let vertical_key = !key.modifiers.contains(KeyModifiers::ALT)
+            && matches!(
+                key.code,
+                KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown
+            );
+        if !vertical_key {
+            goal_col = None;
+        }
 
         if help_visible {
             if matches!(key.code, KeyCode::F(10) | KeyCode::Esc)
@@ -1053,8 +1103,20 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
             KeyCode::Left => buffer.move_left(1),
             KeyCode::Right => buffer.move_right(1),
-            KeyCode::Up => buffer.move_up(),
-            KeyCode::Down => buffer.move_down(),
+            KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown => {
+                // A page keeps one row of the previous screen in view.
+                let page = (view.area.height as isize - 1).max(1);
+                let delta = match key.code {
+                    KeyCode::Up => -1,
+                    KeyCode::Down => 1,
+                    KeyCode::PageUp => -page,
+                    _ => page,
+                };
+                if let Some((pos, goal)) = view.vertical(buffer.cursor(), goal_col, delta) {
+                    buffer.set_cursor(pos);
+                    goal_col = Some(goal);
+                }
+            }
             KeyCode::Home if key.modifiers.contains(KeyModifiers::CONTROL) => {
                 buffer.move_document_start();
             }
@@ -1212,6 +1274,76 @@ mod tests {
             "past a wrapped row: its last char"
         );
         assert_eq!(view.position_at(4, 1, 0), 4, "past the last row: end");
+    }
+
+    /// Presses ↑/↓/PgUp/PgDn (`deltas`) from `start` like the editor does,
+    /// returning each position reached.
+    fn walk(view: &TextView, start: usize, deltas: &[isize]) -> Vec<usize> {
+        let (mut pos, mut goal) = (start, None);
+        deltas
+            .iter()
+            .map(|&d| {
+                if let Some((p, g)) = view.vertical(pos, goal, d) {
+                    pos = p;
+                    goal = Some(g);
+                }
+                pos
+            })
+            .collect()
+    }
+
+    #[test]
+    fn down_moves_through_wrapped_rows_of_one_line() {
+        // Width 6: "abcdefghijklm" -> "abcdef" (0..6), "ghijkl" (6..12), "m" (12..13).
+        let view = view_of("abcdefghijklm\nxy");
+        assert_eq!(
+            walk(&view, 2, &[1, 1, 1]),
+            vec![8, 13, 16],
+            "13: end of the short last row"
+        );
+        assert_eq!(walk(&view, 16, &[-1, -1, -1]), vec![13, 8, 2]);
+    }
+
+    #[test]
+    fn column_is_remembered_across_short_rows() {
+        // Rows: "abcde" (0..5), "" (6), "vwxyz" (7..12).
+        let view = view_of("abcde\n\nvwxyz");
+        assert_eq!(walk(&view, 4, &[1, 1]), vec![6, 11], "back to column 4");
+        assert_eq!(walk(&view, 11, &[-1, -1]), vec![6, 4]);
+    }
+
+    #[test]
+    fn column_is_kept_in_screen_cells_across_chinese_rows() {
+        // Rows: "ab你好" (cells a b 你你 好好), "一二三" (一一 二二 三三).
+        let view = view_of("ab你好\n一二三");
+        // From before 好 (column 4) down: column 4 is 三's left half.
+        assert_eq!(walk(&view, 3, &[1]), vec![7]);
+        // From before 二 (column 2) up: column 2 is 你.
+        assert_eq!(walk(&view, 6, &[-1]), vec![2]);
+        // Column 3 (right half of 你) going down lands before 二.
+        let (_, goal) = view.vertical(2, Some(3), 1).unwrap();
+        assert_eq!(goal, 3);
+        assert_eq!(view.vertical(2, Some(3), 1).unwrap().0, 6);
+    }
+
+    #[test]
+    fn first_and_last_rows_do_not_move() {
+        let view = view_of("uno\ndos");
+        assert_eq!(view.vertical(1, None, -1), None);
+        assert_eq!(view.vertical(5, None, 1), None);
+    }
+
+    #[test]
+    fn page_moves_stop_at_the_first_and_last_rows() {
+        let text: String = (1..=10).map(|i| format!("línea{i}\n")).collect();
+        let view = view_of(&text);
+        // Each "líneaN" is 6 or 7 chars; width 6 wraps the longer ones, so
+        // just check the ends and that the column survives.
+        let last_row = view.rows.len() - 1;
+        let (pos, _) = view.vertical(2, None, 100).unwrap();
+        assert_eq!(view.row_of(pos), last_row);
+        let (pos, goal) = view.vertical(pos, Some(2), -100).unwrap();
+        assert_eq!((pos, goal), (2, 2));
     }
 
     #[test]
