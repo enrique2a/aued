@@ -64,7 +64,8 @@ Repository: https://github.com/enrique2a/aued
   status hint) but navigation, search, mark/copy and save still work —
   this protects against accidental edits (e.g. fat-fingering on a phone)
   without turning the editor modal.
-- Console: bottom bar with shortcuts, mouse, clipboard through OSC 52
+- Console: bottom bar with shortcuts, mouse (click, drag, double-click,
+  wheel; `--no-mouse` turns it off), clipboard through OSC 52
   (over SSH) plus the system clipboard program on a local desktop
   (wl-copy, xclip/xsel, pbcopy), since some terminals ignore OSC 52.
 - File browser for Open and Save as: arrows move, Enter opens (or, when

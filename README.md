@@ -24,7 +24,7 @@ graphical mode (including on Windows through RDP from a phone).
 
 ```sh
 cargo build
-cargo run --bin aued -- [-r|--read-only] [file]
+cargo run --bin aued -- [-r|--read-only] [--no-mouse] [file]
 ```
 
 Without a file, aued opens an empty, untitled document; Ctrl+S then shows
@@ -34,6 +34,12 @@ first save. Ctrl+O opens a file browser: move with the arrows, Enter opens a
 file or folder, Backspace goes up, and typing filters the list (or offers to
 create a new file with that name). It asks first if there are unsaved
 changes.
+
+## Mouse
+
+Click moves the cursor, drag selects, double-click selects a word and the
+wheel (or a swipe in Termux) scrolls. While aued uses the mouse, hold Shift
+for the terminal's own selection, or start aued with `--no-mouse`.
 
 ## Clipboard
 

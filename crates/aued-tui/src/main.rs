@@ -8,7 +8,8 @@ mod clipboard;
 use aued_core::Buffer;
 use browser::{Action, Browser, Mode};
 use crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::execute;
 use ratatui::layout::{Constraint, Layout};
@@ -42,16 +43,22 @@ Ctrl+R          Find and replace (Tab switches field, Enter replaces
 Ctrl+L          Toggle read-only mode
 F10 / Ctrl+H    This help
 
+Mouse           Click moves the cursor, drag selects, double-click
+                selects a word, wheel scrolls. Hold Shift for the
+                terminal's own selection, or start with --no-mouse.
+
 Esc to close this help";
 
 fn main() -> io::Result<()> {
     let mut read_only = false;
+    let mut mouse = true;
     let mut file_arg: Option<String> = None;
     let mut args = env::args();
     let program = args.next().unwrap_or_else(|| "aued".to_string());
     for arg in args {
         match arg.as_str() {
             "-r" | "--read-only" => read_only = true,
+            "--no-mouse" => mouse = false,
             _ => {
                 if file_arg.is_none() {
                     file_arg = Some(arg);
@@ -69,7 +76,13 @@ fn main() -> io::Result<()> {
 
     let mut terminal = ratatui::try_init()?;
     execute!(io::stdout(), EnableBracketedPaste)?;
+    if mouse {
+        execute!(io::stdout(), EnableMouseCapture)?;
+    }
     let result = run(&mut terminal, &mut buffer, read_only);
+    if mouse {
+        let _ = execute!(io::stdout(), DisableMouseCapture);
+    }
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::try_restore()?;
     result
@@ -130,6 +143,80 @@ fn load_file(path: &Path) -> Result<Buffer, String> {
         }
         _ => format!("Can't open {}: {e}", short_name(path)),
     })
+}
+
+/// Handles a mouse event over the text: click moves the cursor, drag
+/// selects, double-click selects a word, the wheel scrolls the view.
+fn handle_text_mouse(
+    m: MouseEvent,
+    buffer: &mut Buffer,
+    view: &TextView,
+    scroll: &mut u16,
+    follow_cursor: &mut bool,
+    drag_anchor: &mut Option<usize>,
+    last_click: &mut Option<(std::time::Instant, u16, u16)>,
+) {
+    let area = view.area;
+    let inside = m.row >= area.y && m.row < area.bottom();
+    match m.kind {
+        MouseEventKind::ScrollUp => {
+            *scroll = scroll.saturating_sub(WHEEL_LINES as u16);
+            *follow_cursor = false;
+        }
+        MouseEventKind::ScrollDown => {
+            *scroll = scroll.saturating_add(WHEEL_LINES as u16);
+            *follow_cursor = false;
+        }
+        MouseEventKind::Down(MouseButton::Left) if inside => {
+            let pos = view.position_at(m.column, m.row, *scroll as usize);
+            let now = std::time::Instant::now();
+            let double = last_click.is_some_and(|(t, x, y)| {
+                now.duration_since(t) <= DOUBLE_CLICK && x == m.column && y == m.row
+            });
+            *follow_cursor = true;
+            if double {
+                *last_click = None;
+                *drag_anchor = None;
+                if let Some((start, end)) = buffer.word_range_at(pos) {
+                    buffer.set_mark(start);
+                    buffer.set_cursor(end);
+                }
+                return;
+            }
+            *last_click = Some((now, m.column, m.row));
+            buffer.clear_mark();
+            buffer.set_cursor(pos);
+            *drag_anchor = Some(pos);
+        }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            let Some(anchor) = *drag_anchor else {
+                return;
+            };
+            // Dragging past the top or bottom edge scrolls one line.
+            let y = if m.row < area.y {
+                *scroll = scroll.saturating_sub(1);
+                area.y
+            } else if m.row >= area.bottom() {
+                let max = view.rows.len().saturating_sub(area.height as usize) as u16;
+                *scroll = (*scroll + 1).min(max);
+                area.bottom().saturating_sub(1)
+            } else {
+                m.row
+            };
+            let pos = view.position_at(m.column, y, *scroll as usize);
+            *follow_cursor = true;
+            buffer.set_mark(anchor);
+            buffer.set_cursor(pos);
+        }
+        MouseEventKind::Up(MouseButton::Left) => {
+            *drag_anchor = None;
+            // A plain click leaves no empty selection behind.
+            if buffer.mark() == Some(buffer.cursor()) {
+                buffer.clear_mark();
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Opens the file browser in the current file's folder, or in the folder
@@ -272,6 +359,55 @@ impl SearchState {
     }
 }
 
+/// Where one visual row's text sits in the document, kept from the last
+/// draw so mouse positions can be mapped back to text positions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct RowSpan {
+    start: usize,
+    len: usize,
+    /// Whether this is the last (or only) row of its line, so a click past
+    /// its text lands at the end of the line rather than on the next row.
+    last_of_line: bool,
+}
+
+/// The text area as last drawn.
+#[derive(Debug, Default)]
+struct TextView {
+    area: ratatui::layout::Rect,
+    gutter_width: usize,
+    rows: Vec<RowSpan>,
+}
+
+impl TextView {
+    /// The document position under screen cell (`x`, `y`) with the view
+    /// scrolled to `scroll`. Cells on the line-number gutter map to the
+    /// row's start, cells past a row's text to its end, and cells below
+    /// the last row to the end of the document.
+    fn position_at(&self, x: u16, y: u16, scroll: usize) -> usize {
+        let doc_end = self.rows.last().map_or(0, |r| r.start + r.len);
+        let row = scroll + y.saturating_sub(self.area.y) as usize;
+        let Some(span) = self.rows.get(row) else {
+            return doc_end;
+        };
+        let col = (x.saturating_sub(self.area.x) as usize).saturating_sub(self.gutter_width + 1);
+        // On a wrapped row, its last cell is the furthest a click can land;
+        // one more would be the start of the next row.
+        let max = if span.last_of_line {
+            span.len
+        } else {
+            span.len.saturating_sub(1)
+        };
+        span.start + col.min(max)
+    }
+}
+
+/// How long two clicks on the same cell may be apart to count as a
+/// double-click.
+const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
+
+/// Lines scrolled per mouse-wheel step.
+const WHEEL_LINES: usize = 3;
+
 fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool) -> io::Result<()> {
     let mut status = String::new();
     let mut confirm_quit = false;
@@ -283,6 +419,12 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut clipboard = String::new();
     let mut search: Option<SearchState> = None;
     let mut scroll: u16 = 0;
+    // False after the wheel scrolls the view away from the cursor; any key
+    // brings the view back to it.
+    let mut follow_cursor = true;
+    let mut view = TextView::default();
+    let mut drag_anchor: Option<usize> = None;
+    let mut last_click: Option<(std::time::Instant, u16, u16)> = None;
 
     loop {
         terminal.draw(|frame| {
@@ -327,13 +469,30 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             let cursor_visual_row = line_start_row[cur_line] + row_in_line;
 
             let height = text_area.height as usize;
-            if height > 0 {
+            if height > 0 && follow_cursor {
                 if cursor_visual_row < scroll as usize {
                     scroll = cursor_visual_row as u16;
                 } else if cursor_visual_row >= scroll as usize + height {
                     scroll = (cursor_visual_row + 1 - height) as u16;
                 }
             }
+            // The wheel may have asked for more than there is: stop when the
+            // last row reaches the bottom of the screen.
+            scroll = scroll.min(visual_rows.len().saturating_sub(height) as u16);
+
+            view = TextView {
+                area: text_area,
+                gutter_width,
+                rows: visual_rows
+                    .iter()
+                    .enumerate()
+                    .map(|(i, r)| RowSpan {
+                        start: r.abs_start,
+                        len: r.text.chars().count(),
+                        last_of_line: visual_rows.get(i + 1).is_none_or(|next| next.label.is_some()),
+                    })
+                    .collect(),
+            };
 
             let selection = buffer.selection_range();
             let highlight = |abs: usize| -> Option<Style> {
@@ -419,15 +578,55 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
             // NOTE: assumes one terminal column per char; double-width CJK
             // columns are handled in a later stage, per CLAUDE.md.
-            let cursor_x = (text_area.x + gutter_width as u16 + 1 + col_in_row as u16)
-                .min(text_area.right().saturating_sub(1));
-            let cursor_y = (text_area.y + (cursor_visual_row - scroll as usize) as u16)
-                .min(text_area.bottom().saturating_sub(1));
-            frame.set_cursor_position((cursor_x, cursor_y));
+            // After wheel scrolling the cursor may be off screen: then it
+            // isn't drawn at all.
+            if let Some(row_on_screen) = cursor_visual_row
+                .checked_sub(scroll as usize)
+                .filter(|&r| r < height)
+            {
+                let cursor_x = (text_area.x + gutter_width as u16 + 1 + col_in_row as u16)
+                    .min(text_area.right().saturating_sub(1));
+                let cursor_y = text_area.y + row_on_screen as u16;
+                frame.set_cursor_position((cursor_x, cursor_y));
+            }
         })?;
 
         let key = match event::read()? {
-            Event::Key(k) if k.kind == KeyEventKind::Press => k,
+            Event::Key(k) if k.kind == KeyEventKind::Press => {
+                follow_cursor = true;
+                k
+            }
+            Event::Mouse(m) if help_visible => {
+                if matches!(m.kind, MouseEventKind::Down(_)) {
+                    help_visible = false;
+                }
+                continue;
+            }
+            // The mouse is ignored while a question, prompt, the find bar or
+            // the browser has the keyboard.
+            Event::Mouse(_)
+                if confirm_quit
+                    || confirm_discard
+                    || confirm_overwrite.is_some()
+                    || goto_input.is_some()
+                    || search.is_some()
+                    || browser.is_some() =>
+            {
+                continue
+            }
+            Event::Mouse(m) => {
+                handle_text_mouse(
+                    m,
+                    buffer,
+                    &view,
+                    &mut scroll,
+                    &mut follow_cursor,
+                    &mut drag_anchor,
+                    &mut last_click,
+                );
+                status.clear();
+                continue;
+            }
             Event::Paste(text) if browser.is_some() => {
                 if let Some(b) = browser.as_mut() {
                     b.paste(&text);
@@ -817,6 +1016,60 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// A view of "hola\nmundo largo\n" wrapped at 6 columns, with a
+    /// 1-digit gutter (so text starts at x = 2) and the area at y = 0.
+    fn sample_view() -> TextView {
+        let mut buffer = Buffer::new();
+        buffer.insert("hola\nmundo largo\n");
+        let (_, rows) = build_visual_rows(&buffer, 6);
+        TextView {
+            area: ratatui::layout::Rect::new(0, 0, 8, 3),
+            gutter_width: 1,
+            rows: rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| RowSpan {
+                    start: r.abs_start,
+                    len: r.text.chars().count(),
+                    last_of_line: rows.get(i + 1).is_none_or(|n| n.label.is_some()),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn click_maps_screen_cells_to_text_positions() {
+        let view = sample_view();
+        // Rows: "hola" (0..4), "mundo " (5..11), "largo" (11..16), "" (17).
+        assert_eq!(view.position_at(2, 0, 0), 0, "first char");
+        assert_eq!(view.position_at(4, 0, 0), 2, "inside hola");
+        assert_eq!(view.position_at(0, 0, 0), 0, "gutter: row start");
+        assert_eq!(view.position_at(7, 0, 0), 4, "past the text: end of line");
+        assert_eq!(view.position_at(3, 1, 0), 6, "first wrapped row");
+        assert_eq!(
+            view.position_at(7, 1, 0),
+            10,
+            "end of a wrapped row stays on it"
+        );
+        assert_eq!(
+            view.position_at(7, 2, 0),
+            16,
+            "last wrapped row: end of line"
+        );
+    }
+
+    #[test]
+    fn click_accounts_for_scrolling_and_space_below_the_text() {
+        let view = sample_view();
+        assert_eq!(view.position_at(2, 0, 2), 11, "scrolled by two rows");
+        assert_eq!(view.position_at(2, 1, 2), 17, "the empty last line");
+        assert_eq!(
+            view.position_at(5, 2, 2),
+            17,
+            "below the text: document end"
+        );
     }
 
     #[test]

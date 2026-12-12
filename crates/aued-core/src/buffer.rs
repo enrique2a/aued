@@ -448,6 +448,37 @@ impl Buffer {
         self.mark = None;
     }
 
+    /// Sets the mark at `pos` (clamped to the text), e.g. where a mouse
+    /// drag started.
+    pub fn set_mark(&mut self, pos: usize) {
+        self.mark = Some(pos.min(self.rope.len_chars()));
+    }
+
+    /// The char range of the word at `pos`, with the same word definition
+    /// as [`Buffer::copy_word`]. A position just after a word (e.g. at the
+    /// end of a line) counts as on it. `None` on spaces or punctuation.
+    pub fn word_range_at(&self, pos: usize) -> Option<(usize, usize)> {
+        let len = self.rope.len_chars();
+        let pos = pos.min(len);
+        let on_word = |i: usize| i < len && is_word_char(self.rope.char(i));
+        let anchor = if on_word(pos) {
+            pos
+        } else if pos > 0 && on_word(pos - 1) {
+            pos - 1
+        } else {
+            return None;
+        };
+        let mut start = anchor;
+        while start > 0 && on_word(start - 1) {
+            start -= 1;
+        }
+        let mut end = anchor;
+        while on_word(end) {
+            end += 1;
+        }
+        Some((start, end))
+    }
+
     /// The char range between the mark and the cursor, sorted. `None` if
     /// no mark is set.
     pub fn selection_range(&self) -> Option<(usize, usize)> {
@@ -1479,6 +1510,30 @@ mod tests {
         type_str(&mut buf, "y");
         assert!(buf.undo());
         assert_eq!(buf.text(), "copiar estox");
+    }
+
+    #[test]
+    fn set_mark_clamps_and_selects_up_to_the_cursor() {
+        let mut buf = Buffer::new();
+        buf.insert("año 你好");
+        buf.set_mark(100);
+        assert_eq!(buf.mark(), Some(6));
+        buf.set_mark(4);
+        assert_eq!(buf.selected_text().as_deref(), Some("你好"));
+    }
+
+    #[test]
+    fn word_range_at_finds_the_word_under_a_position() {
+        let mut buf = Buffer::new();
+        buf.insert("¡Hola, niño_2! 🙂 你好");
+        assert_eq!(buf.word_range_at(2), Some((1, 5)), "inside Hola");
+        assert_eq!(buf.word_range_at(1), Some((1, 5)), "first char");
+        assert_eq!(buf.word_range_at(5), Some((1, 5)), "just after Hola");
+        assert_eq!(buf.word_range_at(9), Some((7, 13)), "niño_2");
+        assert_eq!(buf.word_range_at(0), None, "on ¡");
+        assert_eq!(buf.word_range_at(15), None, "on the emoji");
+        assert_eq!(buf.word_range_at(19), Some((17, 19)), "end of text");
+        assert_eq!(buf.word_range_at(500), Some((17, 19)), "clamped");
     }
 
     #[test]
