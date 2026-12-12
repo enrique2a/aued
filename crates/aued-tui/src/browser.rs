@@ -1,5 +1,6 @@
-//! The file browser shown by Ctrl+O: a folder listing you move through
-//! with the arrows and filter by typing, so nobody has to type full paths.
+//! The file browser shown by Ctrl+O and by "Save as": a folder listing you
+//! move through with the arrows and filter by typing, so nobody has to type
+//! full paths.
 
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,15 @@ use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
 
+/// What the browser is for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mode {
+    /// Pick a file to open (Ctrl+O).
+    Open,
+    /// Pick a folder and a name to save under ("Save as").
+    Save,
+}
+
 /// One selectable line of the browser.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Row {
@@ -18,8 +28,10 @@ pub enum Row {
     Parent,
     /// A file or folder in the current folder.
     Entry(Entry),
-    /// The typed name doesn't exist yet: create a new file with it.
+    /// Open mode: the typed name doesn't exist yet; create a file with it.
     NewFile(String),
+    /// Save mode: save in the current folder under the typed name.
+    SaveHere(String),
     /// The filter is a path (starts with `/` or `~`): follow it.
     TypedPath(PathBuf),
 }
@@ -33,11 +45,15 @@ pub enum Action {
     Cancel,
     /// Open (or create, if missing) this file and close the browser.
     Open(PathBuf),
+    /// Save the document to this path (the caller checks for an existing
+    /// file or folder there).
+    Save(PathBuf),
     /// Show this message in the status bar; the browser stays open.
     Message(String),
 }
 
 pub struct Browser {
+    mode: Mode,
     dir: PathBuf,
     entries: Vec<Entry>,
     filter: String,
@@ -50,8 +66,9 @@ pub struct Browser {
 impl Browser {
     /// Opens the browser on `dir`. Fails with a status message if the
     /// folder can't be read.
-    pub fn new(dir: &Path) -> Result<Self, String> {
+    pub fn new(mode: Mode, dir: &Path) -> Result<Self, String> {
         let mut browser = Self {
+            mode,
             dir: PathBuf::new(),
             entries: Vec::new(),
             filter: String::new(),
@@ -93,6 +110,13 @@ impl Browser {
             ))];
         }
         let matches = files::filter_entries(&self.entries, filter);
+        if self.mode == Mode::Save {
+            // The typed text is the file name, so saving under it comes
+            // first; matching names below can be picked to reuse them.
+            let mut rows = vec![Row::SaveHere(filter.to_string())];
+            rows.extend(matches.into_iter().cloned().map(Row::Entry));
+            return rows;
+        }
         let exact = matches.iter().any(|e| e.name == filter);
         let mut rows: Vec<Row> = matches.into_iter().cloned().map(Row::Entry).collect();
         if !exact {
@@ -180,13 +204,30 @@ impl Browser {
         match row {
             Row::Parent => self.go_up(),
             Row::Entry(e) if e.is_dir => self.enter_dir(&self.dir.join(&e.name)),
-            Row::Entry(e) => Action::Open(self.dir.join(&e.name)),
+            Row::Entry(e) => self.pick(self.dir.join(&e.name)),
             Row::NewFile(name) => Action::Open(self.dir.join(name)),
+            Row::SaveHere(name) => Action::Save(self.dir.join(name)),
             Row::TypedPath(path) if path.is_dir() => self.enter_dir(&path),
             Row::TypedPath(path) if self.filter.trim().ends_with('/') => {
                 Action::Message(format!("No such folder: {}", path.display()))
             }
-            Row::TypedPath(path) => Action::Open(path),
+            Row::TypedPath(path) => self.pick(path),
+        }
+    }
+
+    /// Opens or saves to a chosen file path, depending on the mode.
+    fn pick(&self, path: PathBuf) -> Action {
+        match self.mode {
+            Mode::Open => Action::Open(path),
+            Mode::Save => Action::Save(path),
+        }
+    }
+
+    /// The status-bar hint for this mode.
+    pub fn hint(&self) -> &'static str {
+        match self.mode {
+            Mode::Open => "↑↓ move  Enter open  Backspace up  type to filter  Esc cancel",
+            Mode::Save => "Type a name  ↑↓ move  Enter save/open folder  Backspace up  Esc cancel",
         }
     }
 
@@ -204,8 +245,12 @@ impl Browser {
             self.scroll = self.selected + 1 - list_height;
         }
 
+        let title = match self.mode {
+            Mode::Open => "Open",
+            Mode::Save => "Save in",
+        };
         let mut lines = vec![Line::styled(
-            format!(" Open — {}", self.dir.display()),
+            format!(" {title} — {}", self.dir.display()),
             Style::new().add_modifier(Modifier::BOLD),
         )];
         for (i, row) in rows.iter().enumerate().skip(self.scroll).take(list_height) {
@@ -214,7 +259,11 @@ impl Browser {
                 Row::Entry(e) if e.is_dir => format!(" {}/", e.name),
                 Row::Entry(e) => format!(" {}", e.name),
                 Row::NewFile(name) => format!(" New file: {name}"),
+                Row::SaveHere(name) => format!(" Save here as: {name}"),
                 Row::TypedPath(path) if path.is_dir() => format!(" Go to: {}/", path.display()),
+                Row::TypedPath(path) if self.mode == Mode::Save => {
+                    format!(" Save as: {}", path.display())
+                }
                 Row::TypedPath(path) => format!(" Open: {}", path.display()),
             };
             let style = if i == self.selected {
@@ -296,6 +345,7 @@ mod tests {
                 Row::Entry(e) if e.is_dir => format!("{}/", e.name),
                 Row::Entry(e) => e.name.clone(),
                 Row::NewFile(n) => format!("new:{n}"),
+                Row::SaveHere(n) => format!("save:{n}"),
                 Row::TypedPath(p) => format!("path:{}", p.display()),
             })
             .collect()
@@ -304,7 +354,7 @@ mod tests {
     #[test]
     fn lists_parent_then_folders_then_files_without_hidden_ones() {
         let dir = sample("list");
-        let b = Browser::new(&dir).unwrap();
+        let b = Browser::new(Mode::Open, &dir).unwrap();
         assert_eq!(
             labels(&b),
             vec!["../", "docs/", "nota2.txt", "notas ñ 你好.txt"]
@@ -315,7 +365,7 @@ mod tests {
     #[test]
     fn enter_on_a_folder_goes_in_and_backspace_comes_back_to_it() {
         let dir = sample("navigate");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         press(&mut b, KeyCode::Down); // docs/
         assert_eq!(press(&mut b, KeyCode::Enter), Action::None);
         assert_eq!(b.dir(), dir.join("docs"));
@@ -334,7 +384,7 @@ mod tests {
     #[test]
     fn enter_on_a_file_opens_it() {
         let dir = sample("open");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         press(&mut b, KeyCode::End);
         assert_eq!(
             press(&mut b, KeyCode::Enter),
@@ -346,7 +396,7 @@ mod tests {
     #[test]
     fn typing_filters_and_offers_a_new_file_last() {
         let dir = sample("filter");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         type_text(&mut b, "NOTA");
         assert_eq!(
             labels(&b),
@@ -362,7 +412,7 @@ mod tests {
     #[test]
     fn no_match_offers_only_the_new_file() {
         let dir = sample("new_file");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         type_text(&mut b, "receta.txt");
         assert_eq!(labels(&b), vec!["new:receta.txt"]);
         assert_eq!(
@@ -375,7 +425,7 @@ mod tests {
     #[test]
     fn an_exact_name_needs_no_new_file_row() {
         let dir = sample("exact");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         type_text(&mut b, "nota2.txt");
         assert_eq!(labels(&b), vec!["nota2.txt"]);
         cleanup(&dir);
@@ -384,7 +434,7 @@ mod tests {
     #[test]
     fn a_dot_shows_hidden_files_and_backspace_edits_the_filter() {
         let dir = sample("hidden");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         type_text(&mut b, ".");
         assert!(labels(&b).contains(&".oculto".to_string()));
         press(&mut b, KeyCode::Backspace);
@@ -396,7 +446,7 @@ mod tests {
     #[test]
     fn typed_paths_go_to_folders_or_open_files() {
         let dir = sample("typed");
-        let mut b = Browser::new(dir.parent().unwrap()).unwrap();
+        let mut b = Browser::new(Mode::Open, dir.parent().unwrap()).unwrap();
         b.paste(&dir.join("docs").display().to_string());
         assert_eq!(press(&mut b, KeyCode::Enter), Action::None);
         assert_eq!(b.dir(), dir.join("docs"));
@@ -412,7 +462,7 @@ mod tests {
     #[test]
     fn home_shortcut_expands() {
         let dir = sample("home");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         b.home = Some(dir.clone());
         type_text(&mut b, "~/docs");
         assert_eq!(
@@ -425,21 +475,86 @@ mod tests {
     #[test]
     fn an_unreadable_folder_reports_and_stays() {
         let dir = sample("missing");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         type_text(&mut b, "/no/such/aued/folder/");
         assert_eq!(
             press(&mut b, KeyCode::Enter),
             Action::Message("No such folder: /no/such/aued/folder/".to_string())
         );
         assert_eq!(b.dir(), dir, "stays where it was");
-        assert!(Browser::new(Path::new("/no/such/aued/folder")).is_err());
+        assert!(Browser::new(Mode::Open, Path::new("/no/such/aued/folder")).is_err());
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn save_mode_lists_like_open_until_a_name_is_typed() {
+        let dir = sample("save_list");
+        let b = Browser::new(Mode::Save, &dir).unwrap();
+        assert_eq!(
+            labels(&b),
+            vec!["../", "docs/", "nota2.txt", "notas ñ 你好.txt"]
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn save_mode_offers_save_here_first_then_matching_names() {
+        let dir = sample("save_here");
+        let mut b = Browser::new(Mode::Save, &dir).unwrap();
+        type_text(&mut b, "nota");
+        assert_eq!(
+            labels(&b),
+            vec!["save:nota", "nota2.txt", "notas ñ 你好.txt"]
+        );
+        assert_eq!(
+            press(&mut b, KeyCode::Enter),
+            Action::Save(dir.join("nota"))
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn save_mode_enter_on_an_existing_file_saves_over_it() {
+        let dir = sample("save_existing");
+        let mut b = Browser::new(Mode::Save, &dir).unwrap();
+        press(&mut b, KeyCode::End);
+        assert_eq!(
+            press(&mut b, KeyCode::Enter),
+            Action::Save(dir.join("notas ñ 你好.txt"))
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn save_mode_goes_into_folders_and_saves_there() {
+        let dir = sample("save_folder");
+        let mut b = Browser::new(Mode::Save, &dir).unwrap();
+        press(&mut b, KeyCode::Down); // docs/
+        assert_eq!(press(&mut b, KeyCode::Enter), Action::None);
+        type_text(&mut b, "receta ñ.txt");
+        assert_eq!(
+            press(&mut b, KeyCode::Enter),
+            Action::Save(dir.join("docs").join("receta ñ.txt"))
+        );
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn save_mode_typed_paths_save_there() {
+        let dir = sample("save_typed");
+        let mut b = Browser::new(Mode::Save, &dir).unwrap();
+        b.paste(&dir.join("docs").join("x.txt").display().to_string());
+        assert_eq!(
+            press(&mut b, KeyCode::Enter),
+            Action::Save(dir.join("docs").join("x.txt"))
+        );
         cleanup(&dir);
     }
 
     #[test]
     fn selection_stays_within_the_rows() {
         let dir = sample("bounds");
-        let mut b = Browser::new(&dir).unwrap();
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
         for _ in 0..10 {
             press(&mut b, KeyCode::Down);
         }

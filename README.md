@@ -27,8 +27,9 @@ cargo build
 cargo run --bin aued -- [-r|--read-only] [file]
 ```
 
-Without a file, aued opens an empty, untitled document; Ctrl+S then asks
-for a file name. With a file that doesn't exist yet, it is created on the
+Without a file, aued opens an empty, untitled document; Ctrl+S then shows
+the same file browser to pick a folder, where you type the new name (or pick
+an existing file to overwrite, after confirming). With a file that doesn't exist yet, it is created on the
 first save. Ctrl+O opens a file browser: move with the arrows, Enter opens a
 file or folder, Backspace goes up, and typing filters the list (or offers to
 create a new file with that name). It asks first if there are unsaved

@@ -6,7 +6,7 @@ mod browser;
 mod clipboard;
 
 use aued_core::Buffer;
-use browser::{Action, Browser};
+use browser::{Action, Browser, Mode};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
@@ -18,7 +18,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
 
 const HELP_TEXT: &str = "\
-Ctrl+S          Save (asks for a file name if the document is untitled)
+Ctrl+S          Save (untitled: pick a folder and type a name)
 Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
                 goes up, typing filters (asks first if unsaved)
 Ctrl+Z          Undo (a word at a time when typing)
@@ -75,11 +75,9 @@ fn main() -> io::Result<()> {
     result
 }
 
-/// What to do with the file name typed into the "Save as" prompt.
+/// What to do with the path picked in the "Save as" browser.
 #[derive(Debug, PartialEq)]
 enum SaveTarget {
-    /// Nothing usable was typed; keep the prompt open.
-    Empty,
     /// The path names a directory, which can't be overwritten with text.
     Directory(PathBuf),
     /// A file already exists there; ask before overwriting it.
@@ -88,14 +86,8 @@ enum SaveTarget {
     Save(PathBuf),
 }
 
-/// Decides what the "Save as" prompt should do with `input`. Surrounding
-/// whitespace is ignored, since a stray space is easy to type on a phone.
-fn check_save_target(input: &str) -> SaveTarget {
-    let name = input.trim();
-    if name.is_empty() {
-        return SaveTarget::Empty;
-    }
-    let path = PathBuf::from(name);
+/// Decides what "Save as" should do with the picked `path`.
+fn check_save_target(path: PathBuf) -> SaveTarget {
     if path.is_dir() {
         SaveTarget::Directory(path)
     } else if path.exists() {
@@ -105,10 +97,19 @@ fn check_save_target(input: &str) -> SaveTarget {
     }
 }
 
+/// The last part of `path` (its file or folder name), for status
+/// messages: a full path would push the message off a narrow screen.
+fn short_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
 /// Saves `buffer` to `path` and returns the status-bar message.
 fn save_to(buffer: &mut Buffer, path: &Path) -> String {
     match buffer.save_as(path) {
-        Ok(()) => format!("Saved as {}", path.display()),
+        Ok(()) => format!("Saved as {}", short_name(path)),
         Err(e) => format!("Save failed: {e}"),
     }
 }
@@ -118,28 +119,28 @@ fn save_to(buffer: &mut Buffer, path: &Path) -> String {
 /// created there on the first save. Errors come back as a status message.
 fn load_file(path: &Path) -> Result<Buffer, String> {
     if path.is_dir() {
-        return Err(format!("{} is a folder", path.display()));
+        return Err(format!("{} is a folder", short_name(path)));
     }
     if !path.exists() {
         return Ok(Buffer::new_with_path(path));
     }
     Buffer::open(path).map_err(|e| match e.kind() {
         io::ErrorKind::InvalidData => {
-            format!("Can't open {}: not a UTF-8 text file", path.display())
+            format!("Can't open {}: not a UTF-8 text file", short_name(path))
         }
-        _ => format!("Can't open {}: {e}", path.display()),
+        _ => format!("Can't open {}: {e}", short_name(path)),
     })
 }
 
 /// Opens the file browser in the current file's folder, or in the folder
 /// aued was started from. Returns the status message (empty on success).
-fn open_browser(buffer: &Buffer, browser: &mut Option<Browser>) -> String {
+fn open_browser(mode: Mode, buffer: &Buffer, browser: &mut Option<Browser>) -> String {
     let start = buffer
         .path()
         .and_then(Path::parent)
         .filter(|p| !p.as_os_str().is_empty())
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
-    match Browser::new(&start).or_else(|_| Browser::new(Path::new("."))) {
+    match Browser::new(mode, &start).or_else(|_| Browser::new(mode, Path::new("."))) {
         Ok(b) => {
             *browser = Some(b);
             String::new()
@@ -275,7 +276,6 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut status = String::new();
     let mut confirm_quit = false;
     let mut goto_input: Option<String> = None;
-    let mut save_as_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
     let mut browser: Option<Browser> = None;
     let mut confirm_discard = false;
@@ -300,7 +300,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             if let Some(b) = browser.as_mut() {
                 let cursor = b.render(frame, text_area);
                 let hint = if status.is_empty() {
-                    "↑↓ move  Enter open  Backspace up  type to filter  Esc cancel"
+                    b.hint()
                 } else {
                     status.as_str()
                 };
@@ -369,13 +369,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             } else if confirm_discard {
                 "Unsaved changes. Discard them and open another file? (y/n)".to_string()
             } else if let Some(path) = &confirm_overwrite {
-                format!("{} exists. Overwrite? (y/n)", path.display())
-            } else if let Some(input) = &save_as_input {
-                if status.is_empty() {
-                    format!("Save as: {input}  [Enter save, Esc cancel]")
-                } else {
-                    format!("Save as: {input}  {status}")
-                }
+                format!("{} exists. Overwrite? (y/n)", short_name(path))
             } else if let Some(input) = &goto_input {
                 format!("Go to line: {input}")
             } else if let Some(s) = &search {
@@ -441,12 +435,6 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 status.clear();
                 continue;
             }
-            Event::Paste(text) if save_as_input.is_some() => {
-                if let Some(input) = save_as_input.as_mut() {
-                    input.extend(text.chars().filter(|c| !c.is_control()));
-                }
-                continue;
-            }
             Event::Paste(text) => {
                 if read_only {
                     status = "Read-only — Ctrl+L to unlock".to_string();
@@ -482,7 +470,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
         if confirm_discard {
             confirm_discard = false;
             if matches!(key.code, KeyCode::Char('y' | 'Y')) {
-                status = open_browser(buffer, &mut browser);
+                status = open_browser(Mode::Open, buffer, &mut browser);
             } else {
                 status = "Kept the current file".to_string();
             }
@@ -493,14 +481,33 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             status.clear();
             match b.handle_key(key) {
                 Action::None => {}
-                Action::Cancel => browser = None,
+                Action::Cancel => {
+                    browser = None;
+                    if buffer.path().is_none() {
+                        status = "Not saved".to_string();
+                    }
+                }
+                Action::Save(path) => match check_save_target(path) {
+                    // Stay in the browser so another name can be picked.
+                    SaveTarget::Directory(path) => {
+                        status = format!("{} is a folder", short_name(&path));
+                    }
+                    SaveTarget::ConfirmOverwrite(path) => {
+                        browser = None;
+                        confirm_overwrite = Some(path);
+                    }
+                    SaveTarget::Save(path) => {
+                        status = save_to(buffer, &path);
+                        // On failure, stay in the browser to pick elsewhere.
+                        if buffer.path() == Some(path.as_path()) {
+                            browser = None;
+                        }
+                    }
+                },
                 Action::Message(msg) => status = msg,
                 Action::Open(path) => match load_file(&path) {
                     Ok(new_buffer) => {
-                        let name = path.file_name().map_or_else(
-                            || path.display().to_string(),
-                            |n| n.to_string_lossy().into_owned(),
-                        );
+                        let name = short_name(&path);
                         status = if path.exists() {
                             format!("Opened {name}")
                         } else {
@@ -524,44 +531,6 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 KeyCode::Char('y' | 'Y') => save_to(buffer, &path),
                 _ => "Not saved".to_string(),
             };
-            continue;
-        }
-
-        if let Some(input) = save_as_input.as_mut() {
-            match key.code {
-                KeyCode::Esc => {
-                    save_as_input = None;
-                    status = "Not saved".to_string();
-                }
-                KeyCode::Enter => match check_save_target(input) {
-                    SaveTarget::Empty => status = "Type a file name".to_string(),
-                    SaveTarget::Directory(path) => {
-                        status = format!("{} is a folder", path.display());
-                    }
-                    SaveTarget::ConfirmOverwrite(path) => {
-                        save_as_input = None;
-                        status.clear();
-                        confirm_overwrite = Some(path);
-                    }
-                    SaveTarget::Save(path) => {
-                        status = save_to(buffer, &path);
-                        // Keep the prompt open on failure so the name can be fixed.
-                        if buffer.path() == Some(path.as_path()) {
-                            save_as_input = None;
-                        }
-                    }
-                },
-                KeyCode::Backspace => {
-                    input.pop();
-                    status.clear();
-                }
-                KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
-                KeyCode::Char(c) => {
-                    input.push(c);
-                    status.clear();
-                }
-                _ => {}
-            }
             continue;
         }
 
@@ -649,8 +618,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             KeyCode::F(8) => buffer.toggle_mark(),
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
                 's' | 'S' if buffer.path().is_none() => {
-                    save_as_input = Some(String::new());
-                    status.clear();
+                    status = open_browser(Mode::Save, buffer, &mut browser);
                 }
                 's' | 'S' => {
                     status = match buffer.save() {
@@ -680,7 +648,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                         confirm_discard = true;
                         status.clear();
                     } else {
-                        status = open_browser(buffer, &mut browser);
+                        status = open_browser(Mode::Open, buffer, &mut browser);
                     }
                 }
                 'q' | 'Q' => {
@@ -852,17 +820,20 @@ mod tests {
     }
 
     #[test]
-    fn save_target_rejects_blank_input() {
-        assert_eq!(check_save_target(""), SaveTarget::Empty);
-        assert_eq!(check_save_target("   "), SaveTarget::Empty);
+    fn short_name_keeps_only_the_last_part() {
+        assert_eq!(
+            short_name(Path::new("/home/ana/docs/carta ñ 你好.txt")),
+            "carta ñ 你好.txt"
+        );
+        assert_eq!(short_name(Path::new("notas.txt")), "notas.txt");
+        assert_eq!(short_name(Path::new("/")), "/");
     }
 
     #[test]
-    fn save_target_new_file_saves_directly_and_trims_spaces() {
+    fn save_target_new_file_saves_directly() {
         let dir = temp_dir("new_file");
         let path = dir.join("notas ñ 你好.txt");
-        let input = format!("  {}  ", path.display());
-        assert_eq!(check_save_target(&input), SaveTarget::Save(path));
+        assert_eq!(check_save_target(path.clone()), SaveTarget::Save(path));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -872,7 +843,7 @@ mod tests {
         let path = dir.join("existing.txt");
         std::fs::write(&path, "old").unwrap();
         assert_eq!(
-            check_save_target(&path.display().to_string()),
+            check_save_target(path.clone()),
             SaveTarget::ConfirmOverwrite(path)
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -882,7 +853,7 @@ mod tests {
     fn save_target_refuses_a_directory() {
         let dir = temp_dir("directory");
         assert_eq!(
-            check_save_target(&dir.display().to_string()),
+            check_save_target(dir.clone()),
             SaveTarget::Directory(dir.clone())
         );
         let _ = std::fs::remove_dir_all(&dir);
