@@ -6,3 +6,4 @@ license = "Apache-2.0"
 description = "Core editing engine for aued: text buffer, cursor, selection, undo, search, files."
 
 [dependencies]
+ropey = "1.6.1"
