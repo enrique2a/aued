@@ -24,6 +24,10 @@
 //! - **No crash.** Inputs are checked, and a panic inside a call is caught
 //!   and turned into the default return value, so a bug can't take the
 //!   app (and its unsaved tabs) down with it.
+//! - **Memory for arguments.** [`aued_buf_new`] allocates zeroed memory,
+//!   aligned for any argument type, for text going in and for out values;
+//!   [`aued_buf_free`] gives it back. This saves the app a dependency on
+//!   an allocator package.
 //! - **Threads.** A workspace must be used from one thread at a time.
 //!
 //! # Safety
@@ -43,6 +47,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use aued_core::i18n::{self, Lang, Translations};
+use aued_core::settings::{self, Settings};
 use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
@@ -232,6 +238,101 @@ pub unsafe extern "C" fn aued_ranges_free(r: AuedRanges) {
 #[no_mangle]
 pub extern "C" fn aued_last_error() -> AuedStr {
     out_str(LAST_ERROR.with(|e| e.borrow().clone()))
+}
+
+/// Allocates `len` zeroed bytes (at least one), aligned to 8 bytes, for
+/// the caller's arguments and out values. Free with [`aued_buf_free`] and
+/// the same `len`.
+#[no_mangle]
+pub extern "C" fn aued_buf_new(len: usize) -> *mut u8 {
+    let words = len.max(1).div_ceil(8);
+    Box::into_raw(vec![0u64; words].into_boxed_slice()) as *mut u8
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_buf_free(ptr: *mut u8, len: usize) {
+    if !ptr.is_null() {
+        let words = len.max(1).div_ceil(8);
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
+            ptr as *mut u64,
+            words,
+        )));
+    }
+}
+
+// ---------------------------------------------------------------- language
+
+thread_local! {
+    // Parsed once per language, not on every call.
+    static TRANSLATIONS: RefCell<Option<Translations>> = const { RefCell::new(None) };
+}
+
+/// The language to start in, as a code (`en`, `es`, `zh-CN`): the one
+/// saved in the settings file (shared with the console), else the
+/// system's from the environment (desktop), else `locale` (the app's
+/// platform locale, such as `es_MX` on a phone), else English.
+#[no_mangle]
+pub unsafe extern "C" fn aued_lang_startup(locale: *const u8, len: usize) -> AuedStr {
+    let locale = in_str(locale, len).unwrap_or("");
+    let lang = catch_unwind(|| {
+        let env = |name: &str| std::env::var(name).ok();
+        settings::settings_path(env, std::env::consts::OS)
+            .and_then(|path| Settings::load(&path).get("lang").and_then(Lang::from_code))
+            .or_else(|| i18n::detect_system_lang(env))
+            .or_else(|| Lang::from_code(locale))
+            .unwrap_or(Lang::En)
+    })
+    .unwrap_or(Lang::En);
+    out_str(lang.code().to_string())
+}
+
+/// The text for `key` in language `lang` (a code; unknown means English),
+/// with its variables filled from `args`: names and values separated by
+/// NUL bytes, `name\0value\0name\0value`. File names can't contain NUL,
+/// so any value fits. A missing text falls back to English, then to the
+/// key itself.
+#[no_mangle]
+pub unsafe extern "C" fn aued_translate(
+    lang: *const u8,
+    lang_len: usize,
+    key: *const u8,
+    key_len: usize,
+    args: *const u8,
+    args_len: usize,
+) -> AuedStr {
+    let (Some(lang), Some(key), Some(args)) = (
+        in_str(lang, lang_len),
+        in_str(key, key_len),
+        in_str(args, args_len),
+    ) else {
+        return out_str(String::new());
+    };
+    let lang = Lang::from_code(lang).unwrap_or(Lang::En);
+    let pairs: Vec<&str> = if args.is_empty() {
+        Vec::new()
+    } else {
+        args.split('\0').collect()
+    };
+    let args: Vec<(&str, &str)> = pairs
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|[name, value]| (*name, *value))
+        .collect();
+    let text = catch_unwind(AssertUnwindSafe(|| {
+        TRANSLATIONS.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if cache.as_ref().is_none_or(|t| t.lang() != lang) {
+                *cache = Some(Translations::new(lang));
+            }
+            cache
+                .as_ref()
+                .map(|t| t.format(key, &args))
+                .unwrap_or_default()
+        })
+    }))
+    .unwrap_or_else(|_| key.to_string());
+    out_str(text)
 }
 
 // ---------------------------------------------------------------- tabs
@@ -951,6 +1052,66 @@ mod tests {
             aued_workspace_free(ws);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn buffers_are_aligned_and_freed() {
+        for len in [0, 1, 7, 8, 9, 100] {
+            let buf = aued_buf_new(len);
+            assert!(!buf.is_null());
+            assert_eq!(buf as usize % 8, 0, "aligned for usize out values");
+            unsafe {
+                assert!(std::slice::from_raw_parts(buf, len).iter().all(|&b| b == 0));
+                aued_buf_free(buf, len);
+            }
+        }
+        unsafe { aued_buf_free(ptr::null_mut(), 4) };
+    }
+
+    unsafe fn translate(lang: &str, key: &str, args: &str) -> String {
+        take(aued_translate(
+            lang.as_ptr(),
+            lang.len(),
+            key.as_ptr(),
+            key.len(),
+            args.as_ptr(),
+            args.len(),
+        ))
+    }
+
+    #[test]
+    fn translations_with_and_without_variables() {
+        unsafe {
+            assert_eq!(translate("es", "saved", ""), "Guardado");
+            assert_eq!(translate("zh-CN", "saved", ""), "已保存");
+            assert_eq!(
+                translate("es", "opened", "file\0a b.txt"),
+                "Abierto a b.txt"
+            );
+            assert_eq!(
+                translate("en", "open-failed", "file\0x.txt\0error\0denied"),
+                "Can't open x.txt: denied"
+            );
+            assert_eq!(translate("fr", "saved", ""), "Saved", "unknown language");
+            assert_eq!(translate("es", "no-such-key", ""), "no-such-key");
+            assert_eq!(
+                translate("es", "opened", "file"),
+                "Abierto {$file}",
+                "odd args ignored"
+            );
+        }
+    }
+
+    #[test]
+    fn startup_language_is_a_known_code() {
+        let locale = "es_MX";
+        let code = unsafe { take(aued_lang_startup(locale.as_ptr(), locale.len())) };
+        // Depends on the machine's settings and environment; it must at
+        // least be one of the supported languages.
+        assert!(
+            Lang::from_code(&code).is_some_and(|l| l.code() == code),
+            "{code}"
+        );
     }
 
     #[test]
