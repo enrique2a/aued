@@ -5,6 +5,7 @@
 
 mod buffer;
 pub mod files;
+pub mod i18n;
 mod workspace;
 
 pub use buffer::Buffer;
