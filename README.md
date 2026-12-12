@@ -20,7 +20,8 @@ graphical mode (including on Windows through RDP from a phone).
 - `crates/aued-ffi` — C-style API over aued-core for the Flutter app (shared
   library `libaued_ffi`; static for iOS). See the notes at the top of its
   `src/lib.rs` for the rules on handles, text, positions and errors.
-- `app/` — Flutter GUI, calling aued-ffi through `dart:ffi` (in progress).
+- `app/` — Flutter GUI, calling aued-ffi through `dart:ffi` (in progress;
+  see `app/README.md` to run and test it).
 - `i18n/` — translation files (English default, Spanish, Simplified Chinese).
 
 ## Building

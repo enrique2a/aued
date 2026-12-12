@@ -1,0 +1,168 @@
+// Calls the real Rust library through the bindings. Build it first:
+// `cargo build -p aued-ffi` in the repository root.
+
+import 'dart:io';
+
+import 'package:aued/src/aued_ffi.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// The debug build of the library, relative to app/ (where tests run).
+AuedLib loadLib() => AuedLib.load(path: '../target/debug/${libraryFileName()}');
+
+void main() {
+  late AuedLib lib;
+  late Workspace ws;
+  late Directory dir;
+
+  setUpAll(() => lib = loadLib());
+  setUp(() {
+    ws = lib.newWorkspace();
+    dir = Directory.systemTemp.createTempSync('aued_dart_test_');
+  });
+  tearDown(() {
+    ws.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  test('loading a missing library gives a clear error', () {
+    expect(
+      () => AuedLib.load(path: '/no/such/libaued_ffi.so'),
+      throwsA(isA<AuedLibraryException>()),
+    );
+  });
+
+  test('text in and out keeps every character', () {
+    ws.insert('hola ñandú\n你好 🙂 end');
+    expect(ws.lineCount, 2);
+    expect(ws.lineText(0), 'hola ñandú');
+    expect(ws.lineText(1), '你好 🙂 end');
+    expect(ws.lineText(9), '');
+    expect(ws.lengthChars, 19, reason: 'chars, not UTF-16 units');
+    expect(ws.text, 'hola ñandú\n你好 🙂 end');
+    expect(ws.lineStart(1), 11);
+    expect(ws.cursorLineCol, (1, 8));
+  });
+
+  test('editing, undo and motions', () {
+    ws.insert('uno dos');
+    ws.move(Motion.wordLeft);
+    expect(ws.cursor, 4);
+    ws.move(Motion.lineStart);
+    ws.insert('¡');
+    expect(ws.text, '¡uno dos');
+    expect(ws.undo(), isTrue);
+    expect(ws.text, 'uno dos');
+    expect(ws.redo(), isTrue);
+    ws.move(Motion.documentEnd);
+    ws.deleteBackward(4);
+    expect(ws.text, '¡uno');
+    ws.cursor = 0;
+    ws.deleteForward();
+    expect(ws.text, 'uno');
+    expect(ws.isDirty, isTrue);
+  });
+
+  test('mark, copy and word ranges', () {
+    ws.insert('uno dos\ntres');
+    expect(ws.mark, isNull);
+    expect(ws.selectedText, isNull);
+    ws.setMark(4);
+    ws.cursor = 7;
+    expect(ws.mark, 4);
+    expect(ws.selectedText, 'dos');
+    expect(ws.copyLine(1), 'tres\n');
+    expect(ws.copyLine(-1), isNull);
+    ws.cursor = 5;
+    expect(ws.copyWord(), 'dos', reason: 'cursor inside the word');
+    expect(ws.wordRangeAt(9), (8, 12));
+    ws.clearMark();
+    expect(ws.mark, isNull);
+  });
+
+  test('find and replace ignore case and accents', () {
+    ws.insert('Café cafe CAFÉ');
+    expect(ws.findAll('cafe'), [(0, 4), (5, 9), (10, 14)]);
+    expect(ws.findAll(''), isEmpty);
+    expect(ws.replaceRange(0, 4, 'té'), isTrue);
+    expect(ws.replaceAll('cafe', 'x'), 2);
+    expect(ws.text, 'té x x');
+    ws.undo();
+    expect(ws.text, 'té cafe CAFÉ');
+  });
+
+  test('tabs: open, already open, move, close', () {
+    final a = File('${dir.path}/a.txt')..writeAsStringSync('AAA');
+    final b = File('${dir.path}/b.txt')..writeAsStringSync('BBB');
+    expect(ws.open(a.path), 1);
+    expect(ws.open(b.path), 2);
+    expect(ws.open('${dir.path}/./a.txt'), 1);
+    expect(ws.tabCount, 3);
+    expect(ws.text, 'AAA');
+    expect(ws.tabPath(0), isNull);
+    expect(ws.tabPath(2), b.path);
+
+    ws.insert('!');
+    expect(ws.tabIsDirty(1), isTrue);
+    expect(ws.switchTab(2), isTrue);
+    expect(ws.tabIsDirty(2), isFalse);
+    expect(ws.moveTab(2, 0), isTrue);
+    expect(ws.activeTab, 0);
+    expect(ws.newTab(), 3);
+    ws.closeTab(3);
+    expect(ws.tabCount, 3);
+  });
+
+  test('file errors carry a status and a message', () {
+    final latin1 = File('${dir.path}/latin1.txt')
+      ..writeAsBytesSync([0x63, 0x61, 0x66, 0xe9]);
+    Matcher fails(AuedStatus status) => throwsA(
+      isA<AuedFileException>()
+          .having((e) => e.status, 'status', status)
+          .having((e) => e.message, 'message', isNotEmpty),
+    );
+    expect(
+      () => ws.open('${dir.path}/missing.txt'),
+      fails(AuedStatus.notFound),
+    );
+    expect(() => ws.open(latin1.path), fails(AuedStatus.notUtf8));
+    expect(() => ws.open(dir.path), fails(AuedStatus.isFolder));
+    expect(() => ws.save(), fails(AuedStatus.invalidArgument));
+    expect(ws.tabCount, 1);
+  });
+
+  test('save as, then save', () {
+    final path = '${dir.path}/nuevo.txt';
+    ws.insert('uno');
+    ws.saveAs(path);
+    expect(ws.isDirty, isFalse);
+    expect(ws.tabPath(0), path);
+    ws.insert(' dos');
+    ws.save();
+    expect(File(path).readAsStringSync(), 'uno dos');
+  });
+
+  test('translations with variables, in each language', () {
+    expect(lib.translate('es', 'saved'), 'Guardado');
+    expect(lib.translate('zh-CN', 'saved'), '已保存');
+    expect(
+      lib.translate('es', 'opened', {'file': 'mi archivo.txt'}),
+      'Abierto mi archivo.txt',
+    );
+    expect(
+      lib.translate('en', 'open-failed', {'file': 'x.txt', 'error': 'denied'}),
+      "Can't open x.txt: denied",
+    );
+    expect(['en', 'es', 'zh-CN'], contains(lib.startupLanguage('es_MX')));
+  });
+
+  test('char and UTF-16 offsets convert both ways', () {
+    const text = 'a🙂b你';
+    expect(charToUtf16(text, 0), 0);
+    expect(charToUtf16(text, 2), 3, reason: '🙂 is two UTF-16 units');
+    expect(charToUtf16(text, 4), 5);
+    expect(charToUtf16(text, 99), 5);
+    expect(utf16ToChar(text, 3), 2);
+    expect(utf16ToChar(text, 5), 4);
+    expect(utf16ToChar(text, 2), 2, reason: 'inside 🙂 rounds up');
+  });
+}
