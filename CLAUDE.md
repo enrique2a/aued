@@ -24,7 +24,8 @@ Repository: https://github.com/enrique2a/aued
 ## App languages
 - From the start: English (default), Spanish and Simplified Chinese.
 - No visible text hard-coded; use translation files.
-- Detect the system language and let the user change it.
+- Detect the system language and let the user change it (console: Tab on
+  the help screen, saved in a `settings` file; `--lang` overrides).
 - For Chinese: double-width characters, IME input, suitable fonts, line wrap
   without spaces, and word selection by segmentation.
 

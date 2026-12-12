@@ -37,10 +37,18 @@ changes.
 
 ## Languages
 
-aued is translated into English, Spanish and Simplified Chinese. It uses the
-system language (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES` or `LANG`), falling back
-to English; `--lang es` (or `en`, `zh-CN`) chooses one explicitly. The texts
-live in `i18n/` and are built into the binary.
+aued is translated into English, Spanish and Simplified Chinese. To change
+the language, open the help (F10 or Ctrl+H) and press Tab; the choice is saved
+in a small settings file:
+
+- Linux and others: `~/.config/aued/settings` (or `$XDG_CONFIG_HOME/aued/settings`)
+- macOS: `~/Library/Application Support/aued/settings`
+- Windows: `%APPDATA%\aued\settings`
+
+The language used is, in order: `--lang es` (or `en`, `zh-CN`) on the
+command line, the saved choice, the system language (`LANGUAGE`, `LC_ALL`,
+`LC_MESSAGES` or `LANG`), and English. The texts live in `i18n/` and are built
+into the binary.
 
 ## Mouse
 

@@ -37,6 +37,9 @@ help-text =
 
     Esc para cerrar esta ayuda
 help-close-hint = F10 / Ctrl+H o Esc para cerrar
+help-language = Idioma: { $name } — Tab para cambiar
+language-save-failed = Idioma cambiado, pero no se pudo guardar: { $error }
+settings-no-folder = no hay carpeta de ajustes (HOME no está definido)
 
 ## Barra de estado
 

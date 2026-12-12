@@ -36,6 +36,9 @@ help-text =
 
     按 Esc 关闭本帮助
 help-close-hint = 按 F10 / Ctrl+H 或 Esc 关闭
+help-language = 语言：{ $name } — 按 Tab 切换
+language-save-failed = 已切换语言，但无法保存：{ $error }
+settings-no-folder = 没有设置文件夹（未设置 HOME）
 
 ## 状态栏
 

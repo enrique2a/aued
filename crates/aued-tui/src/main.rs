@@ -7,6 +7,7 @@ mod clipboard;
 mod tr;
 
 use aued_core::i18n::{self, Lang};
+use aued_core::settings::{self, Settings};
 use aued_core::Buffer;
 use browser::{Action, Browser, Mode};
 use crossterm::event::{
@@ -29,9 +30,18 @@ fn main() -> io::Result<()> {
     let mut lang_arg: Option<String> = None;
     let mut args = env::args();
     let program = args.next().unwrap_or_else(|| "aued".to_string());
-    // The system language first, so errors about --lang itself are shown in
-    // it; --lang then takes over.
-    tr::set_lang(i18n::detect_system_lang(|name| env::var(name).ok()).unwrap_or(Lang::En));
+    // The language: --lang, else the one saved from the help screen, else
+    // the system's, else English. The first three are applied before
+    // reading --lang, so errors about --lang itself are shown in them.
+    let settings_path = settings::settings_path(|name| env::var(name).ok(), env::consts::OS);
+    let saved_lang = settings_path
+        .as_deref()
+        .and_then(|path| Settings::load(path).get("lang").and_then(Lang::from_code));
+    tr::set_lang(
+        saved_lang
+            .or_else(|| i18n::detect_system_lang(|name| env::var(name).ok()))
+            .unwrap_or(Lang::En),
+    );
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-r" | "--read-only" => read_only = true,
@@ -73,7 +83,12 @@ fn main() -> io::Result<()> {
     if mouse {
         execute!(io::stdout(), EnableMouseCapture)?;
     }
-    let result = run(&mut terminal, &mut buffer, read_only);
+    let result = run(
+        &mut terminal,
+        &mut buffer,
+        read_only,
+        settings_path.as_deref(),
+    );
     if mouse {
         let _ = execute!(io::stdout(), DisableMouseCapture);
     }
@@ -498,7 +513,32 @@ const DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(400);
 /// Lines scrolled per mouse-wheel step.
 const WHEEL_LINES: usize = 3;
 
-fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool) -> io::Result<()> {
+/// Switches to the next language and saves it as the user's choice.
+/// Returns a status message if it couldn't be saved.
+fn switch_language(settings_path: Option<&Path>) -> Option<String> {
+    let lang = tr::lang().next();
+    tr::set_lang(lang);
+    let error = match settings_path {
+        None => t("settings-no-folder"),
+        Some(path) => {
+            // Re-read the file so other settings in it are kept.
+            let mut settings = Settings::load(path);
+            settings.set("lang", lang.code());
+            match settings.save(path) {
+                Ok(()) => return None,
+                Err(e) => e.to_string(),
+            }
+        }
+    };
+    Some(tf("language-save-failed", &[("error", &error)]))
+}
+
+fn run(
+    terminal: &mut DefaultTerminal,
+    buffer: &mut Buffer,
+    mut read_only: bool,
+    settings_path: Option<&Path>,
+) -> io::Result<()> {
     let mut status = String::new();
     let mut confirm_quit = false;
     let mut goto_input: Option<String> = None;
@@ -527,8 +567,19 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             let status_area = chunks[1];
 
             if help_visible {
-                frame.render_widget(Paragraph::new(t("help-text")), text_area);
-                frame.render_widget(Paragraph::new(t("help-close-hint")), status_area);
+                let language = tf("help-language", &[("name", tr::lang().native_name())]);
+                let mut lines = vec![
+                    Line::styled(language, Style::new().add_modifier(Modifier::BOLD)),
+                    Line::raw(""),
+                ];
+                lines.extend(t("help-text").lines().map(|l| Line::raw(l.to_string())));
+                frame.render_widget(Paragraph::new(lines), text_area);
+                let hint = if status.is_empty() {
+                    t("help-close-hint")
+                } else {
+                    status.clone()
+                };
+                frame.render_widget(Paragraph::new(hint), status_area);
                 return;
             }
 
@@ -841,6 +892,10 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
         }
 
         if help_visible {
+            if key.code == KeyCode::Tab {
+                status = switch_language(settings_path).unwrap_or_default();
+                continue;
+            }
             if matches!(key.code, KeyCode::F(10) | KeyCode::Esc)
                 || matches!(key.code, KeyCode::Char('h' | 'H') if key.modifiers.contains(KeyModifiers::CONTROL))
             {
@@ -957,7 +1012,10 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
         }
 
         match key.code {
-            KeyCode::F(10) => help_visible = true,
+            KeyCode::F(10) => {
+                help_visible = true;
+                status.clear();
+            }
             KeyCode::F(8) => buffer.toggle_mark(),
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
                 's' | 'S' if buffer.path().is_none() => {
@@ -1029,7 +1087,10 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                         t("read-only-off")
                     };
                 }
-                'h' | 'H' => help_visible = true,
+                'h' | 'H' => {
+                    help_visible = true;
+                    status.clear();
+                }
                 'k' | 'K' => buffer.toggle_mark(),
                 'f' | 'F' => {
                     search = Some(SearchState::new(false));
@@ -1368,6 +1429,39 @@ mod tests {
             view.position_at(5, 2, 2),
             17,
             "below the text: document end"
+        );
+    }
+
+    #[test]
+    fn switching_language_saves_it_and_keeps_other_settings() {
+        let dir = temp_dir("switch_language");
+        let path = dir.join("aued").join("settings");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "# notas\nfuture = 1\n").unwrap();
+
+        tr::set_lang(Lang::En);
+        assert_eq!(switch_language(Some(&path)), None);
+        assert_eq!(tr::lang(), Lang::Es);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "# notas\nfuture = 1\nlang = es\n"
+        );
+
+        assert_eq!(switch_language(Some(&path)), None);
+        assert_eq!(tr::lang(), Lang::ZhCn);
+        assert_eq!(Settings::load(&path).get("lang"), Some("zh-CN"));
+        tr::set_lang(Lang::En);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn switching_language_without_a_settings_folder_says_so() {
+        tr::set_lang(Lang::ZhCn);
+        let msg = switch_language(None).expect("a message");
+        assert_eq!(tr::lang(), Lang::En, "still switched");
+        assert_eq!(
+            msg,
+            "Language changed, but it couldn't be saved: no settings folder (HOME is not set)"
         );
     }
 

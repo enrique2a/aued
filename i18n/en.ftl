@@ -36,6 +36,9 @@ help-text =
 
     Esc to close this help
 help-close-hint = F10 / Ctrl+H or Esc to close
+help-language = Language: { $name } — Tab to change
+language-save-failed = Language changed, but it couldn't be saved: { $error }
+settings-no-folder = no settings folder (HOME is not set)
 
 ## Status bar
 
