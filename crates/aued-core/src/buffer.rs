@@ -815,6 +815,29 @@ mod tests {
     }
 
     #[test]
+    fn untitled_buffer_needs_save_as() {
+        let mut buf = Buffer::new();
+        buf.insert("borrador ñ 你好");
+        assert_eq!(buf.path(), None);
+
+        let err = buf.save().expect_err("save without a path should fail");
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert!(buf.is_dirty(), "a failed save must keep the buffer dirty");
+
+        let path = temp_path("untitled.txt");
+        buf.save_as(&path).expect("save_as should succeed");
+        assert!(!buf.is_dirty());
+        assert_eq!(buf.path(), Some(path.as_path()));
+
+        // Later saves reuse the adopted path.
+        buf.insert("!");
+        buf.save().expect("save should now succeed");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "borrador ñ 你好!");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn delete_backward_at_start_is_noop() {
         let mut buf = Buffer::new();
         buf.insert("a");

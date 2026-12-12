@@ -1,6 +1,6 @@
 use std::env;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use aued_core::Buffer;
 use crossterm::event::{
@@ -14,7 +14,7 @@ use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
 
 const HELP_TEXT: &str = "\
-Ctrl+S          Save
+Ctrl+S          Save (asks for a file name if the document is untitled)
 Ctrl+Q          Quit (asks if there are unsaved changes)
 Ctrl+G          Go to line
 Arrows          Move cursor
@@ -50,15 +50,11 @@ fn main() -> io::Result<()> {
             }
         }
     }
-    let Some(file_arg) = file_arg else {
-        eprintln!("Usage: {program} [-r|--read-only] <file>");
-        std::process::exit(1);
-    };
-
-    let mut buffer = if Path::new(&file_arg).exists() {
-        Buffer::open(&file_arg)?
-    } else {
-        Buffer::new_with_path(&file_arg)
+    let mut buffer = match file_arg {
+        None => Buffer::new(),
+        Some(file_arg) if Path::new(&file_arg).exists() => Buffer::open(&file_arg)
+            .inspect_err(|e| eprintln!("{program}: cannot open {file_arg}: {e}"))?,
+        Some(file_arg) => Buffer::new_with_path(&file_arg),
     };
 
     let mut terminal = ratatui::try_init()?;
@@ -67,6 +63,44 @@ fn main() -> io::Result<()> {
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::try_restore()?;
     result
+}
+
+/// What to do with the file name typed into the "Save as" prompt.
+#[derive(Debug, PartialEq)]
+enum SaveTarget {
+    /// Nothing usable was typed; keep the prompt open.
+    Empty,
+    /// The path names a directory, which can't be overwritten with text.
+    Directory(PathBuf),
+    /// A file already exists there; ask before overwriting it.
+    ConfirmOverwrite(PathBuf),
+    /// Nothing is there yet; save directly.
+    Save(PathBuf),
+}
+
+/// Decides what the "Save as" prompt should do with `input`. Surrounding
+/// whitespace is ignored, since a stray space is easy to type on a phone.
+fn check_save_target(input: &str) -> SaveTarget {
+    let name = input.trim();
+    if name.is_empty() {
+        return SaveTarget::Empty;
+    }
+    let path = PathBuf::from(name);
+    if path.is_dir() {
+        SaveTarget::Directory(path)
+    } else if path.exists() {
+        SaveTarget::ConfirmOverwrite(path)
+    } else {
+        SaveTarget::Save(path)
+    }
+}
+
+/// Saves `buffer` to `path` and returns the status-bar message.
+fn save_to(buffer: &mut Buffer, path: &Path) -> String {
+    match buffer.save_as(path) {
+        Ok(()) => format!("Saved as {}", path.display()),
+        Err(e) => format!("Save failed: {e}"),
+    }
 }
 
 /// Truncates `path` (keeping its end) to fit in `max_width` columns, so the
@@ -233,6 +267,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut status = String::new();
     let mut confirm_quit = false;
     let mut goto_input: Option<String> = None;
+    let mut save_as_input: Option<String> = None;
+    let mut confirm_overwrite: Option<PathBuf> = None;
     let mut help_visible = false;
     let mut clipboard = String::new();
     let mut search: Option<SearchState> = None;
@@ -308,6 +344,14 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             let readonly_tag = if read_only { " [READ-ONLY]" } else { "" };
             let status_line = if confirm_quit {
                 "Unsaved changes. Quit anyway? (y/n)".to_string()
+            } else if let Some(path) = &confirm_overwrite {
+                format!("{} exists. Overwrite? (y/n)", path.display())
+            } else if let Some(input) = &save_as_input {
+                if status.is_empty() {
+                    format!("Save as: {input}  [Enter save, Esc cancel]")
+                } else {
+                    format!("Save as: {input}  {status}")
+                }
             } else if let Some(input) = &goto_input {
                 format!("Go to line: {input}")
             } else if let Some(s) = &search {
@@ -346,7 +390,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 let path_display = buffer
                     .path()
                     .map(|p| truncate_path(&p.display().to_string(), available))
-                    .unwrap_or_else(|| "[No Name]".to_string());
+                    .unwrap_or_else(|| "[Untitled]".to_string());
                 format!("{path_display}{suffix}")
             };
             frame.render_widget(Paragraph::new(status_line), status_area);
@@ -362,6 +406,12 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
         let key = match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => k,
+            Event::Paste(text) if save_as_input.is_some() => {
+                if let Some(input) = save_as_input.as_mut() {
+                    input.extend(text.chars().filter(|c| !c.is_control()));
+                }
+                continue;
+            }
             Event::Paste(text) => {
                 if read_only {
                     status = "Read-only — Ctrl+L to unlock".to_string();
@@ -390,6 +440,52 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     confirm_quit = false;
                     status.clear();
                 }
+            }
+            continue;
+        }
+
+        if let Some(path) = confirm_overwrite.take() {
+            status = match key.code {
+                KeyCode::Char('y' | 'Y') => save_to(buffer, &path),
+                _ => "Not saved".to_string(),
+            };
+            continue;
+        }
+
+        if let Some(input) = save_as_input.as_mut() {
+            match key.code {
+                KeyCode::Esc => {
+                    save_as_input = None;
+                    status = "Not saved".to_string();
+                }
+                KeyCode::Enter => match check_save_target(input) {
+                    SaveTarget::Empty => status = "Type a file name".to_string(),
+                    SaveTarget::Directory(path) => {
+                        status = format!("{} is a folder", path.display());
+                    }
+                    SaveTarget::ConfirmOverwrite(path) => {
+                        save_as_input = None;
+                        status.clear();
+                        confirm_overwrite = Some(path);
+                    }
+                    SaveTarget::Save(path) => {
+                        status = save_to(buffer, &path);
+                        // Keep the prompt open on failure so the name can be fixed.
+                        if buffer.path() == Some(path.as_path()) {
+                            save_as_input = None;
+                        }
+                    }
+                },
+                KeyCode::Backspace => {
+                    input.pop();
+                    status.clear();
+                }
+                KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
+                KeyCode::Char(c) => {
+                    input.push(c);
+                    status.clear();
+                }
+                _ => {}
             }
             continue;
         }
@@ -461,6 +557,10 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             KeyCode::F(10) => help_visible = true,
             KeyCode::F(8) => buffer.toggle_mark(),
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
+                's' | 'S' if buffer.path().is_none() => {
+                    save_as_input = Some(String::new());
+                    status.clear();
+                }
                 's' | 'S' => {
                     status = match buffer.save() {
                         Ok(()) => "Saved".to_string(),
@@ -638,6 +738,69 @@ mod tests {
         let result = truncate_path("/very/long/path/to/file.txt", 10);
         assert_eq!(result, "…/file.txt");
         assert_eq!(result.chars().count(), 10);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("aued_tui_test_{}_{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn save_target_rejects_blank_input() {
+        assert_eq!(check_save_target(""), SaveTarget::Empty);
+        assert_eq!(check_save_target("   "), SaveTarget::Empty);
+    }
+
+    #[test]
+    fn save_target_new_file_saves_directly_and_trims_spaces() {
+        let dir = temp_dir("new_file");
+        let path = dir.join("notas ñ 你好.txt");
+        let input = format!("  {}  ", path.display());
+        assert_eq!(check_save_target(&input), SaveTarget::Save(path));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_target_existing_file_asks_to_overwrite() {
+        let dir = temp_dir("existing");
+        let path = dir.join("existing.txt");
+        std::fs::write(&path, "old").unwrap();
+        assert_eq!(
+            check_save_target(&path.display().to_string()),
+            SaveTarget::ConfirmOverwrite(path)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_target_refuses_a_directory() {
+        let dir = temp_dir("directory");
+        assert_eq!(
+            check_save_target(&dir.display().to_string()),
+            SaveTarget::Directory(dir.clone())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_to_adopts_the_path_or_reports_failure() {
+        let dir = temp_dir("save_to");
+        let mut buffer = Buffer::new();
+        buffer.insert("hola");
+
+        let bad = dir.join("missing_folder").join("x.txt");
+        assert!(save_to(&mut buffer, &bad).starts_with("Save failed"));
+        assert_eq!(buffer.path(), None);
+        assert!(buffer.is_dirty());
+
+        let good = dir.join("x.txt");
+        assert!(save_to(&mut buffer, &good).starts_with("Saved as"));
+        assert_eq!(buffer.path(), Some(good.as_path()));
+        assert!(!buffer.is_dirty());
+        assert_eq!(std::fs::read_to_string(&good).unwrap(), "hola");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

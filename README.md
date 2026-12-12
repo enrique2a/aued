@@ -24,8 +24,12 @@ graphical mode (including on Windows through RDP from a phone).
 
 ```sh
 cargo build
-cargo run --bin aued -- <file>
+cargo run --bin aued -- [-r|--read-only] [file]
 ```
+
+Without a file, aued opens an empty, untitled document; Ctrl+S then asks
+for a file name. With a file that doesn't exist yet, it is created on the
+first save.
 
 ## Testing
 
