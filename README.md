@@ -17,7 +17,10 @@ graphical mode (including on Windows through RDP from a phone).
 - `crates/aued-core` — text buffer, cursor, selection, undo/redo, search and
   file I/O. All editing logic lives here.
 - `crates/aued-tui` — console front end (ratatui + crossterm), binary `aued`.
-- `app/` — Flutter GUI, connected via `flutter_rust_bridge` (later phase).
+- `crates/aued-ffi` — C-style API over aued-core for the Flutter app (shared
+  library `libaued_ffi`; static for iOS). See the notes at the top of its
+  `src/lib.rs` for the rules on handles, text, positions and errors.
+- `app/` — Flutter GUI, calling aued-ffi through `dart:ffi` (in progress).
 - `i18n/` — translation files (English default, Spanish, Simplified Chinese).
 
 ## Building

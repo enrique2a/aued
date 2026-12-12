@@ -26,6 +26,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "aued-ffi"
+version = "0.1.0"
+dependencies = [
+ "aued-core",
+]
+
+[[package]]
 name = "aued-tui"
 version = "0.1.0"
 dependencies = [

@@ -32,7 +32,11 @@ Repository: https://github.com/enrique2a/aued
 ## Architecture
 - `crates/aued-core`: text (ropey), cursor, selection, undo, search, files.
 - `crates/aued-tui`: console with ratatui and crossterm; binary `aued`.
-- `app/`: Flutter interface connected with flutter_rust_bridge (later phase).
+- `crates/aued-ffi`: C-style API over aued-core (handles, UTF-8 text,
+  status codes); built as a shared library for Linux, Android, Windows and
+  macOS, and a static one for iOS.
+- `app/`: Flutter interface calling aued-ffi through `dart:ffi` with
+  hand-written bindings (no flutter_rust_bridge, to avoid dependencies).
 - Editing logic lives only in `aued-core`.
 
 ## Features

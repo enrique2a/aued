@@ -1,0 +1,960 @@
+//! A C-style API over `aued-core`, for the Flutter app through `dart:ffi`.
+//!
+//! The editing logic stays in `aued-core`; this crate only passes calls
+//! through. The functions follow a few rules, so the Dart side can bind
+//! them by hand.
+//!
+//! - **Handles.** [`aued_workspace_new`] returns an opaque handle to a
+//!   workspace (the open tabs), freed with [`aued_workspace_free`]. Every
+//!   other function takes it first. A null handle makes a function do
+//!   nothing and return its default (0, false, an empty string).
+//! - **Text in.** Strings are passed as a pointer and a byte length of
+//!   UTF-8, not NUL-terminated, so text may contain any character. A null
+//!   pointer with length 0 is the empty string. Invalid UTF-8 is rejected:
+//!   the function changes nothing and returns false or an error status.
+//! - **Text out.** Strings come back as an [`AuedStr`] owned by the caller,
+//!   who must give it back with [`aued_str_free`]. Ranges come back as an
+//!   [`AuedRanges`], freed with [`aued_ranges_free`].
+//! - **Positions** are char indices (Unicode scalar values) into the
+//!   document, as in `aued-core`; lines and columns are 0-based. Dart
+//!   strings count UTF-16 units, so the app converts where they differ
+//!   (characters outside the BMP, such as most emoji).
+//! - **Errors.** File functions return an [`AuedStatus`] code; the
+//!   message for the last error on this thread is [`aued_last_error`].
+//! - **No crash.** Inputs are checked, and a panic inside a call is caught
+//!   and turned into the default return value, so a bug can't take the
+//!   app (and its unsaved tabs) down with it.
+//! - **Threads.** A workspace must be used from one thread at a time.
+//!
+//! # Safety
+//!
+//! Every function is `unsafe` because it trusts its pointers: a handle
+//! must come from [`aued_workspace_new`] and not be freed yet; a text
+//! pointer must point to `len` readable bytes; an out pointer must be null
+//! or writable; and an [`AuedStr`] or [`AuedRanges`] must be freed once,
+//! exactly as it was returned.
+
+// The safety rules are shared by every function and documented above.
+#![allow(clippy::missing_safety_doc)]
+
+use std::cell::RefCell;
+use std::io;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::ptr;
+
+use aued_core::{Buffer, Workspace};
+
+/// The version of this API. The app checks it at start-up and refuses a
+/// library with a different one. Bump it on any incompatible change.
+pub const API_VERSION: u32 = 1;
+
+/// A UTF-8 string owned by the caller; give it back with
+/// [`aued_str_free`]. The empty string has a null `ptr`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct AuedStr {
+    pub ptr: *mut u8,
+    pub len: usize,
+}
+
+/// Char ranges `[start, end)` owned by the caller, stored flat as
+/// `start0, end0, start1, end1, …`; `count` is the number of ranges. Give
+/// it back with [`aued_ranges_free`].
+#[repr(C)]
+#[derive(Debug)]
+pub struct AuedRanges {
+    pub ptr: *mut usize,
+    pub count: usize,
+}
+
+/// The result of a file operation.
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuedStatus {
+    Ok = 0,
+    NotFound = 1,
+    PermissionDenied = 2,
+    /// The file isn't UTF-8 text.
+    NotUtf8 = 3,
+    IsFolder = 4,
+    /// A null handle, invalid UTF-8, or saving an untitled tab.
+    InvalidArgument = 5,
+    Other = 6,
+}
+
+/// A cursor movement for [`aued_doc_move`].
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuedMotion {
+    Left = 0,
+    Right = 1,
+    /// Up and down move by text line; moving by wrapped screen row is the
+    /// app's job, as only it knows the layout.
+    Up = 2,
+    Down = 3,
+    LineStart = 4,
+    LineEnd = 5,
+    LineMiddle = 6,
+    DocumentStart = 7,
+    DocumentEnd = 8,
+    WordLeft = 9,
+    WordRight = 10,
+}
+
+impl AuedMotion {
+    fn from_i32(value: i32) -> Option<Self> {
+        use AuedMotion::*;
+        [
+            Left,
+            Right,
+            Up,
+            Down,
+            LineStart,
+            LineEnd,
+            LineMiddle,
+            DocumentStart,
+            DocumentEnd,
+            WordLeft,
+            WordRight,
+        ]
+        .into_iter()
+        .find(|m| *m as i32 == value)
+    }
+}
+
+thread_local! {
+    static LAST_ERROR: RefCell<String> = const { RefCell::new(String::new()) };
+}
+
+fn set_error(message: impl Into<String>) {
+    LAST_ERROR.with(|e| *e.borrow_mut() = message.into());
+}
+
+fn status_of(error: &io::Error) -> AuedStatus {
+    set_error(error.to_string());
+    match error.kind() {
+        io::ErrorKind::NotFound => AuedStatus::NotFound,
+        io::ErrorKind::PermissionDenied => AuedStatus::PermissionDenied,
+        io::ErrorKind::InvalidData => AuedStatus::NotUtf8,
+        io::ErrorKind::IsADirectory => AuedStatus::IsFolder,
+        _ => AuedStatus::Other,
+    }
+}
+
+fn invalid(message: &str) -> AuedStatus {
+    set_error(message);
+    AuedStatus::InvalidArgument
+}
+
+fn out_str(text: String) -> AuedStr {
+    if text.is_empty() {
+        return AuedStr {
+            ptr: ptr::null_mut(),
+            len: 0,
+        };
+    }
+    let bytes = text.into_bytes().into_boxed_slice();
+    let len = bytes.len();
+    AuedStr {
+        ptr: Box::into_raw(bytes) as *mut u8,
+        len,
+    }
+}
+
+/// The text at `ptr`/`len`, or `None` if it isn't UTF-8.
+unsafe fn in_str<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
+    if ptr.is_null() {
+        return (len == 0).then_some("");
+    }
+    std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).ok()
+}
+
+unsafe fn write<T>(out: *mut T, value: T) {
+    if !out.is_null() {
+        out.write(value);
+    }
+}
+
+/// Runs `f` on the workspace, or returns `default` for a null handle or
+/// a panic.
+unsafe fn with_ws<T>(ws: *mut Workspace, default: T, f: impl FnOnce(&mut Workspace) -> T) -> T {
+    match ws.as_mut() {
+        None => default,
+        Some(ws) => catch_unwind(AssertUnwindSafe(|| f(ws))).unwrap_or(default),
+    }
+}
+
+/// Runs `f` on the active tab's document.
+unsafe fn with_doc<T>(ws: *mut Workspace, default: T, f: impl FnOnce(&mut Buffer) -> T) -> T {
+    with_ws(ws, default, |ws| f(ws.active_mut()))
+}
+
+/// Like [`with_ws`] for functions returning a status.
+unsafe fn file_op(ws: *mut Workspace, f: impl FnOnce(&mut Workspace) -> AuedStatus) -> AuedStatus {
+    if ws.is_null() {
+        return invalid("no workspace");
+    }
+    with_ws(ws, AuedStatus::Other, f)
+}
+
+unsafe fn in_path(ptr: *const u8, len: usize) -> Option<PathBuf> {
+    in_str(ptr, len)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+}
+
+// ---------------------------------------------------------------- general
+
+#[no_mangle]
+pub extern "C" fn aued_api_version() -> u32 {
+    API_VERSION
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_str_free(s: AuedStr) {
+    if !s.ptr.is_null() {
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(s.ptr, s.len)));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_ranges_free(r: AuedRanges) {
+    if !r.ptr.is_null() {
+        drop(Box::from_raw(ptr::slice_from_raw_parts_mut(
+            r.ptr,
+            r.count * 2,
+        )));
+    }
+}
+
+/// The message for the last failed file operation on this thread.
+#[no_mangle]
+pub extern "C" fn aued_last_error() -> AuedStr {
+    out_str(LAST_ERROR.with(|e| e.borrow().clone()))
+}
+
+// ---------------------------------------------------------------- tabs
+
+/// A new workspace with one empty, untitled tab.
+#[no_mangle]
+pub extern "C" fn aued_workspace_new() -> *mut Workspace {
+    Box::into_raw(Box::new(Workspace::new()))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_workspace_free(ws: *mut Workspace) {
+    if !ws.is_null() {
+        drop(Box::from_raw(ws));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_count(ws: *mut Workspace) -> usize {
+    with_ws(ws, 0, |ws| ws.len())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_active(ws: *mut Workspace) -> usize {
+    with_ws(ws, 0, |ws| ws.active_index())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_switch(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.switch_to(index))
+}
+
+/// Adds an empty tab at the end, makes it active and returns its index.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_new(ws: *mut Workspace) -> usize {
+    with_ws(ws, 0, |ws| ws.new_tab())
+}
+
+/// Opens a file in a new tab, or switches to its tab if it is already
+/// open; the tab's index goes to `out_index`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_open(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    out_index: *mut usize,
+) -> AuedStatus {
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    file_op(ws, |ws| {
+        // Checked first: on some systems reading a folder gives a vague
+        // error, or none until the first read.
+        if path.is_dir() {
+            set_error(format!("{} is a folder", path.display()));
+            return AuedStatus::IsFolder;
+        }
+        match ws.open(&path) {
+            Ok(index) => {
+                write(out_index, index);
+                AuedStatus::Ok
+            }
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+/// Closes a tab without asking: the app asks first if it has unsaved
+/// changes. Closing the last tab leaves one empty tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_close(ws: *mut Workspace, index: usize) {
+    with_ws(ws, (), |ws| ws.close(index))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_move(ws: *mut Workspace, from: usize, to: usize) -> bool {
+    with_ws(ws, false, |ws| ws.move_tab(from, to))
+}
+
+/// The tab's file path; empty for an untitled tab or an index out of range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_path(ws: *mut Workspace, index: usize) -> AuedStr {
+    with_ws(ws, out_str(String::new()), |ws| {
+        let path = ws.get(index).and_then(Buffer::path);
+        out_str(path.map(|p| p.display().to_string()).unwrap_or_default())
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_is_dirty(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.get(index).is_some_and(Buffer::is_dirty))
+}
+
+// ---------------------------------------------------------------- files
+
+/// Saves the active tab to its file. An untitled tab gives
+/// `InvalidArgument`: the app asks for a name and uses
+/// [`aued_doc_save_as`].
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_save(ws: *mut Workspace) -> AuedStatus {
+    file_op(ws, |ws| {
+        let doc = ws.active_mut();
+        if doc.path().is_none() {
+            return invalid("the tab has no file name yet");
+        }
+        match doc.save() {
+            Ok(()) => AuedStatus::Ok,
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+/// Saves the active tab to `path`, which becomes its file. Overwrites an
+/// existing file: the app asks first.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_save_as(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+) -> AuedStatus {
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    file_op(ws, |ws| {
+        if Path::new(&path).is_dir() {
+            set_error(format!("{} is a folder", path.display()));
+            return AuedStatus::IsFolder;
+        }
+        match ws.active_mut().save_as(&path) {
+            Ok(()) => AuedStatus::Ok,
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_is_dirty(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.is_dirty())
+}
+
+// ---------------------------------------------------------------- reading
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_len_chars(ws: *mut Workspace) -> usize {
+    with_doc(ws, 0, |doc| doc.len_chars())
+}
+
+/// The number of lines; an empty document, or one ending in a line
+/// break, has an empty last line.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_line_count(ws: *mut Workspace) -> usize {
+    with_doc(ws, 0, |doc| doc.len_lines())
+}
+
+/// The text of `line` without its line break; empty if out of range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_line_text(ws: *mut Workspace, line: usize) -> AuedStr {
+    with_doc(ws, out_str(String::new()), |doc| {
+        out_str(if line < doc.len_lines() {
+            doc.line_text(line)
+        } else {
+            String::new()
+        })
+    })
+}
+
+/// The char index where `line` starts; the document's length if out of
+/// range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_line_start(ws: *mut Workspace, line: usize) -> usize {
+    with_doc(ws, 0, |doc| {
+        if line < doc.len_lines() {
+            doc.line_start_char(line)
+        } else {
+            doc.len_chars()
+        }
+    })
+}
+
+/// The whole document. For drawing, [`aued_doc_line_text`] on the visible
+/// lines is cheaper.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_text(ws: *mut Workspace) -> AuedStr {
+    with_doc(ws, out_str(String::new()), |doc| out_str(doc.text()))
+}
+
+// ---------------------------------------------------------------- cursor
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_cursor(ws: *mut Workspace) -> usize {
+    with_doc(ws, 0, |doc| doc.cursor())
+}
+
+/// Moves the cursor to `pos`, clamped to the document.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_set_cursor(ws: *mut Workspace, pos: usize) {
+    with_doc(ws, (), |doc| doc.set_cursor(pos))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_cursor_line_col(
+    ws: *mut Workspace,
+    out_line: *mut usize,
+    out_col: *mut usize,
+) {
+    let (line, col) = with_doc(ws, (0, 0), |doc| doc.cursor_line_col());
+    write(out_line, line);
+    write(out_col, col);
+}
+
+/// Moves the cursor; `motion` is an [`AuedMotion`]. False for an unknown
+/// motion.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_move(ws: *mut Workspace, motion: i32) -> bool {
+    let Some(motion) = AuedMotion::from_i32(motion) else {
+        return false;
+    };
+    with_doc(ws, false, |doc| {
+        match motion {
+            AuedMotion::Left => doc.move_left(1),
+            AuedMotion::Right => doc.move_right(1),
+            AuedMotion::Up => doc.move_up(),
+            AuedMotion::Down => doc.move_down(),
+            AuedMotion::LineStart => doc.move_line_start(),
+            AuedMotion::LineEnd => doc.move_line_end(),
+            AuedMotion::LineMiddle => doc.move_line_middle(),
+            AuedMotion::DocumentStart => doc.move_document_start(),
+            AuedMotion::DocumentEnd => doc.move_document_end(),
+            AuedMotion::WordLeft => doc.move_word_left(),
+            AuedMotion::WordRight => doc.move_word_right(),
+        }
+        true
+    })
+}
+
+/// Moves to the start of `line` (0-based), clamped to the last line.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_goto_line(ws: *mut Workspace, line: usize) {
+    with_doc(ws, (), |doc| doc.goto_line(line))
+}
+
+// ---------------------------------------------------------------- editing
+
+/// Types or pastes `text` at the cursor. False if it isn't UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_insert(ws: *mut Workspace, text: *const u8, len: usize) -> bool {
+    let Some(text) = in_str(text, len) else {
+        return false;
+    };
+    with_doc(ws, false, |doc| {
+        doc.insert(text);
+        true
+    })
+}
+
+/// Deletes `count` chars before the cursor (Backspace).
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_delete_backward(ws: *mut Workspace, count: usize) {
+    with_doc(ws, (), |doc| doc.delete_backward(count))
+}
+
+/// Deletes `count` chars after the cursor (Delete).
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_delete_forward(ws: *mut Workspace, count: usize) {
+    with_doc(ws, (), |doc| doc.delete_forward(count))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_undo(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.undo())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_redo(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.redo())
+}
+
+// ---------------------------------------------------------------- mark and copy
+
+/// The mark's position, or -1 if there is no mark.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_mark(ws: *mut Workspace) -> i64 {
+    with_doc(ws, -1, |doc| doc.mark().map_or(-1, |m| m as i64))
+}
+
+/// Sets the mark at the cursor, or clears it if set (F8 / Ctrl+K).
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_toggle_mark(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.toggle_mark())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_clear_mark(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.clear_mark())
+}
+
+/// Sets the mark at `pos`, clamped to the document (e.g. where a drag
+/// started).
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_set_mark(ws: *mut Workspace, pos: usize) {
+    with_doc(ws, (), |doc| doc.set_mark(pos))
+}
+
+/// The text between the mark and the cursor. False (and `out` untouched)
+/// if there is no mark.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_selected_text(ws: *mut Workspace, out: *mut AuedStr) -> bool {
+    optional_str(ws, out, |doc| doc.selected_text())
+}
+
+/// The current or next word (Alt+W). False if there is none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_copy_word(ws: *mut Workspace, out: *mut AuedStr) -> bool {
+    optional_str(ws, out, |doc| doc.copy_word())
+}
+
+/// The line at `offset` from the cursor's (0 current, -1 previous,
+/// 1 next), with its line break. False if there is no such line.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_copy_line(
+    ws: *mut Workspace,
+    offset: i32,
+    out: *mut AuedStr,
+) -> bool {
+    optional_str(ws, out, |doc| doc.copy_line(offset))
+}
+
+unsafe fn optional_str(
+    ws: *mut Workspace,
+    out: *mut AuedStr,
+    f: impl FnOnce(&Buffer) -> Option<String>,
+) -> bool {
+    match with_doc(ws, None, |doc| f(doc)) {
+        Some(text) => {
+            if out.is_null() {
+                return true;
+            }
+            write(out, out_str(text));
+            true
+        }
+        None => false,
+    }
+}
+
+/// The word at `pos` (for a double click). False on spaces or punctuation.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_word_range_at(
+    ws: *mut Workspace,
+    pos: usize,
+    out_start: *mut usize,
+    out_end: *mut usize,
+) -> bool {
+    match with_doc(ws, None, |doc| doc.word_range_at(pos)) {
+        Some((start, end)) => {
+            write(out_start, start);
+            write(out_end, end);
+            true
+        }
+        None => false,
+    }
+}
+
+// ---------------------------------------------------------------- search
+
+/// Every match of `query`, ignoring case and accents. No ranges for an
+/// empty query or one that isn't UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_find_all(
+    ws: *mut Workspace,
+    query: *const u8,
+    len: usize,
+) -> AuedRanges {
+    let empty = || AuedRanges {
+        ptr: ptr::null_mut(),
+        count: 0,
+    };
+    let Some(query) = in_str(query, len) else {
+        return empty();
+    };
+    let matches = with_doc(ws, Vec::new(), |doc| doc.find_all(query));
+    if matches.is_empty() {
+        return empty();
+    }
+    let count = matches.len();
+    let flat: Box<[usize]> = matches.into_iter().flat_map(|(s, e)| [s, e]).collect();
+    AuedRanges {
+        ptr: Box::into_raw(flat) as *mut usize,
+        count,
+    }
+}
+
+/// Replaces chars `[start, end)` with `text` and puts the cursor after it.
+/// False for an invalid range or text that isn't UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_replace_range(
+    ws: *mut Workspace,
+    start: usize,
+    end: usize,
+    text: *const u8,
+    len: usize,
+) -> bool {
+    let Some(text) = in_str(text, len) else {
+        return false;
+    };
+    with_doc(ws, false, |doc| doc.replace_range(start, end, text))
+}
+
+/// Replaces every match of `query` as one undo step; returns how many.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_replace_all(
+    ws: *mut Workspace,
+    query: *const u8,
+    query_len: usize,
+    replacement: *const u8,
+    replacement_len: usize,
+) -> usize {
+    let (Some(query), Some(replacement)) = (
+        in_str(query, query_len),
+        in_str(replacement, replacement_len),
+    ) else {
+        return 0;
+    };
+    with_doc(ws, 0, |doc| doc.replace_all(query, replacement))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Takes an [`AuedStr`] back as a Rust string, freeing it.
+    unsafe fn take(s: AuedStr) -> String {
+        let text = if s.ptr.is_null() {
+            String::new()
+        } else {
+            String::from_utf8(std::slice::from_raw_parts(s.ptr, s.len).to_vec()).unwrap()
+        };
+        aued_str_free(s);
+        text
+    }
+
+    unsafe fn insert(ws: *mut Workspace, text: &str) -> bool {
+        aued_doc_insert(ws, text.as_ptr(), text.len())
+    }
+
+    unsafe fn open(ws: *mut Workspace, path: &Path) -> (AuedStatus, usize) {
+        let path = path.to_str().unwrap();
+        let mut index = usize::MAX;
+        let status = aued_tab_open(ws, path.as_ptr(), path.len(), &mut index);
+        (status, index)
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("aued_ffi_test_{}_{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn editing_reading_and_undo() {
+        unsafe {
+            let ws = aued_workspace_new();
+            assert!(insert(ws, "hola mundo\n你好 🙂"));
+            assert_eq!(aued_doc_line_count(ws), 2);
+            assert_eq!(take(aued_doc_line_text(ws, 1)), "你好 🙂");
+            assert_eq!(aued_doc_line_start(ws, 1), 11);
+            assert_eq!(aued_doc_len_chars(ws), 15, "chars, not bytes");
+            assert_eq!(take(aued_doc_text(ws)), "hola mundo\n你好 🙂");
+
+            let (mut line, mut col) = (9, 9);
+            aued_doc_cursor_line_col(ws, &mut line, &mut col);
+            assert_eq!((line, col), (1, 4));
+
+            aued_doc_delete_backward(ws, 1);
+            assert_eq!(take(aued_doc_line_text(ws, 1)), "你好 ");
+            assert!(aued_doc_undo(ws));
+            assert_eq!(take(aued_doc_line_text(ws, 1)), "你好 🙂");
+            assert!(aued_doc_redo(ws));
+            assert!(aued_doc_is_dirty(ws));
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn out_of_range_and_bad_input_do_nothing() {
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "abc");
+            assert_eq!(take(aued_doc_line_text(ws, 99)), "");
+            assert_eq!(aued_doc_line_start(ws, 99), 3);
+            aued_doc_set_cursor(ws, 99);
+            assert_eq!(aued_doc_cursor(ws), 3);
+            assert!(!aued_doc_move(ws, 99));
+
+            let bad = [0x66, 0xff];
+            assert!(!aued_doc_insert(ws, bad.as_ptr(), bad.len()));
+            assert!(!aued_doc_insert(ws, ptr::null(), 3));
+            assert!(aued_doc_insert(ws, ptr::null(), 0), "null + 0 is empty");
+            assert_eq!(take(aued_doc_text(ws)), "abc");
+            assert!(!aued_doc_replace_range(ws, 2, 1, ptr::null(), 0));
+            assert!(!aued_doc_replace_range(ws, 0, 9, ptr::null(), 0));
+            aued_workspace_free(ws);
+
+            // A null handle: defaults, no crash.
+            let null = ptr::null_mut();
+            assert_eq!(aued_tab_count(null), 0);
+            assert!(!insert(null, "x"));
+            assert_eq!(aued_doc_mark(null), -1);
+            assert_eq!(aued_doc_save(null), AuedStatus::InvalidArgument);
+            aued_workspace_free(null);
+            aued_str_free(AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            });
+        }
+    }
+
+    #[test]
+    fn every_motion_maps_to_its_number() {
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "uno dos\ntres");
+            let cases = [
+                (AuedMotion::DocumentStart, 0),
+                (AuedMotion::Right, 1),
+                (AuedMotion::Left, 0),
+                (AuedMotion::WordRight, 4),
+                (AuedMotion::WordLeft, 0),
+                (AuedMotion::LineEnd, 7),
+                (AuedMotion::LineMiddle, 3),
+                (AuedMotion::LineStart, 0),
+                (AuedMotion::Down, 8),
+                (AuedMotion::Up, 0),
+                (AuedMotion::DocumentEnd, 12),
+            ];
+            for (motion, expected) in cases {
+                assert!(aued_doc_move(ws, motion as i32));
+                assert_eq!(aued_doc_cursor(ws), expected, "{motion:?}");
+            }
+            aued_doc_goto_line(ws, 1);
+            assert_eq!(aued_doc_cursor(ws), 8);
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn mark_selection_and_copy() {
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "uno dos\ntres");
+            assert_eq!(aued_doc_mark(ws), -1);
+            let mut out = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            assert!(!aued_doc_selected_text(ws, &mut out));
+
+            aued_doc_set_mark(ws, 4);
+            aued_doc_set_cursor(ws, 7);
+            assert_eq!(aued_doc_mark(ws), 4);
+            assert!(aued_doc_selected_text(ws, &mut out));
+            assert_eq!(take(out), "dos");
+
+            let mut out = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            assert!(aued_doc_copy_line(ws, 1, &mut out));
+            assert_eq!(take(out), "tres\n", "a whole line, ready to paste");
+            assert!(!aued_doc_copy_line(ws, -1, ptr::null_mut()));
+            assert!(
+                aued_doc_copy_word(ws, ptr::null_mut()),
+                "null out: just asks"
+            );
+
+            let (mut start, mut end) = (0, 0);
+            assert!(aued_doc_word_range_at(ws, 9, &mut start, &mut end));
+            assert_eq!((start, end), (8, 12));
+            assert!(aued_doc_word_range_at(ws, 3, &mut start, &mut end));
+            assert_eq!((start, end), (0, 3), "just after a word counts as on it");
+
+            aued_doc_toggle_mark(ws);
+            assert_eq!(aued_doc_mark(ws), -1);
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn find_and_replace() {
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "Café cafe CAFÉ");
+            let q = "cafe";
+            let r = aued_doc_find_all(ws, q.as_ptr(), q.len());
+            assert_eq!(r.count, 3);
+            let flat = std::slice::from_raw_parts(r.ptr, r.count * 2).to_vec();
+            assert_eq!(flat, vec![0, 4, 5, 9, 10, 14]);
+            aued_ranges_free(r);
+
+            let empty = aued_doc_find_all(ws, ptr::null(), 0);
+            assert!(empty.ptr.is_null() && empty.count == 0);
+            aued_ranges_free(empty);
+
+            let t = "té";
+            assert!(aued_doc_replace_range(ws, 0, 4, t.as_ptr(), t.len()));
+            assert_eq!(take(aued_doc_text(ws)), "té cafe CAFÉ");
+            let x = "x";
+            assert_eq!(
+                aued_doc_replace_all(ws, q.as_ptr(), q.len(), x.as_ptr(), x.len()),
+                2
+            );
+            assert_eq!(take(aued_doc_text(ws)), "té x x");
+            assert!(aued_doc_undo(ws));
+            assert_eq!(
+                take(aued_doc_text(ws)),
+                "té cafe CAFÉ",
+                "replace all is one step"
+            );
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn tabs_open_switch_move_and_close() {
+        let dir = temp_dir("tabs");
+        let a = dir.join("a.txt");
+        let b = dir.join("b.txt");
+        fs::write(&a, "AAA").unwrap();
+        fs::write(&b, "BBB").unwrap();
+        unsafe {
+            let ws = aued_workspace_new();
+            assert_eq!(aued_tab_count(ws), 1);
+            assert_eq!(open(ws, &a), (AuedStatus::Ok, 1));
+            assert_eq!(open(ws, &b), (AuedStatus::Ok, 2));
+            assert_eq!(
+                open(ws, &dir.join(".").join("a.txt")),
+                (AuedStatus::Ok, 1),
+                "already open"
+            );
+            assert_eq!(aued_tab_count(ws), 3);
+            assert_eq!(aued_tab_active(ws), 1);
+            assert_eq!(take(aued_doc_text(ws)), "AAA");
+            assert_eq!(take(aued_tab_path(ws, 2)), b.display().to_string());
+            assert_eq!(take(aued_tab_path(ws, 0)), "", "untitled");
+            assert_eq!(take(aued_tab_path(ws, 9)), "");
+
+            // Each tab keeps its own cursor and edits.
+            aued_doc_move(ws, AuedMotion::DocumentEnd as i32);
+            insert(ws, "!");
+            assert!(aued_tab_switch(ws, 2));
+            assert_eq!(aued_doc_cursor(ws), 0);
+            assert!(!aued_tab_is_dirty(ws, 2) && aued_tab_is_dirty(ws, 1));
+            assert!(!aued_tab_switch(ws, 3));
+
+            assert!(aued_tab_move(ws, 2, 0));
+            assert_eq!(aued_tab_active(ws), 0, "the active tab moved with it");
+            assert_eq!(take(aued_doc_text(ws)), "BBB");
+            assert!(!aued_tab_move(ws, 0, 3));
+
+            assert_eq!(aued_tab_new(ws), 3);
+            assert_eq!(aued_tab_count(ws), 4);
+            aued_tab_close(ws, 3);
+            aued_tab_close(ws, 99);
+            assert_eq!(aued_tab_count(ws), 3);
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_errors_have_a_status_and_a_message() {
+        let dir = temp_dir("errors");
+        let latin1 = dir.join("latin1.txt");
+        fs::write(&latin1, [0x63, 0x61, 0x66, 0xe9]).unwrap();
+        unsafe {
+            let ws = aued_workspace_new();
+            assert_eq!(open(ws, &dir.join("missing.txt")).0, AuedStatus::NotFound);
+            assert!(!take(aued_last_error()).is_empty());
+            assert_eq!(open(ws, &latin1).0, AuedStatus::NotUtf8);
+            assert_eq!(open(ws, &dir).0, AuedStatus::IsFolder);
+            assert!(take(aued_last_error()).contains("is a folder"));
+            assert_eq!(
+                aued_tab_open(ws, ptr::null(), 0, ptr::null_mut()),
+                AuedStatus::InvalidArgument
+            );
+            assert_eq!(aued_tab_count(ws), 1, "nothing opened");
+
+            assert_eq!(aued_doc_save(ws), AuedStatus::InvalidArgument, "untitled");
+            let d = dir.to_str().unwrap();
+            assert_eq!(
+                aued_doc_save_as(ws, d.as_ptr(), d.len()),
+                AuedStatus::IsFolder
+            );
+            let blocked = dir.join("latin1.txt").join("x.txt");
+            let p = blocked.to_str().unwrap();
+            assert_ne!(aued_doc_save_as(ws, p.as_ptr(), p.len()), AuedStatus::Ok);
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_as_then_save() {
+        let dir = temp_dir("save");
+        let path = dir.join("nuevo.txt");
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "uno");
+            let p = path.to_str().unwrap();
+            assert_eq!(aued_doc_save_as(ws, p.as_ptr(), p.len()), AuedStatus::Ok);
+            assert!(!aued_doc_is_dirty(ws));
+            assert_eq!(take(aued_tab_path(ws, 0)), p);
+            insert(ws, " dos");
+            assert_eq!(aued_doc_save(ws), AuedStatus::Ok);
+            assert_eq!(fs::read_to_string(&path).unwrap(), "uno dos");
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn api_version_is_exported() {
+        assert_eq!(aued_api_version(), API_VERSION);
+    }
+}

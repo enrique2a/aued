@@ -3,4 +3,5 @@ resolver = "2"
 members = [
     "crates/aued-core",
     "crates/aued-tui",
+    "crates/aued-ffi",
 ]

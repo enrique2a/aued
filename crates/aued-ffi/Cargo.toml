@@ -1,0 +1,14 @@
+[package]
+name = "aued-ffi"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "C-style API over aued-core, for the Flutter app through dart:ffi."
+
+[lib]
+# cdylib: Linux, Android, Windows and macOS load it at run time.
+# staticlib: iOS links it into the app. lib: Rust tests and tools.
+crate-type = ["cdylib", "staticlib", "lib"]
+
+[dependencies]
+aued-core = { path = "../aued-core" }
