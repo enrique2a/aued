@@ -35,6 +35,12 @@ file or folder, Backspace goes up, and typing filters the list (or offers to
 create a new file with that name). It asks first if there are unsaved
 changes.
 
+F10 or Ctrl+H shows the list of shortcuts. It fits any screen width: long
+lines wrap, under the description column when there is room. ↑/↓, PgUp/PgDn,
+Home/End and the mouse wheel scroll it, and the status bar shows the position
+(for example `13–24/46`) when it doesn't fit. Esc, F10, Ctrl+H or a click
+closes it.
+
 ## Languages
 
 aued is translated into English, Spanish and Simplified Chinese. To change

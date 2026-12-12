@@ -36,7 +36,7 @@ help-text =
                     con --no-mouse.
 
     Esc para cerrar esta ayuda
-help-close-hint = F10 / Ctrl+H o Esc para cerrar
+help-close-hint = ↑↓ RePág/AvPág desplazar  Tab idioma  Esc cerrar
 help-language = Idioma: { $name } — Tab para cambiar
 language-save-failed = Idioma cambiado, pero no se pudo guardar: { $error }
 settings-no-folder = no hay carpeta de ajustes (HOME no está definido)

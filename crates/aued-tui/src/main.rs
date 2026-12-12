@@ -267,6 +267,172 @@ fn truncate_path(path: &str, max_width: usize) -> String {
     format!("…{}", kept.into_iter().rev().collect::<String>())
 }
 
+/// Wraps one line of prose to `width` screen columns, breaking after the
+/// last space that fits. Text without spaces such as Chinese breaks between
+/// its characters, filling the row, and a word too long for a row breaks by
+/// width. The space at a break is dropped. Always returns at least one row.
+#[cfg(test)]
+fn word_wrap(line: &str, width: usize) -> Vec<String> {
+    wrap_hanging(line, width, 0)
+}
+
+/// Like [`word_wrap`], but rows after the first are indented by `indent`
+/// columns (a hanging indent), so wrapped text lines up under itself.
+fn wrap_hanging(line: &str, width: usize, indent: usize) -> Vec<String> {
+    if width == 0 || line.width() <= width {
+        return vec![line.to_string()];
+    }
+    let indent = if width > indent { indent } else { 0 };
+    let is_wide = |c: char| char_width(c) == 2;
+    let row_width = |row: &[char]| row.iter().map(|&ch| char_width(ch)).sum::<usize>();
+    let mut rows: Vec<String> = Vec::new();
+    let mut row: Vec<char> = Vec::new();
+    let finish = |rows: &mut Vec<String>, row: Vec<char>| {
+        let text: String = row.into_iter().collect();
+        let text = text.trim_end();
+        rows.push(if rows.is_empty() {
+            text.to_string()
+        } else {
+            format!("{}{text}", " ".repeat(indent))
+        });
+    };
+    for c in line.chars() {
+        let w = char_width(c);
+        let limit = if rows.is_empty() {
+            width
+        } else {
+            width - indent
+        };
+        let used = row_width(&row);
+        if c == ' ' && used + w > limit {
+            // A space that doesn't fit ends the row and is dropped.
+            finish(&mut rows, std::mem::take(&mut row));
+            continue;
+        }
+        if used + w > limit && !row.is_empty() {
+            let last_is_wide = row.last().is_some_and(|&ch| is_wide(ch));
+            match row.iter().rposition(|&ch| ch == ' ') {
+                // Between Chinese characters any point is a break, and the
+                // current one fills the row best.
+                // Closing punctuation such as 。 never starts a row: the
+                // character before it moves down too.
+                _ if (is_wide(c) || last_is_wide) && no_row_start(c) && row.len() > 1 => {
+                    let rest = row.split_off(row.len() - 1);
+                    finish(&mut rows, std::mem::replace(&mut row, rest));
+                }
+                _ if is_wide(c) || last_is_wide => finish(&mut rows, std::mem::take(&mut row)),
+                // Break after the last space, unless it's the row's first
+                // char (that would leave an empty row).
+                Some(space) if space > 0 => {
+                    let rest = row.split_off(space + 1);
+                    finish(&mut rows, std::mem::replace(&mut row, rest));
+                }
+                _ => finish(&mut rows, std::mem::take(&mut row)),
+            }
+            // A carried-over word can still be too long for the new row.
+            let limit = width - indent;
+            while row_width(&row) + w > limit && !row.is_empty() {
+                let mut taken = 0;
+                let split = row
+                    .iter()
+                    .position(|&ch| {
+                        taken += char_width(ch);
+                        taken > limit
+                    })
+                    .unwrap_or(row.len());
+                let rest = row.split_off(split.max(1));
+                finish(&mut rows, std::mem::replace(&mut row, rest));
+            }
+        }
+        if c == ' ' && row.is_empty() && !rows.is_empty() {
+            continue; // no leading space on a wrapped row
+        }
+        row.push(c);
+    }
+    if !row.is_empty() || rows.is_empty() {
+        finish(&mut rows, row);
+    }
+    rows
+}
+
+/// Chinese punctuation that must not start a row.
+fn no_row_start(c: char) -> bool {
+    "。，、：；！？）」』》】…".contains(c)
+}
+
+/// The column where help descriptions start, after the key names.
+const HELP_KEY_COLUMN: usize = 16;
+
+/// The help text as screen rows for `width` columns. The text is written
+/// with hand-wrapped entries ("Ctrl+S" + description at column 16, more
+/// description on indented lines); each entry is joined back into one line
+/// and re-wrapped to the screen, with wrapped rows indented to the
+/// description column when the screen is wide enough for that.
+fn help_rows(text: &str, width: usize) -> Vec<String> {
+    let mut entries: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let continues = line.starts_with(' ')
+            && !line.trim().is_empty()
+            && entries.last().is_some_and(|e| !e.trim().is_empty());
+        match entries.last_mut() {
+            Some(entry) if continues => {
+                let next = line.trim();
+                // Chinese runs on without a space; other text gets one.
+                let joins_cjk = entry.chars().last().is_some_and(|c| char_width(c) == 2)
+                    && next.chars().next().is_some_and(|c| char_width(c) == 2);
+                if !joins_cjk {
+                    entry.push(' ');
+                }
+                entry.push_str(next);
+            }
+            _ => entries.push(line.to_string()),
+        }
+    }
+    // Below this many columns for the description, indenting wastes room.
+    let indent = if width >= HELP_KEY_COLUMN + 20 {
+        HELP_KEY_COLUMN
+    } else {
+        0
+    };
+    entries
+        .iter()
+        .flat_map(|entry| {
+            let hanging = if starts_description_at(entry, HELP_KEY_COLUMN) {
+                indent
+            } else {
+                0
+            };
+            wrap_hanging(entry, width, hanging)
+        })
+        .collect()
+}
+
+/// Whether `line` has a key name followed by text starting exactly at
+/// screen column `col` (after at least one space).
+fn starts_description_at(line: &str, col: usize) -> bool {
+    if line.starts_with(' ') {
+        return false;
+    }
+    let mut x = 0;
+    let mut prev = None;
+    for c in line.chars() {
+        if x == col {
+            return c != ' ' && prev == Some(' ');
+        }
+        if x > col {
+            return false;
+        }
+        x += char_width(c);
+        prev = Some(c);
+    }
+    false
+}
+
+/// The furthest the help can scroll: until its last row is at the bottom.
+fn max_help_scroll(total_rows: usize, visible_rows: usize) -> usize {
+    total_rows.saturating_sub(visible_rows)
+}
+
 /// Screen columns `c` takes: 2 for Chinese and most emoji, 0 for combining
 /// marks, 1 otherwise (control chars, which have no width, count as 0).
 fn char_width(c: char) -> usize {
@@ -546,6 +712,9 @@ fn run(
     let mut browser: Option<Browser> = None;
     let mut confirm_discard = false;
     let mut help_visible = false;
+    // Help scroll position, and its visible rows from the last draw.
+    let mut help_scroll: usize = 0;
+    let mut help_page: usize = 1;
     let mut clipboard = String::new();
     let mut search: Option<SearchState> = None;
     let mut scroll: u16 = 0;
@@ -567,17 +736,40 @@ fn run(
             let status_area = chunks[1];
 
             if help_visible {
+                // The language line stays on top; the text below scrolls.
                 let language = tf("help-language", &[("name", tr::lang().native_name())]);
-                let mut lines = vec![
-                    Line::styled(language, Style::new().add_modifier(Modifier::BOLD)),
-                    Line::raw(""),
-                ];
-                lines.extend(t("help-text").lines().map(|l| Line::raw(l.to_string())));
+                let width = text_area.width as usize;
+                let rows = help_rows(&t("help-text"), width);
+                let header = wrap_hanging(&language, width, 0);
+                let visible = (text_area.height as usize)
+                    .saturating_sub(header.len() + 1)
+                    .max(1);
+                help_page = visible;
+                help_scroll = help_scroll.min(max_help_scroll(rows.len(), visible));
+                let bold = Style::new().add_modifier(Modifier::BOLD);
+                let mut lines: Vec<Line> =
+                    header.into_iter().map(|r| Line::styled(r, bold)).collect();
+                lines.push(Line::raw(""));
+                lines.extend(
+                    rows.iter()
+                        .skip(help_scroll)
+                        .take(visible)
+                        .map(|r| Line::raw(r.clone())),
+                );
                 frame.render_widget(Paragraph::new(lines), text_area);
-                let hint = if status.is_empty() {
-                    t("help-close-hint")
-                } else {
+                let hint = if !status.is_empty() {
                     status.clone()
+                } else if rows.len() > visible {
+                    // Position first, so a narrow screen doesn't cut it off.
+                    let last = (help_scroll + visible).min(rows.len());
+                    format!(
+                        "{}–{last}/{}  {}",
+                        help_scroll + 1,
+                        rows.len(),
+                        t("help-close-hint")
+                    )
+                } else {
+                    t("help-close-hint")
                 };
                 frame.render_widget(Paragraph::new(hint), status_area);
                 return;
@@ -760,8 +952,14 @@ fn run(
                 None
             }
             Event::Mouse(m) if help_visible => {
-                if matches!(m.kind, MouseEventKind::Down(_)) {
-                    help_visible = false;
+                match m.kind {
+                    MouseEventKind::Down(_) => help_visible = false,
+                    MouseEventKind::ScrollUp => {
+                        help_scroll = help_scroll.saturating_sub(WHEEL_LINES)
+                    }
+                    // Clamped to the end when drawn.
+                    MouseEventKind::ScrollDown => help_scroll += WHEEL_LINES,
+                    _ => {}
                 }
                 continue;
             }
@@ -892,9 +1090,19 @@ fn run(
         }
 
         if help_visible {
-            if key.code == KeyCode::Tab {
-                status = switch_language(settings_path).unwrap_or_default();
-                continue;
+            // Moves past the end are clamped when drawn.
+            match key.code {
+                KeyCode::Tab => {
+                    status = switch_language(settings_path).unwrap_or_default();
+                    continue;
+                }
+                KeyCode::Up => help_scroll = help_scroll.saturating_sub(1),
+                KeyCode::Down => help_scroll += 1,
+                KeyCode::PageUp => help_scroll = help_scroll.saturating_sub(help_page),
+                KeyCode::PageDown => help_scroll += help_page,
+                KeyCode::Home => help_scroll = 0,
+                KeyCode::End => help_scroll = usize::MAX / 2,
+                _ => {}
             }
             if matches!(key.code, KeyCode::F(10) | KeyCode::Esc)
                 || matches!(key.code, KeyCode::Char('h' | 'H') if key.modifiers.contains(KeyModifiers::CONTROL))
@@ -1014,6 +1222,7 @@ fn run(
         match key.code {
             KeyCode::F(10) => {
                 help_visible = true;
+                help_scroll = 0;
                 status.clear();
             }
             KeyCode::F(8) => buffer.toggle_mark(),
@@ -1089,6 +1298,7 @@ fn run(
                 }
                 'h' | 'H' => {
                     help_visible = true;
+                    help_scroll = 0;
                     status.clear();
                 }
                 'k' | 'K' => buffer.toggle_mark(),
@@ -1463,6 +1673,136 @@ mod tests {
             msg,
             "Language changed, but it couldn't be saved: no settings folder (HOME is not set)"
         );
+    }
+
+    #[test]
+    fn word_wrap_breaks_at_spaces() {
+        assert_eq!(word_wrap("corto", 10), vec!["corto"]);
+        assert_eq!(
+            word_wrap("Copiar la línea actual o la siguiente", 16),
+            vec!["Copiar la línea", "actual o la", "siguiente"]
+        );
+        for row in word_wrap("Copiar la línea actual o la siguiente", 16) {
+            assert!(row.width() <= 16, "{row:?}");
+        }
+    }
+
+    #[test]
+    fn wrap_hanging_indents_the_following_rows() {
+        assert_eq!(
+            wrap_hanging("Ctrl+O          Abrir archivo y navegar", 30, 16),
+            vec!["Ctrl+O          Abrir archivo", "                y navegar"]
+        );
+    }
+
+    #[test]
+    fn wrap_fills_chinese_rows_instead_of_breaking_at_a_space() {
+        assert_eq!(
+            wrap_hanging("Ctrl+C          复制从标记到光标的内容", 30, 16),
+            vec!["Ctrl+C          复制从标记到光", "                标的内容"]
+        );
+    }
+
+    #[test]
+    fn word_wrap_breaks_long_words_and_chinese_by_width() {
+        assert_eq!(word_wrap("abcdefghij", 4), vec!["abcd", "efgh", "ij"]);
+        assert_eq!(
+            word_wrap("打开文件用方向键浏览", 8),
+            vec!["打开文件", "用方向键", "浏览"]
+        );
+        assert_eq!(word_wrap("ab 你好世界", 5), vec!["ab 你", "好世", "界"]);
+        assert_eq!(
+            word_wrap("uno abcdefghijk", 5),
+            vec!["uno", "abcde", "fghij", "k"]
+        );
+    }
+
+    #[test]
+    fn word_wrap_handles_edge_cases() {
+        assert_eq!(word_wrap("", 5), vec![""]);
+        assert_eq!(word_wrap("a b", 0), vec!["a b"]);
+        assert_eq!(word_wrap(" abcdef", 3), vec![" ab", "cde", "f"]);
+        assert_eq!(word_wrap("ab    cd", 3), vec!["ab", "cd"]);
+    }
+
+    #[test]
+    fn help_rows_wrap_every_line_and_keep_blank_ones() {
+        let rows = help_rows("uno dos tres\n\ncuatro", 7);
+        assert_eq!(rows, vec!["uno dos", "tres", "", "cuatro"]);
+    }
+
+    #[test]
+    fn closing_punctuation_never_starts_a_row() {
+        assert_eq!(word_wrap("滚轮滚动。在", 8), vec!["滚轮滚", "动。在"]);
+        assert_eq!(word_wrap("用 a 启动。", 9), vec!["用 a 启", "动。"]);
+        assert_eq!(word_wrap("你好，世界", 4), vec!["你", "好，", "世界"]);
+    }
+
+    #[test]
+    fn help_rows_join_hand_wrapped_entries_before_wrapping() {
+        let text = "Ctrl+O          Abrir: navega con flechas,\n                Enter abre\nCtrl+Z          Deshacer";
+        // Wide enough for one line each.
+        assert_eq!(
+            help_rows(text, 80),
+            vec![
+                "Ctrl+O          Abrir: navega con flechas, Enter abre",
+                "Ctrl+Z          Deshacer"
+            ]
+        );
+        // A 40-column phone: wrapped under the description.
+        assert_eq!(
+            help_rows(text, 40),
+            vec![
+                "Ctrl+O          Abrir: navega con",
+                "                flechas, Enter abre",
+                "Ctrl+Z          Deshacer"
+            ]
+        );
+        // Too narrow to indent: rows start at the left edge.
+        assert_eq!(
+            help_rows(text, 24),
+            vec![
+                "Ctrl+O          Abrir:",
+                "navega con flechas,",
+                "Enter abre",
+                "Ctrl+Z          Deshacer"
+            ]
+        );
+    }
+
+    #[test]
+    fn help_rows_join_chinese_continuations_without_a_space() {
+        let text = "鼠标            单击选择，再次单击\n                打开。";
+        assert_eq!(
+            help_rows(text, 80),
+            vec!["鼠标            单击选择，再次单击打开。"]
+        );
+    }
+
+    #[test]
+    fn description_column_is_measured_in_screen_cells() {
+        assert!(starts_description_at("Ctrl+S          Guardar", 16));
+        assert!(starts_description_at("Ctrl+Home / End Start", 16));
+        assert!(starts_description_at("方向键          移动光标", 16));
+        assert!(!starts_description_at("Esc to close this help", 16));
+        assert!(!starts_description_at("                indented", 16));
+        assert!(!starts_description_at("short", 16));
+    }
+
+    #[test]
+    fn help_scroll_stops_with_the_last_row_at_the_bottom() {
+        assert_eq!(max_help_scroll(30, 10), 20);
+        assert_eq!(max_help_scroll(5, 10), 0);
+    }
+
+    #[test]
+    fn every_language_help_fits_a_40_column_phone() {
+        for lang in Lang::ALL {
+            let text = aued_core::i18n::Translations::new(lang).get("help-text");
+            for row in help_rows(&text, 40) {
+                assert!(row.width() <= 40, "{}: {row:?}", lang.code());
+            }
+        }
     }
 
     #[test]

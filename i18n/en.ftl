@@ -35,7 +35,7 @@ help-text =
                     terminal's own selection, or start with --no-mouse.
 
     Esc to close this help
-help-close-hint = F10 / Ctrl+H or Esc to close
+help-close-hint = ↑↓ PgUp/PgDn scroll  Tab language  Esc close
 help-language = Language: { $name } — Tab to change
 language-save-failed = Language changed, but it couldn't be saved: { $error }
 settings-no-folder = no settings folder (HOME is not set)
