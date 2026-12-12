@@ -1,0 +1,16 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# Flutter / Dart (app/ added in a later phase)
+app/.dart_tool/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+app/build/
+app/**/.gradle/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

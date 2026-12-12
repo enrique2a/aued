@@ -1,0 +1,8 @@
+[package]
+name = "aued-core"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Core editing engine for aued: text buffer, cursor, selection, undo, search, files."
+
+[dependencies]

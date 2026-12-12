@@ -1,0 +1,13 @@
+[package]
+name = "aued-tui"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Console front end for aued (terminal and SSH)."
+
+[[bin]]
+name = "aued"
+path = "src/main.rs"
+
+[dependencies]
+aued-core = { path = "../aued-core" }
