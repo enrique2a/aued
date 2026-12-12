@@ -53,7 +53,8 @@ Repository: https://github.com/enrique2a/aued
 
 ## Proposed design (can be changed)
 - Shortcuts: Ctrl+S (asks for a name if untitled), Ctrl+O (open), Ctrl+Z (undo), Ctrl+Y (redo), Ctrl+C, Ctrl+V, Ctrl+F, Ctrl+R (replace; Ctrl+A in it replaces all),
-  Ctrl+G (go to line), Alt+M (middle), F8 / Ctrl+K (mark), F10 / Ctrl+H
+  Ctrl+G (go to line), Ctrl+← / → and Alt+B / F (previous / next word),
+  Alt+M (middle), F8 / Ctrl+K (mark), F10 / Ctrl+H
   (help) — the Ctrl+ versions are mobile-friendly aliases since F-keys
   aren't reachable on most phone SSH keyboards — and Ctrl+L (toggle
   read-only).

@@ -56,6 +56,13 @@ fn continues_group(last: char, next: char) -> bool {
     next != '\n' && last != '\n' && !(last.is_whitespace() && !next.is_whitespace())
 }
 
+/// Whether `c` belongs to a word, for word copy and word movement:
+/// Unicode letters and digits in any script, plus `_`. Chinese text
+/// without spaces is therefore one word until segmentation is added.
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// A single open document: its text, cursor and undo/redo history.
 pub struct Buffer {
     rope: Rope,
@@ -449,15 +456,41 @@ impl Buffer {
             .map(|(start, end)| self.rope.slice(start..end).to_string())
     }
 
+    /// Moves to the start of the next word (Ctrl+Right), skipping the rest
+    /// of the current word and any spaces, punctuation and line breaks
+    /// after it. Goes to the end of the document if no word follows.
+    pub fn move_word_right(&mut self) {
+        let len = self.rope.len_chars();
+        let mut pos = self.cursor;
+        while pos < len && is_word_char(self.rope.char(pos)) {
+            pos += 1;
+        }
+        while pos < len && !is_word_char(self.rope.char(pos)) {
+            pos += 1;
+        }
+        self.move_to(pos);
+    }
+
+    /// Moves to the start of the current word, or of the previous one if
+    /// the cursor is already at a word start (Ctrl+Left). Spaces,
+    /// punctuation and line breaks in between are skipped. Goes to the
+    /// start of the document if no word precedes.
+    pub fn move_word_left(&mut self) {
+        let mut pos = self.cursor;
+        while pos > 0 && !is_word_char(self.rope.char(pos - 1)) {
+            pos -= 1;
+        }
+        while pos > 0 && is_word_char(self.rope.char(pos - 1)) {
+            pos -= 1;
+        }
+        self.move_to(pos);
+    }
+
     /// The word at (or, if the cursor sits on whitespace/punctuation, the
     /// next word after) the cursor. Word chars are Unicode alphanumerics
     /// plus `_`, so this works for Chinese text too. Doesn't move the
     /// cursor. `None` if there's no word to find.
     pub fn copy_word(&self) -> Option<String> {
-        fn is_word_char(c: char) -> bool {
-            c.is_alphanumeric() || c == '_'
-        }
-
         let len = self.rope.len_chars();
         let mut start = self.cursor;
         if start >= len {
@@ -1344,6 +1377,104 @@ mod tests {
         assert_eq!(buf.mark(), Some(10));
         buf.move_document_end();
         assert_eq!(buf.selected_text().as_deref(), Some("fin"));
+    }
+
+    /// Cursor positions visited by pressing a word move until it stops.
+    fn word_stops(buf: &mut Buffer, right: bool) -> Vec<usize> {
+        let mut stops = Vec::new();
+        loop {
+            let before = buf.cursor();
+            if right {
+                buf.move_word_right();
+            } else {
+                buf.move_word_left();
+            }
+            if buf.cursor() == before {
+                return stops;
+            }
+            stops.push(buf.cursor());
+        }
+    }
+
+    #[test]
+    fn word_right_stops_at_each_word_start_then_the_end() {
+        let mut buf = Buffer::new();
+        // "¡Hola, niño!" = 12 chars, then "\n", then "año_2026 🙂 fin" from 13.
+        buf.insert("¡Hola, niño!\naño_2026 🙂 fin");
+        buf.move_document_start();
+        assert_eq!(word_stops(&mut buf, true), vec![1, 7, 13, 24, 27]);
+        assert_eq!(buf.cursor(), buf.len_chars());
+    }
+
+    #[test]
+    fn word_left_stops_at_each_word_start_then_the_start() {
+        let mut buf = Buffer::new();
+        buf.insert("¡Hola, niño!\naño_2026 🙂 fin");
+        assert_eq!(word_stops(&mut buf, false), vec![24, 13, 7, 1, 0]);
+    }
+
+    #[test]
+    fn word_moves_from_the_middle_of_a_word() {
+        let mut buf = Buffer::new();
+        buf.insert("uno dos tres");
+        buf.set_cursor(5); // inside "dos"
+        buf.move_word_right();
+        assert_eq!(buf.cursor(), 8);
+        buf.set_cursor(5);
+        buf.move_word_left();
+        assert_eq!(buf.cursor(), 4, "start of the current word first");
+        buf.move_word_left();
+        assert_eq!(buf.cursor(), 0);
+    }
+
+    #[test]
+    fn word_moves_cross_blank_lines() {
+        let mut buf = Buffer::new();
+        buf.insert("fin\n\n\n  inicio");
+        buf.move_document_start();
+        buf.move_word_right();
+        assert_eq!(buf.cursor(), 8);
+        buf.move_word_left();
+        assert_eq!(buf.cursor(), 0);
+    }
+
+    #[test]
+    fn chinese_without_spaces_moves_as_one_word_for_now() {
+        let mut buf = Buffer::new();
+        buf.insert("你好世界。再见");
+        buf.move_document_start();
+        assert_eq!(word_stops(&mut buf, true), vec![5, 7]);
+    }
+
+    #[test]
+    fn word_moves_on_empty_text_stay_put() {
+        let mut buf = Buffer::new();
+        buf.move_word_right();
+        buf.move_word_left();
+        assert_eq!(buf.cursor(), 0);
+        buf.insert("  ...  ");
+        buf.move_word_left();
+        assert_eq!(buf.cursor(), 0, "no word: goes to the start");
+        buf.move_word_right();
+        assert_eq!(buf.cursor(), 7, "no word: goes to the end");
+    }
+
+    #[test]
+    fn word_moves_extend_the_selection_and_end_typing_groups() {
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "copiar esto");
+        buf.move_document_start();
+        buf.toggle_mark();
+        buf.move_word_right();
+        assert_eq!(buf.selected_text().as_deref(), Some("copiar "));
+        buf.clear_mark();
+        buf.move_document_end();
+        type_str(&mut buf, "x");
+        buf.move_word_left();
+        buf.move_document_end();
+        type_str(&mut buf, "y");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "copiar estox");
     }
 
     #[test]

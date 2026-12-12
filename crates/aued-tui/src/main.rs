@@ -25,6 +25,7 @@ Ctrl+G          Go to line
 Arrows          Move cursor
 Home / End      Start / end of line
 Ctrl+Home / End Start / end of document
+Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
 Alt+M           Middle of line
 F8 / Ctrl+K     Mark start / cancel mark
 Ctrl+C          Copy from mark to cursor, clears the mark
@@ -717,6 +718,12 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 }
                 _ => {}
             },
+            KeyCode::Char('b' | 'B') if key.modifiers.contains(KeyModifiers::ALT) => {
+                buffer.move_word_left();
+            }
+            KeyCode::Char('f' | 'F') if key.modifiers.contains(KeyModifiers::ALT) => {
+                buffer.move_word_right();
+            }
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
                 buffer.move_line_middle();
             }
@@ -770,6 +777,12 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             KeyCode::Delete => {
                 buffer.delete_forward(1);
                 status.clear();
+            }
+            KeyCode::Left if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                buffer.move_word_left();
+            }
+            KeyCode::Right if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                buffer.move_word_right();
             }
             KeyCode::Left => buffer.move_left(1),
             KeyCode::Right => buffer.move_right(1),
