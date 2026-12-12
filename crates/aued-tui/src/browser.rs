@@ -11,6 +11,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::Frame;
+use unicode_width::UnicodeWidthStr;
 
 /// What the browser is for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -311,7 +312,7 @@ impl Browser {
             lines.push(Line::raw(""));
         }
         let prompt = format!(" > {}", self.filter);
-        let cursor_x = area.x + prompt.chars().count() as u16;
+        let cursor_x = area.x + UnicodeWidthStr::width(prompt.as_str()) as u16;
         lines.push(Line::raw(prompt));
         frame.render_widget(Paragraph::new(lines), area);
         let cursor_y = area.y + (list_height + 1) as u16;

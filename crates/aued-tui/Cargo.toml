@@ -13,3 +13,6 @@ path = "src/main.rs"
 aued-core = { path = "../aued-core" }
 crossterm = "0.29.0"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+# Dual-licensed MIT OR Apache-2.0; used under Apache-2.0. Already in the
+# tree through ratatui. Screen width of chars (2 columns for Chinese).
+unicode-width = "0.2.3"

@@ -17,6 +17,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 const HELP_TEXT: &str = "\
 Ctrl+S          Save (untitled: pick a folder and type a name)
@@ -241,27 +242,51 @@ fn open_browser(mode: Mode, buffer: &Buffer, browser: &mut Option<Browser>) -> S
 /// status bar's fixed hints never get pushed off-screen by a long path.
 fn truncate_path(path: &str, max_width: usize) -> String {
     let max_width = max_width.max(1);
-    if path.chars().count() <= max_width {
+    if path.width() <= max_width {
         return path.to_string();
     }
-    let chars: Vec<char> = path.chars().collect();
-    let keep = max_width.saturating_sub(1).min(chars.len());
-    let start = chars.len() - keep;
-    format!("…{}", chars[start..].iter().collect::<String>())
+    // Keep as many chars from the end as fit after the "…".
+    let mut kept = Vec::new();
+    let mut used = 0;
+    for c in path.chars().rev() {
+        let w = char_width(c);
+        if used + w > max_width.saturating_sub(1) {
+            break;
+        }
+        used += w;
+        kept.push(c);
+    }
+    format!("…{}", kept.into_iter().rev().collect::<String>())
 }
 
-/// Splits `text` into chunks of at most `width` chars each (a hard wrap,
-/// with no inserted spaces — see CLAUDE.md on Chinese line wrap). Always
-/// returns at least one chunk, even for empty text.
-fn wrap_chars(text: &str, width: usize) -> Vec<String> {
+/// Screen columns `c` takes: 2 for Chinese and most emoji, 0 for combining
+/// marks, 1 otherwise (control chars, which have no width, count as 0).
+fn char_width(c: char) -> usize {
+    c.width().unwrap_or(0)
+}
+
+/// Splits `text` into rows that each fit in `width` screen columns (a hard
+/// wrap, with no inserted spaces — see CLAUDE.md on Chinese line wrap). A
+/// double-width char that doesn't fit at the end of a row starts the next
+/// one. Always returns at least one row, even for empty text.
+fn wrap_by_width(text: &str, width: usize) -> Vec<String> {
     if width == 0 || text.is_empty() {
         return vec![text.to_string()];
     }
-    text.chars()
-        .collect::<Vec<_>>()
-        .chunks(width)
-        .map(|chunk| chunk.iter().collect())
-        .collect()
+    let mut rows = Vec::new();
+    let mut row = String::new();
+    let mut used = 0;
+    for c in text.chars() {
+        let w = char_width(c);
+        if used + w > width && !row.is_empty() {
+            rows.push(std::mem::take(&mut row));
+            used = 0;
+        }
+        row.push(c);
+        used += w;
+    }
+    rows.push(row);
+    rows
 }
 
 /// One visual (post-wrap) row: its line-number label (only on a line's
@@ -272,6 +297,27 @@ struct VisualRow {
     abs_start: usize,
 }
 
+/// The visual row the cursor is on and its screen column within that row
+/// (the total width of the chars before it on the row). At a wrap point
+/// the cursor shows at the start of the next row.
+fn cursor_cell(buffer: &Buffer, line_start_row: &[usize], rows: &[VisualRow]) -> (usize, usize) {
+    let cursor = buffer.cursor();
+    let (line, _) = buffer.cursor_line_col();
+    let first = line_start_row[line];
+    let end = line_start_row.get(line + 1).copied().unwrap_or(rows.len());
+    let row = (first..end)
+        .rev()
+        .find(|&i| rows[i].abs_start <= cursor)
+        .unwrap_or(first);
+    let col = rows[row]
+        .text
+        .chars()
+        .take(cursor - rows[row].abs_start)
+        .map(char_width)
+        .sum();
+    (row, col)
+}
+
 fn build_visual_rows(buffer: &Buffer, content_width: usize) -> (Vec<usize>, Vec<VisualRow>) {
     let total_lines = buffer.len_lines();
     let mut line_start_row = Vec::with_capacity(total_lines);
@@ -280,12 +326,15 @@ fn build_visual_rows(buffer: &Buffer, content_width: usize) -> (Vec<usize>, Vec<
         line_start_row.push(rows.len());
         let text = buffer.line_text(line_idx);
         let line_abs_start = buffer.line_start_char(line_idx);
-        for (i, chunk) in wrap_chars(&text, content_width).into_iter().enumerate() {
+        let mut abs_start = line_abs_start;
+        for (i, chunk) in wrap_by_width(&text, content_width).into_iter().enumerate() {
+            let len = chunk.chars().count();
             rows.push(VisualRow {
                 label: if i == 0 { Some(line_idx + 1) } else { None },
-                abs_start: line_abs_start + i * content_width,
+                abs_start,
                 text: chunk,
             });
+            abs_start += len;
         }
     }
     (line_start_row, rows)
@@ -362,10 +411,11 @@ impl SearchState {
 
 /// Where one visual row's text sits in the document, kept from the last
 /// draw so mouse positions can be mapped back to text positions.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct RowSpan {
     start: usize,
-    len: usize,
+    /// Screen width of each char in the row, in order.
+    widths: Vec<usize>,
     /// Whether this is the last (or only) row of its line, so a click past
     /// its text lands at the end of the line rather than on the next row.
     last_of_line: bool,
@@ -385,20 +435,30 @@ impl TextView {
     /// row's start, cells past a row's text to its end, and cells below
     /// the last row to the end of the document.
     fn position_at(&self, x: u16, y: u16, scroll: usize) -> usize {
-        let doc_end = self.rows.last().map_or(0, |r| r.start + r.len);
+        let doc_end = self.rows.last().map_or(0, |r| r.start + r.widths.len());
         let row = scroll + y.saturating_sub(self.area.y) as usize;
         let Some(span) = self.rows.get(row) else {
             return doc_end;
         };
         let col = (x.saturating_sub(self.area.x) as usize).saturating_sub(self.gutter_width + 1);
-        // On a wrapped row, its last cell is the furthest a click can land;
-        // one more would be the start of the next row.
-        let max = if span.last_of_line {
-            span.len
-        } else {
-            span.len.saturating_sub(1)
-        };
-        span.start + col.min(max)
+        // The char whose cells cover the clicked column; either half of a
+        // double-width char lands on it.
+        let mut left = 0;
+        for (i, w) in span.widths.iter().enumerate() {
+            if col < left + w {
+                return span.start + i;
+            }
+            left += w;
+        }
+        // Past the text. On a wrapped row its last char is the furthest a
+        // click can land; one more would be the start of the next row.
+        let len = span.widths.len();
+        span.start
+            + if span.last_of_line {
+                len
+            } else {
+                len.saturating_sub(1)
+            }
     }
 }
 
@@ -459,15 +519,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
             let (line_start_row, visual_rows) = build_visual_rows(buffer, content_width);
 
-            let (cur_line, cur_col) = buffer.cursor_line_col();
-            let line_rows = line_start_row
-                .get(cur_line + 1)
-                .copied()
-                .unwrap_or(visual_rows.len())
-                - line_start_row[cur_line];
-            let row_in_line = (cur_col / content_width).min(line_rows.saturating_sub(1));
-            let col_in_row = cur_col - row_in_line * content_width;
-            let cursor_visual_row = line_start_row[cur_line] + row_in_line;
+            let (cursor_visual_row, col_in_row) =
+                cursor_cell(buffer, &line_start_row, &visual_rows);
 
             let height = text_area.height as usize;
             if height > 0 && follow_cursor {
@@ -489,7 +542,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     .enumerate()
                     .map(|(i, r)| RowSpan {
                         start: r.abs_start,
-                        len: r.text.chars().count(),
+                        widths: r.text.chars().map(char_width).collect(),
                         last_of_line: visual_rows.get(i + 1).is_none_or(|next| next.label.is_some()),
                     })
                     .collect(),
@@ -567,7 +620,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             } else {
                 let suffix = format!("{dirty_marker}{readonly_tag}  F10/Ctrl+H help");
                 let available = (status_area.width as usize)
-                    .saturating_sub(suffix.chars().count())
+                    .saturating_sub(suffix.width())
                     .max(4);
                 let path_display = buffer
                     .path()
@@ -577,8 +630,6 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             };
             frame.render_widget(Paragraph::new(status_line), status_area);
 
-            // NOTE: assumes one terminal column per char; double-width CJK
-            // columns are handled in a later stage, per CLAUDE.md.
             // After wheel scrolling the cursor may be off screen: then it
             // isn't drawn at all.
             if let Some(row_on_screen) = cursor_visual_row
@@ -1022,11 +1073,67 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wrap_chars_always_returns_at_least_one_chunk() {
-        assert_eq!(wrap_chars("", 10), vec![""]);
-        assert_eq!(wrap_chars("abc", 0), vec!["abc"]);
-        assert_eq!(wrap_chars("abcde", 2), vec!["ab", "cd", "e"]);
-        assert_eq!(wrap_chars("你好吗世界", 2), vec!["你好", "吗世", "界"]);
+    fn wrap_always_returns_at_least_one_row() {
+        assert_eq!(wrap_by_width("", 10), vec![""]);
+        assert_eq!(wrap_by_width("abc", 0), vec!["abc"]);
+        assert_eq!(wrap_by_width("abcde", 2), vec!["ab", "cd", "e"]);
+    }
+
+    #[test]
+    fn wrap_counts_chinese_and_emoji_as_two_columns() {
+        assert_eq!(wrap_by_width("你好吗世界", 4), vec!["你好", "吗世", "界"]);
+        assert_eq!(wrap_by_width("ab你好", 4), vec!["ab你", "好"]);
+        // "a你" is 3 columns; "好" wouldn't fit in the 4th, so it moves on.
+        assert_eq!(wrap_by_width("a你好", 4), vec!["a你", "好"]);
+        assert_eq!(wrap_by_width("🙂🙂🙂", 5), vec!["🙂🙂", "🙂"]);
+        assert_eq!(wrap_by_width("niño", 3), vec!["niñ", "o"]);
+    }
+
+    #[test]
+    fn wrap_keeps_a_wide_char_even_in_a_one_column_row() {
+        assert_eq!(wrap_by_width("你a", 1), vec!["你", "a"]);
+    }
+
+    #[test]
+    fn combining_marks_take_no_column() {
+        // "e" followed by a separate combining acute accent.
+        assert_eq!(
+            wrap_by_width("e\u{301}e\u{301}", 1),
+            vec!["e\u{301}", "e\u{301}"]
+        );
+    }
+
+    fn cursor_at(text: &str, cursor: usize, width: usize) -> (usize, usize) {
+        let mut buffer = Buffer::new();
+        buffer.insert(text);
+        buffer.set_cursor(cursor);
+        let (line_start_row, rows) = build_visual_rows(&buffer, width);
+        cursor_cell(&buffer, &line_start_row, &rows)
+    }
+
+    #[test]
+    fn cursor_column_counts_screen_width() {
+        assert_eq!(cursor_at("你好 world", 2, 40), (0, 4));
+        assert_eq!(cursor_at("你好 world", 4, 40), (0, 6));
+        assert_eq!(cursor_at("a🙂b", 2, 40), (0, 3));
+        assert_eq!(cursor_at("abc", 3, 40), (0, 3));
+    }
+
+    #[test]
+    fn cursor_on_wrapped_chinese_rows() {
+        // Rows of width 4: "你好" (0..2), "吗世" (2..4), "界" (4..5).
+        assert_eq!(cursor_at("你好吗世界", 1, 4), (0, 2));
+        assert_eq!(
+            cursor_at("你好吗世界", 2, 4),
+            (1, 0),
+            "wrap point: next row"
+        );
+        assert_eq!(cursor_at("你好吗世界", 5, 4), (2, 2), "end of the line");
+        assert_eq!(
+            cursor_at("一\n你好吗", 4, 4),
+            (2, 0),
+            "second line, wrapped"
+        );
     }
 
     #[test]
@@ -1048,11 +1155,11 @@ mod tests {
         dir
     }
 
-    /// A view of "hola\nmundo largo\n" wrapped at 6 columns, with a
-    /// 1-digit gutter (so text starts at x = 2) and the area at y = 0.
-    fn sample_view() -> TextView {
+    /// A view of `text` wrapped at 6 columns, with a 1-digit gutter (so
+    /// text starts at x = 2) and the area at y = 0.
+    fn view_of(text: &str) -> TextView {
         let mut buffer = Buffer::new();
-        buffer.insert("hola\nmundo largo\n");
+        buffer.insert(text);
         let (_, rows) = build_visual_rows(&buffer, 6);
         TextView {
             area: ratatui::layout::Rect::new(0, 0, 8, 3),
@@ -1062,7 +1169,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, r)| RowSpan {
                     start: r.abs_start,
-                    len: r.text.chars().count(),
+                    widths: r.text.chars().map(char_width).collect(),
                     last_of_line: rows.get(i + 1).is_none_or(|n| n.label.is_some()),
                 })
                 .collect(),
@@ -1071,7 +1178,7 @@ mod tests {
 
     #[test]
     fn click_maps_screen_cells_to_text_positions() {
-        let view = sample_view();
+        let view = view_of("hola\nmundo largo\n");
         // Rows: "hola" (0..4), "mundo " (5..11), "largo" (11..16), "" (17).
         assert_eq!(view.position_at(2, 0, 0), 0, "first char");
         assert_eq!(view.position_at(4, 0, 0), 2, "inside hola");
@@ -1091,8 +1198,25 @@ mod tests {
     }
 
     #[test]
+    fn clicks_on_either_half_of_a_wide_char_land_on_it() {
+        // Rows of width 6: "a你好" (0..3, cells a|你你|好好) and "世" (3..4).
+        let view = view_of("a你好世");
+        assert_eq!(view.position_at(2, 0, 0), 0, "a");
+        assert_eq!(view.position_at(3, 0, 0), 1, "left half of 你");
+        assert_eq!(view.position_at(4, 0, 0), 1, "right half of 你");
+        assert_eq!(view.position_at(5, 0, 0), 2, "left half of 好");
+        assert_eq!(view.position_at(6, 0, 0), 2, "right half of 好");
+        assert_eq!(
+            view.position_at(7, 0, 0),
+            2,
+            "past a wrapped row: its last char"
+        );
+        assert_eq!(view.position_at(4, 1, 0), 4, "past the last row: end");
+    }
+
+    #[test]
     fn click_accounts_for_scrolling_and_space_below_the_text() {
-        let view = sample_view();
+        let view = view_of("hola\nmundo largo\n");
         assert_eq!(view.position_at(2, 0, 2), 11, "scrolled by two rows");
         assert_eq!(view.position_at(2, 1, 2), 17, "the empty last line");
         assert_eq!(
@@ -1196,6 +1320,14 @@ mod tests {
         let err = load_file(&binary).err().expect("binary should fail");
         assert!(err.ends_with("not a UTF-8 text file"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn truncate_path_measures_screen_width() {
+        let result = truncate_path("/文档/你好世界.txt", 10);
+        assert_eq!(result, "…世界.txt", "1 + 8 columns; 好 would need 2 more");
+        assert!(result.width() <= 10);
+        assert_eq!(truncate_path("/文档/你好.txt", 20), "/文档/你好.txt");
     }
 
     #[test]
