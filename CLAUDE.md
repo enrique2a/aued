@@ -52,7 +52,7 @@ Repository: https://github.com/enrique2a/aued
 - `aued-core` must support several open documents from the start.
 
 ## Proposed design (can be changed)
-- Shortcuts: Ctrl+S, Ctrl+Z, Ctrl+C, Ctrl+V, Ctrl+F, Ctrl+R (replace),
+- Shortcuts: Ctrl+S (asks for a name if untitled), Ctrl+O (open), Ctrl+Z, Ctrl+C, Ctrl+V, Ctrl+F, Ctrl+R (replace),
   Ctrl+G (go to line), Alt+M (middle), F8 / Ctrl+K (mark), F10 / Ctrl+H
   (help) — the Ctrl+ versions are mobile-friendly aliases since F-keys
   aren't reachable on most phone SSH keyboards — and Ctrl+L (toggle

@@ -15,6 +15,7 @@ use ratatui::DefaultTerminal;
 
 const HELP_TEXT: &str = "\
 Ctrl+S          Save (asks for a file name if the document is untitled)
+Ctrl+O          Open a file (asks first if there are unsaved changes)
 Ctrl+Q          Quit (asks if there are unsaved changes)
 Ctrl+G          Go to line
 Arrows          Move cursor
@@ -52,9 +53,10 @@ fn main() -> io::Result<()> {
     }
     let mut buffer = match file_arg {
         None => Buffer::new(),
-        Some(file_arg) if Path::new(&file_arg).exists() => Buffer::open(&file_arg)
-            .inspect_err(|e| eprintln!("{program}: cannot open {file_arg}: {e}"))?,
-        Some(file_arg) => Buffer::new_with_path(&file_arg),
+        Some(file_arg) => load_file(Path::new(&file_arg)).unwrap_or_else(|msg| {
+            eprintln!("{program}: {msg}");
+            std::process::exit(1);
+        }),
     };
 
     let mut terminal = ratatui::try_init()?;
@@ -101,6 +103,24 @@ fn save_to(buffer: &mut Buffer, path: &Path) -> String {
         Ok(()) => format!("Saved as {}", path.display()),
         Err(e) => format!("Save failed: {e}"),
     }
+}
+
+/// Loads `path` into a fresh buffer for the "Open" prompt and the command
+/// line. A path that doesn't exist yet gives an empty buffer that will be
+/// created there on the first save. Errors come back as a status message.
+fn load_file(path: &Path) -> Result<Buffer, String> {
+    if path.is_dir() {
+        return Err(format!("{} is a folder", path.display()));
+    }
+    if !path.exists() {
+        return Ok(Buffer::new_with_path(path));
+    }
+    Buffer::open(path).map_err(|e| match e.kind() {
+        io::ErrorKind::InvalidData => {
+            format!("Can't open {}: not a UTF-8 text file", path.display())
+        }
+        _ => format!("Can't open {}: {e}", path.display()),
+    })
 }
 
 /// Truncates `path` (keeping its end) to fit in `max_width` columns, so the
@@ -269,6 +289,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut goto_input: Option<String> = None;
     let mut save_as_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
+    let mut open_input: Option<String> = None;
+    let mut confirm_discard = false;
     let mut help_visible = false;
     let mut clipboard = String::new();
     let mut search: Option<SearchState> = None;
@@ -344,6 +366,14 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             let readonly_tag = if read_only { " [READ-ONLY]" } else { "" };
             let status_line = if confirm_quit {
                 "Unsaved changes. Quit anyway? (y/n)".to_string()
+            } else if confirm_discard {
+                "Unsaved changes. Discard them and open another file? (y/n)".to_string()
+            } else if let Some(input) = &open_input {
+                if status.is_empty() {
+                    format!("Open: {input}  [Enter open, Esc cancel]")
+                } else {
+                    format!("Open: {input}  {status}")
+                }
             } else if let Some(path) = &confirm_overwrite {
                 format!("{} exists. Overwrite? (y/n)", path.display())
             } else if let Some(input) = &save_as_input {
@@ -406,8 +436,8 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
         let key = match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => k,
-            Event::Paste(text) if save_as_input.is_some() => {
-                if let Some(input) = save_as_input.as_mut() {
+            Event::Paste(text) if save_as_input.is_some() || open_input.is_some() => {
+                if let Some(input) = save_as_input.as_mut().or(open_input.as_mut()) {
                     input.extend(text.chars().filter(|c| !c.is_control()));
                 }
                 continue;
@@ -440,6 +470,60 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     confirm_quit = false;
                     status.clear();
                 }
+            }
+            continue;
+        }
+
+        if confirm_discard {
+            confirm_discard = false;
+            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                open_input = Some(String::new());
+                status.clear();
+            } else {
+                status = "Kept the current file".to_string();
+            }
+            continue;
+        }
+
+        if let Some(input) = open_input.as_mut() {
+            match key.code {
+                KeyCode::Esc => {
+                    open_input = None;
+                    status.clear();
+                }
+                KeyCode::Enter => {
+                    let name = input.trim();
+                    if name.is_empty() {
+                        status = "Type a file name".to_string();
+                    } else {
+                        match load_file(Path::new(name)) {
+                            Ok(new_buffer) => {
+                                *buffer = new_buffer;
+                                status = if buffer.path().is_some_and(|p| p.exists()) {
+                                    format!("Opened {name}")
+                                } else {
+                                    format!("New file {name}")
+                                };
+                                open_input = None;
+                                search = None;
+                                goto_input = None;
+                                scroll = 0;
+                            }
+                            // Keep the prompt open so the name can be fixed.
+                            Err(msg) => status = msg,
+                        }
+                    }
+                }
+                KeyCode::Backspace => {
+                    input.pop();
+                    status.clear();
+                }
+                KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
+                KeyCode::Char(c) => {
+                    input.push(c);
+                    status.clear();
+                }
+                _ => {}
             }
             continue;
         }
@@ -566,6 +650,14 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                         Ok(()) => "Saved".to_string(),
                         Err(e) => format!("Save failed: {e}"),
                     };
+                }
+                'o' | 'O' => {
+                    if buffer.is_dirty() {
+                        confirm_discard = true;
+                    } else {
+                        open_input = Some(String::new());
+                    }
+                    status.clear();
                 }
                 'q' | 'Q' => {
                     if buffer.is_dirty() {
@@ -800,6 +892,43 @@ mod tests {
         assert_eq!(buffer.path(), Some(good.as_path()));
         assert!(!buffer.is_dirty());
         assert_eq!(std::fs::read_to_string(&good).unwrap(), "hola");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_file_opens_existing_text() {
+        let dir = temp_dir("load_existing");
+        let path = dir.join("texto.txt");
+        std::fs::write(&path, "café ñ 你好 🙂").unwrap();
+        let mut buffer = load_file(&path).expect("should open");
+        assert_eq!(buffer.text(), "café ñ 你好 🙂");
+        assert_eq!(buffer.path(), Some(path.as_path()));
+        assert!(!buffer.is_dirty());
+        assert!(!buffer.undo(), "a freshly opened file has no undo history");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_file_missing_path_gives_a_new_named_buffer() {
+        let dir = temp_dir("load_missing");
+        let path = dir.join("nuevo.txt");
+        let buffer = load_file(&path).expect("missing file should give a new buffer");
+        assert_eq!(buffer.text(), "");
+        assert_eq!(buffer.path(), Some(path.as_path()));
+        assert!(!path.exists(), "nothing is written until the first save");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_file_refuses_folders_and_binary_files() {
+        let dir = temp_dir("load_errors");
+        let err = load_file(&dir).err().expect("folder should fail");
+        assert!(err.ends_with("is a folder"), "{err}");
+
+        let binary = dir.join("image.bin");
+        std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        let err = load_file(&binary).err().expect("binary should fail");
+        assert!(err.ends_with("not a UTF-8 text file"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -29,7 +29,8 @@ cargo run --bin aued -- [-r|--read-only] [file]
 
 Without a file, aued opens an empty, untitled document; Ctrl+S then asks
 for a file name. With a file that doesn't exist yet, it is created on the
-first save.
+first save. Ctrl+O opens another file (it asks first if there are unsaved
+changes).
 
 ## Testing
 
