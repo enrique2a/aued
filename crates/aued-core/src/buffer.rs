@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use ropey::Rope;
+use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
 /// A recorded change, kept so it can be inverted for undo/redo.
 ///
@@ -20,6 +21,28 @@ enum Edit {
         text: String,
         cursor_before: usize,
     },
+    Replace {
+        at: usize,
+        old_text: String,
+        new_text: String,
+    },
+}
+
+/// Lowercases `c` and strips any accent, via canonical decomposition, so
+/// search can be case- and accent-insensitive (e.g. "é" folds to "e").
+/// One input char always folds to exactly one output char, which keeps
+/// match positions simple to map back — text that arrives already
+/// decomposed (a base letter followed by a separate combining-mark char,
+/// rather than the usual precomposed form) won't fold as cleanly, but that
+/// is not how typed or pasted text normally looks.
+fn fold_char(c: char) -> char {
+    let mut base = c;
+    decompose_canonical(c, |decomposed| {
+        if base == c && !is_combining_mark(decomposed) {
+            base = decomposed;
+        }
+    });
+    base.to_lowercase().next().unwrap_or(base)
 }
 
 /// A single open document: its text, cursor and undo/redo history.
@@ -221,6 +244,12 @@ impl Buffer {
         self.cursor = (self.cursor + count).min(self.rope.len_chars());
     }
 
+    /// Moves the cursor to an arbitrary char position, clamped to the
+    /// document's length. Used to jump to a search match.
+    pub fn set_cursor(&mut self, pos: usize) {
+        self.cursor = pos.min(self.rope.len_chars());
+    }
+
     /// Moves up one line, clamping the column to the target line's length.
     pub fn move_up(&mut self) {
         let (line, col) = self.cursor_line_col();
@@ -359,6 +388,42 @@ impl Buffer {
         Some(format!("{}\n", self.line_text(target)))
     }
 
+    /// All char ranges matching `query`, case- and accent-insensitive.
+    /// Empty if `query` is empty or has no matches.
+    pub fn find_all(&self, query: &str) -> Vec<(usize, usize)> {
+        let needle: Vec<char> = query.chars().map(fold_char).collect();
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let haystack: Vec<char> = self.rope.chars().map(fold_char).collect();
+        if needle.len() > haystack.len() {
+            return Vec::new();
+        }
+        (0..=haystack.len() - needle.len())
+            .filter(|&start| haystack[start..start + needle.len()] == needle[..])
+            .map(|start| (start, start + needle.len()))
+            .collect()
+    }
+
+    /// Replaces the chars in `start..end` with `replacement`, as a single
+    /// undo step. Moves the cursor to just after the replacement. Returns
+    /// `false` (doing nothing) if the range is invalid.
+    pub fn replace_range(&mut self, start: usize, end: usize, replacement: &str) -> bool {
+        if start > end || end > self.rope.len_chars() {
+            return false;
+        }
+        let old_text = self.remove_range(start, end);
+        self.rope.insert(start, replacement);
+        self.cursor = start + replacement.chars().count();
+        self.push_edit(Edit::Replace {
+            at: start,
+            old_text,
+            new_text: replacement.to_string(),
+        });
+        self.dirty = true;
+        true
+    }
+
     /// Reverts the last edit. Returns `false` if there was nothing to undo.
     pub fn undo(&mut self) -> bool {
         let Some(edit) = self.undo_stack.pop() else {
@@ -377,6 +442,16 @@ impl Buffer {
             } => {
                 self.rope.insert(*at, text);
                 self.cursor = *cursor_before;
+            }
+            Edit::Replace {
+                at,
+                old_text,
+                new_text,
+            } => {
+                let new_len = new_text.chars().count();
+                self.rope.remove(*at..*at + new_len);
+                self.rope.insert(*at, old_text);
+                self.cursor = *at + old_text.chars().count();
             }
         }
         self.redo_stack.push(edit);
@@ -399,6 +474,16 @@ impl Buffer {
                 let len = text.chars().count();
                 self.rope.remove(*at..*at + len);
                 self.cursor = *at;
+            }
+            Edit::Replace {
+                at,
+                old_text,
+                new_text,
+            } => {
+                let old_len = old_text.chars().count();
+                self.rope.remove(*at..*at + old_len);
+                self.rope.insert(*at, new_text);
+                self.cursor = *at + new_text.chars().count();
             }
         }
         self.undo_stack.push(edit);
@@ -475,6 +560,16 @@ mod tests {
         assert_eq!(buf.cursor(), 0);
         buf.move_right(100);
         assert_eq!(buf.cursor(), 2);
+    }
+
+    #[test]
+    fn set_cursor_clamps_to_document_length() {
+        let mut buf = Buffer::new();
+        buf.insert("abc");
+        buf.set_cursor(1);
+        assert_eq!(buf.cursor(), 1);
+        buf.set_cursor(1000);
+        assert_eq!(buf.cursor(), 3);
     }
 
     #[test]
@@ -659,6 +754,53 @@ mod tests {
         assert_eq!(buf.copy_line(2), None);
 
         assert_eq!(buf.cursor_line_col(), (1, 0)); // copy_line didn't move the cursor
+    }
+
+    #[test]
+    fn find_all_is_case_and_accent_insensitive() {
+        let mut buf = Buffer::new();
+        buf.insert("Café CAFE café 你好 cafe");
+        assert_eq!(buf.find_all("cafe").len(), 4);
+        assert_eq!(buf.find_all("CAFÉ").len(), 4);
+        assert_eq!(buf.find_all("你好"), vec![(15, 17)]);
+        assert_eq!(buf.find_all("nope"), Vec::new());
+        assert_eq!(buf.find_all(""), Vec::new());
+    }
+
+    #[test]
+    fn find_all_returns_ranges_in_order() {
+        let mut buf = Buffer::new();
+        buf.insert("abXabXab");
+        assert_eq!(buf.find_all("ab"), vec![(0, 2), (3, 5), (6, 8)]);
+    }
+
+    #[test]
+    fn replace_range_is_a_single_undo_step() {
+        let mut buf = Buffer::new();
+        buf.insert("café con leche");
+        let matches = buf.find_all("cafe");
+        assert_eq!(matches.len(), 1);
+        let (start, end) = matches[0];
+
+        assert!(buf.replace_range(start, end, "té"));
+        assert_eq!(buf.text(), "té con leche");
+        assert_eq!(buf.cursor(), 2);
+
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "café con leche"); // fully restored after one undo
+
+        assert!(buf.redo());
+        assert_eq!(buf.text(), "té con leche");
+        assert!(!buf.redo());
+    }
+
+    #[test]
+    fn replace_range_rejects_an_invalid_range() {
+        let mut buf = Buffer::new();
+        buf.insert("short");
+        assert!(!buf.replace_range(2, 100, "x"));
+        assert!(!buf.replace_range(3, 1, "x"));
+        assert_eq!(buf.text(), "short");
     }
 
     #[test]

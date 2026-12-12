@@ -27,6 +27,9 @@ Ctrl+V          Paste
 Alt+W           Copy current/next word
 Alt+L           Copy current line
 Alt+Up / Down   Copy previous / next line
+Ctrl+F          Find (highlights matches, ignores case/accents)
+Ctrl+R          Find and replace (Tab switches field, Enter replaces
+                and advances; hold Enter to replace all)
 Ctrl+L          Toggle read-only mode
 F10 / Ctrl+H    This help
 
@@ -158,11 +161,12 @@ fn build_visual_rows(buffer: &Buffer, content_width: usize) -> (Vec<usize>, Vec<
 }
 
 /// Renders one visual row as gutter + content, splitting the content into
-/// styled spans where it overlaps `selection` (an absolute char range).
+/// styled spans according to `highlight`, which maps an absolute char
+/// position to the style it should render with (`None` for no style).
 fn render_row(
     row: &VisualRow,
     gutter_width: usize,
-    selection: Option<(usize, usize)>,
+    highlight: &dyn Fn(usize) -> Option<Style>,
 ) -> Line<'static> {
     let number = match row.label {
         Some(n) => format!("{n:>gutter_width$}"),
@@ -170,37 +174,58 @@ fn render_row(
     };
     let mut spans = vec![Span::raw(format!("{number} "))];
 
-    let Some((sel_start, sel_end)) = selection else {
-        spans.push(Span::raw(row.text.clone()));
-        return Line::from(spans);
-    };
-
     let mut run = String::new();
-    let mut run_highlighted = false;
+    let mut run_style: Option<Style> = None;
     let mut started = false;
     for (i, ch) in row.text.chars().enumerate() {
-        let highlighted = {
-            let abs = row.abs_start + i;
-            abs >= sel_start && abs < sel_end
-        };
-        if started && highlighted != run_highlighted {
-            spans.push(make_span(std::mem::take(&mut run), run_highlighted));
+        let style = highlight(row.abs_start + i);
+        if started && style != run_style {
+            spans.push(make_span(std::mem::take(&mut run), run_style));
         }
-        run_highlighted = highlighted;
+        run_style = style;
         started = true;
         run.push(ch);
     }
     if !run.is_empty() {
-        spans.push(make_span(run, run_highlighted));
+        spans.push(make_span(run, run_style));
     }
     Line::from(spans)
 }
 
-fn make_span(text: String, highlighted: bool) -> Span<'static> {
-    if highlighted {
-        Span::styled(text, Style::new().add_modifier(Modifier::REVERSED))
-    } else {
-        Span::raw(text)
+fn make_span(text: String, style: Option<Style>) -> Span<'static> {
+    match style {
+        Some(style) => Span::styled(text, style),
+        None => Span::raw(text),
+    }
+}
+
+/// An active find or find-and-replace session.
+struct SearchState {
+    query: String,
+    replacement: String,
+    is_replace: bool,
+    editing_replacement: bool,
+    matches: Vec<(usize, usize)>,
+    current: usize,
+}
+
+impl SearchState {
+    fn new(is_replace: bool) -> Self {
+        Self {
+            query: String::new(),
+            replacement: String::new(),
+            is_replace,
+            editing_replacement: false,
+            matches: Vec::new(),
+            current: 0,
+        }
+    }
+
+    fn recompute(&mut self, buffer: &Buffer) {
+        self.matches = buffer.find_all(&self.query);
+        if self.current >= self.matches.len() {
+            self.current = 0;
+        }
     }
 }
 
@@ -210,6 +235,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut goto_input: Option<String> = None;
     let mut help_visible = false;
     let mut clipboard = String::new();
+    let mut search: Option<SearchState> = None;
     let mut scroll: u16 = 0;
 
     loop {
@@ -252,11 +278,29 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
 
             let selection = buffer.selection_range();
+            let highlight = |abs: usize| -> Option<Style> {
+                if let Some(s) = &search {
+                    if !s.matches.is_empty() {
+                        let (cs, ce) = s.matches[s.current];
+                        if abs >= cs && abs < ce {
+                            return Some(Style::new().add_modifier(Modifier::REVERSED));
+                        }
+                        if s.matches.iter().any(|&(ms, me)| abs >= ms && abs < me) {
+                            return Some(Style::new().add_modifier(Modifier::UNDERLINED));
+                        }
+                    }
+                    None
+                } else {
+                    let (sel_start, sel_end) = selection?;
+                    (abs >= sel_start && abs < sel_end)
+                        .then(|| Style::new().add_modifier(Modifier::REVERSED))
+                }
+            };
             let lines: Vec<Line> = visual_rows
                 .iter()
                 .skip(scroll as usize)
                 .take(height)
-                .map(|row| render_row(row, gutter_width, selection))
+                .map(|row| render_row(row, gutter_width, &highlight))
                 .collect();
             frame.render_widget(Paragraph::new(lines), text_area);
 
@@ -266,6 +310,26 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 "Unsaved changes. Quit anyway? (y/n)".to_string()
             } else if let Some(input) = &goto_input {
                 format!("Go to line: {input}")
+            } else if let Some(s) = &search {
+                if status.starts_with("Read-only") {
+                    status.clone()
+                } else {
+                    let counter = if s.matches.is_empty() {
+                        "No matches".to_string()
+                    } else {
+                        format!("{}/{}", s.current + 1, s.matches.len())
+                    };
+                    if s.is_replace {
+                        let (find_marker, replace_marker) =
+                            if s.editing_replacement { ("", "> ") } else { ("> ", "") };
+                        format!(
+                            "{find_marker}Find: {}  {replace_marker}Replace: {}  {counter}  [Tab switch, Enter replace+next, Esc cancel]",
+                            s.query, s.replacement
+                        )
+                    } else {
+                        format!("Find: {}  {counter}  [Enter next, Esc cancel]", s.query)
+                    }
+                }
             } else if !status.is_empty() {
                 if status.starts_with("Read-only") {
                     status.clone()
@@ -348,6 +412,51 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             continue;
         }
 
+        if let Some(s) = search.as_mut() {
+            match key.code {
+                KeyCode::Esc => search = None,
+                KeyCode::Char('r' | 'R') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    if read_only {
+                        status = "Read-only — Ctrl+L to unlock".to_string();
+                    } else {
+                        s.is_replace = true;
+                        status.clear();
+                    }
+                }
+                KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
+                KeyCode::Tab if s.is_replace => s.editing_replacement = !s.editing_replacement,
+                KeyCode::Char(c) => {
+                    if s.editing_replacement {
+                        s.replacement.push(c);
+                    } else {
+                        s.query.push(c);
+                        s.recompute(buffer);
+                    }
+                    status.clear();
+                }
+                KeyCode::Backspace => {
+                    if s.editing_replacement {
+                        s.replacement.pop();
+                    } else {
+                        s.query.pop();
+                        s.recompute(buffer);
+                    }
+                    status.clear();
+                }
+                KeyCode::Enter if !s.matches.is_empty() && s.is_replace => {
+                    let (start, end) = s.matches[s.current];
+                    buffer.replace_range(start, end, &s.replacement);
+                    s.recompute(buffer);
+                }
+                KeyCode::Enter if !s.matches.is_empty() => {
+                    s.current = (s.current + 1) % s.matches.len();
+                    buffer.set_cursor(s.matches[s.current].0);
+                }
+                _ => {}
+            }
+            continue;
+        }
+
         match key.code {
             KeyCode::F(10) => help_visible = true,
             KeyCode::F(8) => buffer.toggle_mark(),
@@ -398,6 +507,21 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 }
                 'h' | 'H' => help_visible = true,
                 'k' | 'K' => buffer.toggle_mark(),
+                'f' | 'F' => {
+                    search = Some(SearchState::new(false));
+                    status.clear();
+                }
+                'r' | 'R' => {
+                    if read_only {
+                        status = "Read-only — Ctrl+L to unlock".to_string();
+                    } else {
+                        match search.as_mut() {
+                            Some(s) => s.is_replace = true,
+                            None => search = Some(SearchState::new(true)),
+                        }
+                        status.clear();
+                    }
+                }
                 _ => {}
             },
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
