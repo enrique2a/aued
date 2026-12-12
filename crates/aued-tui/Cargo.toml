@@ -11,3 +11,5 @@ path = "src/main.rs"
 
 [dependencies]
 aued-core = { path = "../aued-core" }
+crossterm = "0.29.0"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }

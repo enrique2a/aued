@@ -59,6 +59,14 @@ impl Buffer {
         })
     }
 
+    /// Creates a new, empty, unsaved buffer already associated with `path`,
+    /// so a later [`Buffer::save`] writes there without needing `save_as`.
+    pub fn new_with_path(path: impl AsRef<Path>) -> Self {
+        let mut buffer = Self::new();
+        buffer.path = Some(path.as_ref().to_path_buf());
+        buffer
+    }
+
     /// Writes the buffer to its associated path.
     ///
     /// Fails with [`io::ErrorKind::InvalidInput`] if the buffer has no path
@@ -101,6 +109,27 @@ impl Buffer {
 
     pub fn text(&self) -> String {
         self.rope.to_string()
+    }
+
+    /// The cursor's (line, column) position, both 0-based char counts.
+    pub fn cursor_line_col(&self) -> (usize, usize) {
+        let line = self.rope.char_to_line(self.cursor);
+        let line_start = self.rope.line_to_char(line);
+        (line, self.cursor - line_start)
+    }
+
+    pub fn len_lines(&self) -> usize {
+        self.rope.len_lines()
+    }
+
+    /// Length of `line` in chars, excluding its line terminator.
+    fn line_len_chars(&self, line: usize) -> usize {
+        let slice = self.rope.line(line);
+        let mut len = slice.len_chars();
+        if matches!(slice.chars().last(), Some('\n')) {
+            len -= 1;
+        }
+        len
     }
 
     /// Inserts `text` at the cursor and advances the cursor past it.
@@ -169,6 +198,28 @@ impl Buffer {
 
     pub fn move_right(&mut self, count: usize) {
         self.cursor = (self.cursor + count).min(self.rope.len_chars());
+    }
+
+    /// Moves up one line, clamping the column to the target line's length.
+    pub fn move_up(&mut self) {
+        let (line, col) = self.cursor_line_col();
+        let Some(target_line) = line.checked_sub(1) else {
+            return;
+        };
+        let target_start = self.rope.line_to_char(target_line);
+        self.cursor = target_start + col.min(self.line_len_chars(target_line));
+    }
+
+    /// Moves down one line, clamping the column to the target line's length.
+    pub fn move_down(&mut self) {
+        let (line, col) = self.cursor_line_col();
+        let last_line = self.rope.len_lines().saturating_sub(1);
+        if line >= last_line {
+            return;
+        }
+        let target_line = line + 1;
+        let target_start = self.rope.line_to_char(target_line);
+        self.cursor = target_start + col.min(self.line_len_chars(target_line));
     }
 
     /// Reverts the last edit. Returns `false` if there was nothing to undo.
@@ -300,6 +351,51 @@ mod tests {
 
         let reopened = Buffer::open(&path).expect("open should succeed");
         assert_eq!(reopened.text(), "café niño 你好 🙂\nsecond line");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn cursor_line_col_tracks_lines() {
+        let mut buf = Buffer::new();
+        buf.insert("你好\n世界!\nend");
+        assert_eq!(buf.cursor_line_col(), (2, 3)); // after "end"
+
+        buf.move_left(3); // start of "end"
+        assert_eq!(buf.cursor_line_col(), (2, 0));
+    }
+
+    #[test]
+    fn move_up_and_down_clamp_column_to_target_line() {
+        let mut buf = Buffer::new();
+        buf.insert("你好吗\nhi\n世界"); // lines of 3, 2, 2 chars
+                                        // cursor is at the end, line 2 col 2
+        assert_eq!(buf.cursor_line_col(), (2, 2));
+
+        buf.move_up(); // line 1 ("hi") is shorter: column clamps to 2
+        assert_eq!(buf.cursor_line_col(), (1, 2));
+
+        buf.move_up(); // line 0 ("你好吗") can keep column 2
+        assert_eq!(buf.cursor_line_col(), (0, 2));
+
+        buf.move_up(); // already on the first line: no-op
+        assert_eq!(buf.cursor_line_col(), (0, 2));
+
+        buf.move_down();
+        buf.move_down();
+        assert_eq!(buf.cursor_line_col(), (2, 2));
+
+        buf.move_down(); // already on the last line: no-op
+        assert_eq!(buf.cursor_line_col(), (2, 2));
+    }
+
+    #[test]
+    fn new_with_path_saves_without_save_as() {
+        let path = temp_path("new_with_path.txt");
+        let mut buf = Buffer::new_with_path(&path);
+        buf.insert("hello");
+        buf.save().expect("save should succeed with a pre-set path");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "hello");
 
         let _ = fs::remove_file(&path);
     }
