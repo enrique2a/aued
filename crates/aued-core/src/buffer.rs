@@ -122,12 +122,25 @@ impl Buffer {
         self.rope.len_lines()
     }
 
-    /// Length of `line` in chars, excluding its line terminator.
+    /// The content of `line`, excluding its line terminator (`\n` or
+    /// `\r\n`).
+    pub fn line_text(&self, line: usize) -> String {
+        self.rope
+            .line(line)
+            .slice(..self.line_len_chars(line))
+            .to_string()
+    }
+
+    /// Length of `line` in chars, excluding its line terminator (`\n` or
+    /// `\r\n`).
     fn line_len_chars(&self, line: usize) -> usize {
         let slice = self.rope.line(line);
         let mut len = slice.len_chars();
-        if matches!(slice.chars().last(), Some('\n')) {
+        if len > 0 && slice.char(len - 1) == '\n' {
             len -= 1;
+            if len > 0 && slice.char(len - 1) == '\r' {
+                len -= 1;
+            }
         }
         len
     }
@@ -220,6 +233,43 @@ impl Buffer {
         let target_line = line + 1;
         let target_start = self.rope.line_to_char(target_line);
         self.cursor = target_start + col.min(self.line_len_chars(target_line));
+    }
+
+    /// Moves the cursor to the start of the current line.
+    pub fn move_line_start(&mut self) {
+        let (line, _) = self.cursor_line_col();
+        self.cursor = self.rope.line_to_char(line);
+    }
+
+    /// Moves the cursor to the end of the current line (before its line
+    /// terminator, if any).
+    pub fn move_line_end(&mut self) {
+        let (line, _) = self.cursor_line_col();
+        self.cursor = self.rope.line_to_char(line) + self.line_len_chars(line);
+    }
+
+    /// Moves the cursor to the middle of the current line.
+    pub fn move_line_middle(&mut self) {
+        let (line, _) = self.cursor_line_col();
+        let mid = self.line_len_chars(line) / 2;
+        self.cursor = self.rope.line_to_char(line) + mid;
+    }
+
+    /// Moves the cursor to the very start of the document.
+    pub fn move_document_start(&mut self) {
+        self.cursor = 0;
+    }
+
+    /// Moves the cursor to the very end of the document.
+    pub fn move_document_end(&mut self) {
+        self.cursor = self.rope.len_chars();
+    }
+
+    /// Moves the cursor to the start of `line` (0-based), clamped to the
+    /// last line if `line` is out of range.
+    pub fn goto_line(&mut self, line: usize) {
+        let line = line.min(self.rope.len_lines().saturating_sub(1));
+        self.cursor = self.rope.line_to_char(line);
     }
 
     /// Reverts the last edit. Returns `false` if there was nothing to undo.
@@ -387,6 +437,73 @@ mod tests {
 
         buf.move_down(); // already on the last line: no-op
         assert_eq!(buf.cursor_line_col(), (2, 2));
+    }
+
+    #[test]
+    fn line_start_end_and_middle() {
+        let mut buf = Buffer::new();
+        buf.insert("你好吗世界"); // 5 chars, one line
+        buf.move_line_start();
+        assert_eq!(buf.cursor(), 0);
+        buf.move_line_end();
+        assert_eq!(buf.cursor(), 5);
+        buf.move_line_middle();
+        assert_eq!(buf.cursor(), 2); // 5 / 2 == 2
+    }
+
+    #[test]
+    fn line_navigation_is_per_line_on_multiline_text() {
+        let mut buf = Buffer::new();
+        buf.insert("ab\n你好世界\nz");
+        buf.move_up(); // land on the middle line, keeping column 1 (end of "z")
+        assert_eq!(buf.cursor_line_col(), (1, 1));
+
+        buf.move_line_end();
+        assert_eq!(buf.cursor_line_col(), (1, 4)); // end of "你好世界"
+
+        buf.move_line_start();
+        assert_eq!(buf.cursor_line_col(), (1, 0));
+
+        buf.move_line_middle();
+        assert_eq!(buf.cursor_line_col(), (1, 2));
+    }
+
+    #[test]
+    fn document_start_and_end() {
+        let mut buf = Buffer::new();
+        buf.insert("café\n你好\nend");
+        buf.move_document_start();
+        assert_eq!(buf.cursor(), 0);
+        buf.move_document_end();
+        assert_eq!(buf.cursor(), buf.len_chars());
+    }
+
+    #[test]
+    fn line_text_strips_terminators() {
+        let mut buf = Buffer::new();
+        buf.insert("café\r\n你好\nlast");
+        assert_eq!(buf.line_text(0), "café");
+        assert_eq!(buf.line_text(1), "你好");
+        assert_eq!(buf.line_text(2), "last");
+    }
+
+    #[test]
+    fn crlf_line_length_excludes_both_terminator_chars() {
+        let mut buf = Buffer::new();
+        buf.insert("ab\r\nc");
+        buf.goto_line(0);
+        buf.move_line_end();
+        assert_eq!(buf.cursor_line_col(), (0, 2)); // end of "ab", not "ab\r"
+    }
+
+    #[test]
+    fn goto_line_clamps_out_of_range() {
+        let mut buf = Buffer::new();
+        buf.insert("a\nb\n你好");
+        buf.goto_line(1);
+        assert_eq!(buf.cursor_line_col(), (1, 0));
+        buf.goto_line(100); // clamp to the last line
+        assert_eq!(buf.cursor_line_col(), (2, 0));
     }
 
     #[test]
