@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use aued_core::files::{self, Entry};
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
@@ -60,6 +60,8 @@ pub struct Browser {
     selected: usize,
     scroll: usize,
     page: usize,
+    /// Screen rows of the list as last drawn: (first row, row count).
+    list_rows: (u16, usize),
     home: Option<PathBuf>,
 }
 
@@ -75,6 +77,7 @@ impl Browser {
             selected: 0,
             scroll: 0,
             page: 10,
+            list_rows: (0, 0),
             home: files::home_dir(),
         };
         browser.go_to(dir, None)?;
@@ -196,6 +199,33 @@ impl Browser {
         Action::None
     }
 
+    /// Click on a row selects it; a click on the row that's already
+    /// selected (so also a double-click) acts on it like Enter. The wheel
+    /// moves the selection, which scrolls the list.
+    pub fn handle_mouse(&mut self, m: MouseEvent) -> Action {
+        let last = self.rows().len().saturating_sub(1);
+        match m.kind {
+            MouseEventKind::ScrollUp => self.selected = self.selected.saturating_sub(3),
+            MouseEventKind::ScrollDown => self.selected = (self.selected + 3).min(last),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let (top, count) = self.list_rows;
+                let Some(offset) = m.row.checked_sub(top).map(usize::from) else {
+                    return Action::None;
+                };
+                let row = self.scroll + offset;
+                if offset >= count || row > last {
+                    return Action::None;
+                }
+                if row == self.selected {
+                    return self.activate();
+                }
+                self.selected = row;
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
     /// Acts on the selected row (Enter).
     fn activate(&mut self) -> Action {
         let Some(row) = self.rows().into_iter().nth(self.selected) else {
@@ -238,6 +268,7 @@ impl Browser {
         self.selected = self.selected.min(rows.len().saturating_sub(1));
         // Title line on top, filter line at the bottom, the list between.
         let list_height = (area.height as usize).saturating_sub(2).max(1);
+        self.list_rows = (area.y + 1, list_height);
         self.page = list_height.saturating_sub(1).max(1);
         if self.selected < self.scroll {
             self.scroll = self.selected;
@@ -548,6 +579,65 @@ mod tests {
             press(&mut b, KeyCode::Enter),
             Action::Save(dir.join("docs").join("x.txt"))
         );
+        cleanup(&dir);
+    }
+
+    fn click(b: &mut Browser, row: u16) -> Action {
+        b.handle_mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 3,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
+    }
+
+    fn wheel(b: &mut Browser, kind: MouseEventKind) {
+        b.handle_mouse(MouseEvent {
+            kind,
+            column: 3,
+            row: 2,
+            modifiers: KeyModifiers::NONE,
+        });
+    }
+
+    #[test]
+    fn click_selects_and_a_second_click_acts() {
+        let dir = sample("mouse_click");
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
+        b.list_rows = (1, 5); // the list starts on screen row 1
+                              // Rows: ../ docs/ nota2.txt notas ñ 你好.txt
+        assert_eq!(click(&mut b, 4), Action::None);
+        assert_eq!(b.selected, 3);
+        assert_eq!(click(&mut b, 4), Action::Open(dir.join("notas ñ 你好.txt")));
+
+        assert_eq!(click(&mut b, 2), Action::None);
+        assert_eq!(click(&mut b, 2), Action::None, "entered docs/");
+        assert_eq!(b.dir(), dir.join("docs"));
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn clicks_outside_the_list_do_nothing() {
+        let dir = sample("mouse_outside");
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
+        b.list_rows = (1, 5);
+        assert_eq!(click(&mut b, 0), Action::None, "title row");
+        assert_eq!(click(&mut b, 5), Action::None, "below the last entry");
+        assert_eq!(click(&mut b, 6), Action::None, "filter row");
+        assert_eq!(b.selected, 0);
+        cleanup(&dir);
+    }
+
+    #[test]
+    fn wheel_moves_the_selection_within_bounds() {
+        let dir = sample("mouse_wheel");
+        let mut b = Browser::new(Mode::Open, &dir).unwrap();
+        wheel(&mut b, MouseEventKind::ScrollDown);
+        assert_eq!(b.selected, 3);
+        wheel(&mut b, MouseEventKind::ScrollDown);
+        assert_eq!(b.selected, 3);
+        wheel(&mut b, MouseEventKind::ScrollUp);
+        assert_eq!(b.selected, 0);
         cleanup(&dir);
     }
 

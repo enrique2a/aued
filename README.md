@@ -38,7 +38,8 @@ changes.
 ## Mouse
 
 Click moves the cursor, drag selects, double-click selects a word and the
-wheel (or a swipe in Termux) scrolls. While aued uses the mouse, hold Shift
+wheel (or a swipe in Termux) scrolls. In the file browser, click a row to select it
+and click it again (or double-click) to open it. While aued uses the mouse, hold Shift
 for the terminal's own selection, or start aued with `--no-mouse`.
 
 ## Clipboard

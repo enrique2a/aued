@@ -44,7 +44,8 @@ Ctrl+L          Toggle read-only mode
 F10 / Ctrl+H    This help
 
 Mouse           Click moves the cursor, drag selects, double-click
-                selects a word, wheel scrolls. Hold Shift for the
+                selects a word, wheel scrolls. In the file browser,
+                click selects and a second click opens. Hold Shift for the
                 terminal's own selection, or start with --no-mouse.
 
 Esc to close this help";
@@ -591,10 +592,16 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
         })?;
 
+        // A browser action from the mouse, handled like one from a key.
+        let mut browser_mouse: Option<Action> = None;
         let key = match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => {
                 follow_cursor = true;
-                k
+                Some(k)
+            }
+            Event::Mouse(m) if browser.is_some() => {
+                browser_mouse = browser.as_mut().map(|b| b.handle_mouse(m));
+                None
             }
             Event::Mouse(m) if help_visible => {
                 if matches!(m.kind, MouseEventKind::Down(_)) {
@@ -602,15 +609,14 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 }
                 continue;
             }
-            // The mouse is ignored while a question, prompt, the find bar or
-            // the browser has the keyboard.
+            // The mouse is ignored while a question, a prompt or the find bar
+            // has the keyboard.
             Event::Mouse(_)
                 if confirm_quit
                     || confirm_discard
                     || confirm_overwrite.is_some()
                     || goto_input.is_some()
-                    || search.is_some()
-                    || browser.is_some() =>
+                    || search.is_some() =>
             {
                 continue
             }
@@ -624,7 +630,17 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     &mut drag_anchor,
                     &mut last_click,
                 );
-                status.clear();
+                // Only real actions clear the message: not plain movement, nor
+                // the release of the click that just opened a file.
+                if matches!(
+                    m.kind,
+                    MouseEventKind::Down(_)
+                        | MouseEventKind::Drag(_)
+                        | MouseEventKind::ScrollUp
+                        | MouseEventKind::ScrollDown
+                ) {
+                    status.clear();
+                }
                 continue;
             }
             Event::Paste(text) if browser.is_some() => {
@@ -646,39 +662,19 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             _ => continue,
         };
 
-        if help_visible {
-            if matches!(key.code, KeyCode::F(10) | KeyCode::Esc)
-                || matches!(key.code, KeyCode::Char('h' | 'H') if key.modifiers.contains(KeyModifiers::CONTROL))
-            {
-                help_visible = false;
-            }
-            continue;
-        }
-
-        if confirm_quit {
-            match key.code {
-                KeyCode::Char('y' | 'Y') => return Ok(()),
-                _ => {
-                    confirm_quit = false;
-                    status.clear();
-                }
-            }
-            continue;
-        }
-
-        if confirm_discard {
-            confirm_discard = false;
-            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
-                status = open_browser(Mode::Open, buffer, &mut browser);
-            } else {
-                status = "Kept the current file".to_string();
-            }
-            continue;
-        }
-
+        // Checked first: while the browser is open, no question, prompt or
+        // help screen can be.
         if let Some(b) = browser.as_mut() {
-            status.clear();
-            match b.handle_key(key) {
+            let action = match (browser_mouse, key) {
+                (Some(action), _) => action,
+                (None, Some(key)) => b.handle_key(key),
+                (None, None) => continue,
+            };
+            // Plain mouse movement must not wipe a message like "Saved".
+            if key.is_some() || action != Action::None {
+                status.clear();
+            }
+            match action {
                 Action::None => {}
                 Action::Cancel => {
                     browser = None;
@@ -721,6 +717,40 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     // Stay in the browser so another file can be picked.
                     Err(msg) => status = msg,
                 },
+            }
+            continue;
+        }
+
+        let Some(key) = key else {
+            continue;
+        };
+
+        if help_visible {
+            if matches!(key.code, KeyCode::F(10) | KeyCode::Esc)
+                || matches!(key.code, KeyCode::Char('h' | 'H') if key.modifiers.contains(KeyModifiers::CONTROL))
+            {
+                help_visible = false;
+            }
+            continue;
+        }
+
+        if confirm_quit {
+            match key.code {
+                KeyCode::Char('y' | 'Y') => return Ok(()),
+                _ => {
+                    confirm_quit = false;
+                    status.clear();
+                }
+            }
+            continue;
+        }
+
+        if confirm_discard {
+            confirm_discard = false;
+            if matches!(key.code, KeyCode::Char('y' | 'Y')) {
+                status = open_browser(Mode::Open, buffer, &mut browser);
+            } else {
+                status = "Kept the current file".to_string();
             }
             continue;
         }
