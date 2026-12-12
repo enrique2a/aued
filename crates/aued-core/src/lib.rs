@@ -4,6 +4,7 @@
 //! The TUI and GUI front ends depend on this crate only.
 
 mod buffer;
+pub mod files;
 mod workspace;
 
 pub use buffer::Buffer;

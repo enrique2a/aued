@@ -38,7 +38,11 @@ enum Edit {
 /// decomposed (a base letter followed by a separate combining-mark char,
 /// rather than the usual precomposed form) won't fold as cleanly, but that
 /// is not how typed or pasted text normally looks.
-fn fold_char(c: char) -> char {
+pub(crate) fn fold_char(c: char) -> char {
+    // Fast path: ASCII has no accents to strip, and is most of real text.
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
     let mut base = c;
     decompose_canonical(c, |decomposed| {
         if base == c && !is_combining_mark(decomposed) {

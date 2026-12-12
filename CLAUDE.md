@@ -67,6 +67,9 @@ Repository: https://github.com/enrique2a/aued
 - Console: bottom bar with shortcuts, mouse, clipboard through OSC 52
   (over SSH) plus the system clipboard program on a local desktop
   (wl-copy, xclip/xsel, pbcopy), since some terminals ignore OSC 52.
+- File browser for Open (and later Save as): arrows move, Enter opens,
+  Backspace goes up, typing filters (ignoring case and accents), `.`
+  shows hidden files, `/` or `~/` follows a typed path.
 - Search: highlight while typing, counter, ignores case and accents.
 - Mobile: floating panel with Move, Select and Edit sections;
   "Keyboard space" setting for RDP.

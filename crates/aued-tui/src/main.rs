@@ -2,9 +2,11 @@ use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod browser;
 mod clipboard;
 
 use aued_core::Buffer;
+use browser::{Action, Browser};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
@@ -17,7 +19,8 @@ use ratatui::DefaultTerminal;
 
 const HELP_TEXT: &str = "\
 Ctrl+S          Save (asks for a file name if the document is untitled)
-Ctrl+O          Open a file (asks first if there are unsaved changes)
+Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
+                goes up, typing filters (asks first if unsaved)
 Ctrl+Z          Undo (a word at a time when typing)
 Ctrl+Y          Redo
 Ctrl+Q          Quit (asks if there are unsaved changes)
@@ -126,6 +129,23 @@ fn load_file(path: &Path) -> Result<Buffer, String> {
         }
         _ => format!("Can't open {}: {e}", path.display()),
     })
+}
+
+/// Opens the file browser in the current file's folder, or in the folder
+/// aued was started from. Returns the status message (empty on success).
+fn open_browser(buffer: &Buffer, browser: &mut Option<Browser>) -> String {
+    let start = buffer
+        .path()
+        .and_then(Path::parent)
+        .filter(|p| !p.as_os_str().is_empty())
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
+    match Browser::new(&start).or_else(|_| Browser::new(Path::new("."))) {
+        Ok(b) => {
+            *browser = Some(b);
+            String::new()
+        }
+        Err(msg) => msg,
+    }
 }
 
 /// Truncates `path` (keeping its end) to fit in `max_width` columns, so the
@@ -257,7 +277,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
     let mut goto_input: Option<String> = None;
     let mut save_as_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
-    let mut open_input: Option<String> = None;
+    let mut browser: Option<Browser> = None;
     let mut confirm_discard = false;
     let mut help_visible = false;
     let mut clipboard = String::new();
@@ -274,6 +294,18 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             if help_visible {
                 frame.render_widget(Paragraph::new(HELP_TEXT), text_area);
                 frame.render_widget(Paragraph::new("F10 / Ctrl+H or Esc to close"), status_area);
+                return;
+            }
+
+            if let Some(b) = browser.as_mut() {
+                let cursor = b.render(frame, text_area);
+                let hint = if status.is_empty() {
+                    "↑↓ move  Enter open  Backspace up  type to filter  Esc cancel"
+                } else {
+                    status.as_str()
+                };
+                frame.render_widget(Paragraph::new(hint), status_area);
+                frame.set_cursor_position(cursor);
                 return;
             }
 
@@ -336,12 +368,6 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 "Unsaved changes. Quit anyway? (y/n)".to_string()
             } else if confirm_discard {
                 "Unsaved changes. Discard them and open another file? (y/n)".to_string()
-            } else if let Some(input) = &open_input {
-                if status.is_empty() {
-                    format!("Open: {input}  [Enter open, Esc cancel]")
-                } else {
-                    format!("Open: {input}  {status}")
-                }
             } else if let Some(path) = &confirm_overwrite {
                 format!("{} exists. Overwrite? (y/n)", path.display())
             } else if let Some(input) = &save_as_input {
@@ -408,8 +434,15 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 
         let key = match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => k,
-            Event::Paste(text) if save_as_input.is_some() || open_input.is_some() => {
-                if let Some(input) = save_as_input.as_mut().or(open_input.as_mut()) {
+            Event::Paste(text) if browser.is_some() => {
+                if let Some(b) = browser.as_mut() {
+                    b.paste(&text);
+                }
+                status.clear();
+                continue;
+            }
+            Event::Paste(text) if save_as_input.is_some() => {
+                if let Some(input) = save_as_input.as_mut() {
                     input.extend(text.chars().filter(|c| !c.is_control()));
                 }
                 continue;
@@ -449,53 +482,39 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
         if confirm_discard {
             confirm_discard = false;
             if matches!(key.code, KeyCode::Char('y' | 'Y')) {
-                open_input = Some(String::new());
-                status.clear();
+                status = open_browser(buffer, &mut browser);
             } else {
                 status = "Kept the current file".to_string();
             }
             continue;
         }
 
-        if let Some(input) = open_input.as_mut() {
-            match key.code {
-                KeyCode::Esc => {
-                    open_input = None;
-                    status.clear();
-                }
-                KeyCode::Enter => {
-                    let name = input.trim();
-                    if name.is_empty() {
-                        status = "Type a file name".to_string();
-                    } else {
-                        match load_file(Path::new(name)) {
-                            Ok(new_buffer) => {
-                                *buffer = new_buffer;
-                                status = if buffer.path().is_some_and(|p| p.exists()) {
-                                    format!("Opened {name}")
-                                } else {
-                                    format!("New file {name}")
-                                };
-                                open_input = None;
-                                search = None;
-                                goto_input = None;
-                                scroll = 0;
-                            }
-                            // Keep the prompt open so the name can be fixed.
-                            Err(msg) => status = msg,
-                        }
+        if let Some(b) = browser.as_mut() {
+            status.clear();
+            match b.handle_key(key) {
+                Action::None => {}
+                Action::Cancel => browser = None,
+                Action::Message(msg) => status = msg,
+                Action::Open(path) => match load_file(&path) {
+                    Ok(new_buffer) => {
+                        let name = path.file_name().map_or_else(
+                            || path.display().to_string(),
+                            |n| n.to_string_lossy().into_owned(),
+                        );
+                        status = if path.exists() {
+                            format!("Opened {name}")
+                        } else {
+                            format!("New file {name}")
+                        };
+                        *buffer = new_buffer;
+                        browser = None;
+                        search = None;
+                        goto_input = None;
+                        scroll = 0;
                     }
-                }
-                KeyCode::Backspace => {
-                    input.pop();
-                    status.clear();
-                }
-                KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
-                KeyCode::Char(c) => {
-                    input.push(c);
-                    status.clear();
-                }
-                _ => {}
+                    // Stay in the browser so another file can be picked.
+                    Err(msg) => status = msg,
+                },
             }
             continue;
         }
@@ -659,10 +678,10 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 'o' | 'O' => {
                     if buffer.is_dirty() {
                         confirm_discard = true;
+                        status.clear();
                     } else {
-                        open_input = Some(String::new());
+                        status = open_browser(buffer, &mut browser);
                     }
-                    status.clear();
                 }
                 'q' | 'Q' => {
                     if buffer.is_dirty() {
