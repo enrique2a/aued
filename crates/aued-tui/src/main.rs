@@ -16,6 +16,8 @@ use ratatui::DefaultTerminal;
 const HELP_TEXT: &str = "\
 Ctrl+S          Save (asks for a file name if the document is untitled)
 Ctrl+O          Open a file (asks first if there are unsaved changes)
+Ctrl+Z          Undo (a word at a time when typing)
+Ctrl+Y          Redo
 Ctrl+Q          Quit (asks if there are unsaved changes)
 Ctrl+G          Go to line
 Arrows          Move cursor
@@ -649,6 +651,23 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                     status = match buffer.save() {
                         Ok(()) => "Saved".to_string(),
                         Err(e) => format!("Save failed: {e}"),
+                    };
+                }
+                'z' | 'Z' | 'y' | 'Y' if read_only => {
+                    status = "Read-only — Ctrl+L to unlock".to_string();
+                }
+                'z' | 'Z' => {
+                    status = if buffer.undo() {
+                        String::new()
+                    } else {
+                        "Nothing to undo".to_string()
+                    };
+                }
+                'y' | 'Y' => {
+                    status = if buffer.redo() {
+                        String::new()
+                    } else {
+                        "Nothing to redo".to_string()
                     };
                 }
                 'o' | 'O' => {
