@@ -45,15 +45,28 @@ fn fold_char(c: char) -> char {
     base.to_lowercase().next().unwrap_or(base)
 }
 
+/// Whether a single typed or deleted `next` char may join an undo group
+/// whose text so far ends with `last`. A group runs until a word ends:
+/// "hola mundo" undoes as "mundo", then "hola ". Line breaks are always a
+/// step of their own.
+fn continues_group(last: char, next: char) -> bool {
+    next != '\n' && last != '\n' && !(last.is_whitespace() && !next.is_whitespace())
+}
+
 /// A single open document: its text, cursor and undo/redo history.
 pub struct Buffer {
     rope: Rope,
     path: Option<PathBuf>,
-    dirty: bool,
     cursor: usize,
     mark: Option<usize>,
     undo_stack: Vec<Edit>,
     redo_stack: Vec<Edit>,
+    /// `undo_stack.len()` when the text last matched the file on disk, or
+    /// `None` if that state can no longer be reached by undo/redo.
+    saved_at: Option<usize>,
+    /// Whether the next single-char edit may merge into the top undo step.
+    /// Closed by cursor movement, undo/redo, saving and larger edits.
+    group_open: bool,
 }
 
 impl Buffer {
@@ -62,11 +75,12 @@ impl Buffer {
         Self {
             rope: Rope::new(),
             path: None,
-            dirty: false,
             cursor: 0,
             mark: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
+            saved_at: Some(0),
+            group_open: false,
         }
     }
 
@@ -74,15 +88,10 @@ impl Buffer {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
         let path = path.as_ref();
         let text = fs::read_to_string(path)?;
-        Ok(Self {
-            rope: Rope::from_str(&text),
-            path: Some(path.to_path_buf()),
-            dirty: false,
-            cursor: 0,
-            mark: None,
-            undo_stack: Vec::new(),
-            redo_stack: Vec::new(),
-        })
+        let mut buffer = Self::new();
+        buffer.rope = Rope::from_str(&text);
+        buffer.path = Some(path.to_path_buf());
+        Ok(buffer)
     }
 
     /// Creates a new, empty, unsaved buffer already associated with `path`,
@@ -112,7 +121,8 @@ impl Buffer {
         let path = path.as_ref();
         fs::write(path, self.rope.to_string())?;
         self.path = Some(path.to_path_buf());
-        self.dirty = false;
+        self.saved_at = Some(self.undo_stack.len());
+        self.group_open = false;
         Ok(())
     }
 
@@ -120,8 +130,10 @@ impl Buffer {
         self.path.as_deref()
     }
 
+    /// Whether the text differs from the last save (or from the file as
+    /// opened). Undoing back to that point makes the buffer clean again.
     pub fn is_dirty(&self) -> bool {
-        self.dirty
+        self.saved_at != Some(self.undo_stack.len())
     }
 
     /// Cursor position as a char index into the buffer.
@@ -184,11 +196,26 @@ impl Buffer {
         let at = self.cursor;
         self.rope.insert(at, text);
         self.cursor = at + text.chars().count();
+        let single = single_char(text);
+        if let (Some(c), true) = (single, self.group_open) {
+            if let Some(Edit::Insert { at: g_at, text: g }) = self.undo_stack.last_mut() {
+                let g_end = *g_at + g.chars().count();
+                if g_end == at
+                    && g.chars()
+                        .last()
+                        .is_some_and(|last| continues_group(last, c))
+                {
+                    g.push(c);
+                    self.redo_stack.clear();
+                    return;
+                }
+            }
+        }
         self.push_edit(Edit::Insert {
             at,
             text: text.to_string(),
         });
-        self.dirty = true;
+        self.group_open = single.is_some();
     }
 
     /// Deletes up to `count` chars before the cursor (Backspace semantics).
@@ -200,12 +227,34 @@ impl Buffer {
         }
         let removed = self.remove_range(at, cursor_before);
         self.cursor = at;
+        let single = single_char(&removed);
+        if let (Some(c), true) = (single, self.group_open) {
+            if let Some(Edit::Delete {
+                at: g_at,
+                text: g,
+                cursor_before: g_before,
+            }) = self.undo_stack.last_mut()
+            {
+                let backward_group = *g_before == *g_at + g.chars().count();
+                if backward_group
+                    && *g_at == cursor_before
+                    && g.chars()
+                        .next()
+                        .is_some_and(|first| continues_group(c, first))
+                {
+                    g.insert(0, c);
+                    *g_at = at;
+                    self.redo_stack.clear();
+                    return;
+                }
+            }
+        }
         self.push_edit(Edit::Delete {
             at,
             text: removed,
             cursor_before,
         });
-        self.dirty = true;
+        self.group_open = single.is_some();
     }
 
     /// Deletes up to `count` chars after the cursor (Delete key semantics).
@@ -217,37 +266,81 @@ impl Buffer {
             return;
         }
         let removed = self.remove_range(at, end);
+        let single = single_char(&removed);
+        if let (Some(c), true) = (single, self.group_open) {
+            if let Some(Edit::Delete {
+                at: g_at,
+                text: g,
+                cursor_before: g_before,
+            }) = self.undo_stack.last_mut()
+            {
+                let forward_group = *g_before == *g_at;
+                if forward_group
+                    && *g_at == at
+                    && g.chars()
+                        .last()
+                        .is_some_and(|last| continues_group(last, c))
+                {
+                    g.push(c);
+                    self.redo_stack.clear();
+                    return;
+                }
+            }
+        }
         self.push_edit(Edit::Delete {
             at,
             text: removed,
             cursor_before,
         });
-        self.dirty = true;
+        self.group_open = single.is_some();
     }
 
     fn remove_range(&mut self, start: usize, end: usize) -> String {
         let removed = self.rope.slice(start..end).to_string();
         self.rope.remove(start..end);
+        self.clamp_mark();
         removed
     }
 
+    /// Records a new undo step. If the saved state was only reachable by
+    /// redo, it is lost now, so the buffer stays dirty until the next save.
     fn push_edit(&mut self, edit: Edit) {
+        if self
+            .saved_at
+            .is_some_and(|saved| saved > self.undo_stack.len())
+        {
+            self.saved_at = None;
+        }
         self.undo_stack.push(edit);
         self.redo_stack.clear();
     }
 
+    /// Moves the cursor without editing, which ends the current undo group.
+    fn move_to(&mut self, pos: usize) {
+        self.cursor = pos;
+        self.group_open = false;
+    }
+
+    /// Keeps the mark inside the text after an edit shortened it.
+    fn clamp_mark(&mut self) {
+        let len = self.rope.len_chars();
+        if let Some(mark) = self.mark.as_mut() {
+            *mark = (*mark).min(len);
+        }
+    }
+
     pub fn move_left(&mut self, count: usize) {
-        self.cursor = self.cursor.saturating_sub(count);
+        self.move_to(self.cursor.saturating_sub(count));
     }
 
     pub fn move_right(&mut self, count: usize) {
-        self.cursor = (self.cursor + count).min(self.rope.len_chars());
+        self.move_to((self.cursor + count).min(self.rope.len_chars()));
     }
 
     /// Moves the cursor to an arbitrary char position, clamped to the
     /// document's length. Used to jump to a search match.
     pub fn set_cursor(&mut self, pos: usize) {
-        self.cursor = pos.min(self.rope.len_chars());
+        self.move_to(pos.min(self.rope.len_chars()));
     }
 
     /// Moves up one line, clamping the column to the target line's length.
@@ -257,7 +350,7 @@ impl Buffer {
             return;
         };
         let target_start = self.rope.line_to_char(target_line);
-        self.cursor = target_start + col.min(self.line_len_chars(target_line));
+        self.move_to(target_start + col.min(self.line_len_chars(target_line)));
     }
 
     /// Moves down one line, clamping the column to the target line's length.
@@ -269,44 +362,44 @@ impl Buffer {
         }
         let target_line = line + 1;
         let target_start = self.rope.line_to_char(target_line);
-        self.cursor = target_start + col.min(self.line_len_chars(target_line));
+        self.move_to(target_start + col.min(self.line_len_chars(target_line)));
     }
 
     /// Moves the cursor to the start of the current line.
     pub fn move_line_start(&mut self) {
         let (line, _) = self.cursor_line_col();
-        self.cursor = self.rope.line_to_char(line);
+        self.move_to(self.rope.line_to_char(line));
     }
 
     /// Moves the cursor to the end of the current line (before its line
     /// terminator, if any).
     pub fn move_line_end(&mut self) {
         let (line, _) = self.cursor_line_col();
-        self.cursor = self.rope.line_to_char(line) + self.line_len_chars(line);
+        self.move_to(self.rope.line_to_char(line) + self.line_len_chars(line));
     }
 
     /// Moves the cursor to the middle of the current line.
     pub fn move_line_middle(&mut self) {
         let (line, _) = self.cursor_line_col();
         let mid = self.line_len_chars(line) / 2;
-        self.cursor = self.rope.line_to_char(line) + mid;
+        self.move_to(self.rope.line_to_char(line) + mid);
     }
 
     /// Moves the cursor to the very start of the document.
     pub fn move_document_start(&mut self) {
-        self.cursor = 0;
+        self.move_to(0);
     }
 
     /// Moves the cursor to the very end of the document.
     pub fn move_document_end(&mut self) {
-        self.cursor = self.rope.len_chars();
+        self.move_to(self.rope.len_chars());
     }
 
     /// Moves the cursor to the start of `line` (0-based), clamped to the
     /// last line if `line` is out of range.
     pub fn goto_line(&mut self, line: usize) {
         let line = line.min(self.rope.len_lines().saturating_sub(1));
-        self.cursor = self.rope.line_to_char(line);
+        self.move_to(self.rope.line_to_char(line));
     }
 
     /// The mark position set by [`Buffer::toggle_mark`], if any.
@@ -420,7 +513,7 @@ impl Buffer {
             old_text,
             new_text: replacement.to_string(),
         });
-        self.dirty = true;
+        self.group_open = false;
         true
     }
 
@@ -455,7 +548,8 @@ impl Buffer {
             }
         }
         self.redo_stack.push(edit);
-        self.dirty = true;
+        self.group_open = false;
+        self.clamp_mark();
         true
     }
 
@@ -487,9 +581,17 @@ impl Buffer {
             }
         }
         self.undo_stack.push(edit);
-        self.dirty = true;
+        self.group_open = false;
+        self.clamp_mark();
         true
     }
+}
+
+/// The only char of `text`, or `None` if it has zero or several.
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
 }
 
 impl Default for Buffer {
@@ -835,6 +937,181 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "borrador ñ 你好!");
 
         let _ = fs::remove_file(&path);
+    }
+
+    /// Types `text` one char at a time, the way the console sends keys.
+    fn type_str(buf: &mut Buffer, text: &str) {
+        for c in text.chars() {
+            buf.insert(&c.to_string());
+        }
+    }
+
+    #[test]
+    fn typing_undoes_one_word_at_a_time() {
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "café niño 🙂🙂");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "café niño ");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "café ");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "");
+        assert!(!buf.undo());
+
+        assert!(buf.redo());
+        assert_eq!(buf.text(), "café ");
+        assert_eq!(buf.cursor(), 5);
+        assert!(buf.redo());
+        assert!(buf.redo());
+        assert_eq!(buf.text(), "café niño 🙂🙂");
+        assert!(!buf.redo());
+    }
+
+    #[test]
+    fn chinese_without_spaces_and_line_breaks_group_correctly() {
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "你好\n世界");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "你好\n");
+        assert!(buf.undo(), "the line break is its own step");
+        assert_eq!(buf.text(), "你好");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "");
+    }
+
+    #[test]
+    fn moving_the_cursor_ends_the_typing_group() {
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "ab");
+        buf.move_left(1);
+        buf.move_right(1);
+        type_str(&mut buf, "cd");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "ab");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "");
+    }
+
+    #[test]
+    fn pastes_are_never_merged_with_typing() {
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "ab");
+        buf.insert("pegado");
+        type_str(&mut buf, "cd");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "abpegado");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "ab");
+    }
+
+    #[test]
+    fn backspaces_undo_one_word_at_a_time() {
+        let mut buf = Buffer::new();
+        buf.insert("hola mundo ñ");
+        for _ in 0..9 {
+            buf.delete_backward(1);
+        }
+        assert_eq!(buf.text(), "hol");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "hola ");
+        assert_eq!(buf.cursor(), 5);
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "hola mundo ");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "hola mundo ñ");
+        assert_eq!(
+            buf.cursor(),
+            12,
+            "cursor returns to where Backspace started"
+        );
+    }
+
+    #[test]
+    fn delete_key_presses_undo_one_word_at_a_time() {
+        let mut buf = Buffer::new();
+        buf.insert("año nuevo");
+        buf.move_document_start();
+        for _ in 0..6 {
+            buf.delete_forward(1);
+        }
+        assert_eq!(buf.text(), "evo");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "nuevo");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "año nuevo");
+        assert_eq!(buf.cursor(), 0);
+    }
+
+    #[test]
+    fn undo_back_to_the_saved_state_is_clean() {
+        let path = temp_path("saved_state.txt");
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "hola");
+        buf.save_as(&path).unwrap();
+        assert!(!buf.is_dirty());
+
+        type_str(&mut buf, "!");
+        assert!(buf.is_dirty());
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "hola", "typing after a save is a new step");
+        assert!(!buf.is_dirty());
+
+        assert!(buf.undo());
+        assert!(buf.is_dirty(), "earlier than the save is dirty too");
+        assert!(buf.redo());
+        assert!(!buf.is_dirty());
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn saved_state_lost_to_a_new_edit_stays_dirty() {
+        let path = temp_path("lost_state.txt");
+        let mut buf = Buffer::new();
+        type_str(&mut buf, "uno");
+        buf.save_as(&path).unwrap();
+        assert!(buf.undo());
+        type_str(&mut buf, "dos");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "");
+        assert!(buf.is_dirty(), "the saved text can't be reached any more");
+
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn opened_and_new_buffers_start_clean() {
+        assert!(!Buffer::new().is_dirty());
+        let path = temp_path("opened_clean.txt");
+        fs::write(&path, "texto").unwrap();
+        let mut buf = Buffer::open(&path).unwrap();
+        assert!(!buf.is_dirty());
+        type_str(&mut buf, "x");
+        assert!(buf.undo());
+        assert!(!buf.is_dirty());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn undo_keeps_the_mark_inside_the_text() {
+        let mut buf = Buffer::new();
+        buf.insert("你好世界");
+        buf.toggle_mark();
+        assert_eq!(buf.mark(), Some(4));
+        assert!(buf.undo());
+        assert_eq!(buf.mark(), Some(0));
+        assert_eq!(buf.selected_text(), Some(String::new()));
+    }
+
+    #[test]
+    fn deleting_text_keeps_the_mark_inside_the_text() {
+        let mut buf = Buffer::new();
+        buf.insert("abc");
+        buf.toggle_mark();
+        buf.move_document_start();
+        buf.delete_forward(3);
+        assert_eq!(buf.mark(), Some(0));
+        assert_eq!(buf.selected_text(), Some(String::new()));
     }
 
     #[test]
