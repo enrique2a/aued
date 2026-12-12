@@ -32,6 +32,15 @@ for a file name. With a file that doesn't exist yet, it is created on the
 first save. Ctrl+O opens another file (it asks first if there are unsaved
 changes).
 
+## Clipboard
+
+Copying sends the text to the terminal through OSC 52, which works over SSH
+in terminals that support it (e.g. Termux, Windows Terminal). On a local
+Linux desktop aued also uses `wl-copy` (Wayland) or `xclip` / `xsel` (X11),
+because some terminals, such as xfce4-terminal and GNOME Terminal, ignore
+OSC 52. If none is installed, install `wl-clipboard` or `xclip`. macOS uses
+`pbcopy`.
+
 ## Testing
 
 ```sh

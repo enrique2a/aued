@@ -1,6 +1,8 @@
 use std::env;
-use std::io::{self, Write};
+use std::io;
 use std::path::{Path, PathBuf};
+
+mod clipboard;
 
 use aued_core::Buffer;
 use crossterm::event::{
@@ -150,43 +152,6 @@ fn wrap_chars(text: &str, width: usize) -> Vec<String> {
         .chunks(width)
         .map(|chunk| chunk.iter().collect())
         .collect()
-}
-
-const BASE64_ALPHABET: &[u8; 64] =
-    b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
-/// Standard base64 encoding (with `=` padding), used for OSC 52.
-fn base64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = chunk[0];
-        let b1 = chunk.get(1).copied().unwrap_or(0);
-        let b2 = chunk.get(2).copied().unwrap_or(0);
-        let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
-        out.push(BASE64_ALPHABET[(n >> 18 & 0x3F) as usize] as char);
-        out.push(BASE64_ALPHABET[(n >> 12 & 0x3F) as usize] as char);
-        out.push(if chunk.len() > 1 {
-            BASE64_ALPHABET[(n >> 6 & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            BASE64_ALPHABET[(n & 0x3F) as usize] as char
-        } else {
-            '='
-        });
-    }
-    out
-}
-
-/// Pushes `text` to the system clipboard via OSC 52, which terminals that
-/// support it (and SSH clients that forward it) apply on the user's local
-/// machine even when aued is running on a remote host.
-fn write_osc52(text: &str) -> io::Result<()> {
-    let encoded = base64_encode(text.as_bytes());
-    let mut stdout = io::stdout();
-    write!(stdout, "\x1b]52;c;{encoded}\x07")?;
-    stdout.flush()
 }
 
 /// One visual (post-wrap) row: its line-number label (only on a line's
@@ -712,10 +677,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 'c' | 'C' => {
                     if let Some(text) = buffer.selected_text() {
                         buffer.clear_mark();
-                        status = match write_osc52(&text) {
-                            Ok(()) => "Copied".to_string(),
-                            Err(e) => format!("Copied (OSC 52 failed: {e})"),
-                        };
+                        status = clipboard::copy(&text, "Copied");
                         clipboard = text;
                     } else {
                         status = "Nothing marked (press F8/Ctrl+K to mark)".to_string();
@@ -760,10 +722,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
             KeyCode::Char('w' | 'W') if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(word) = buffer.copy_word() {
-                    status = match write_osc52(&word) {
-                        Ok(()) => "Copied word".to_string(),
-                        Err(e) => format!("Copied word (OSC 52 failed: {e})"),
-                    };
+                    status = clipboard::copy(&word, "Copied word");
                     clipboard = word;
                 } else {
                     status = "No word to copy".to_string();
@@ -771,19 +730,13 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
             KeyCode::Char('l' | 'L') if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(text) = buffer.copy_line(0) {
-                    status = match write_osc52(&text) {
-                        Ok(()) => "Copied line".to_string(),
-                        Err(e) => format!("Copied line (OSC 52 failed: {e})"),
-                    };
+                    status = clipboard::copy(&text, "Copied line");
                     clipboard = text;
                 }
             }
             KeyCode::Up if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(text) = buffer.copy_line(-1) {
-                    status = match write_osc52(&text) {
-                        Ok(()) => "Copied previous line".to_string(),
-                        Err(e) => format!("Copied previous line (OSC 52 failed: {e})"),
-                    };
+                    status = clipboard::copy(&text, "Copied previous line");
                     clipboard = text;
                 } else {
                     status = "No previous line".to_string();
@@ -791,10 +744,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
             }
             KeyCode::Down if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(text) = buffer.copy_line(1) {
-                    status = match write_osc52(&text) {
-                        Ok(()) => "Copied next line".to_string(),
-                        Err(e) => format!("Copied next line (OSC 52 failed: {e})"),
-                    };
+                    status = clipboard::copy(&text, "Copied next line");
                     clipboard = text;
                 } else {
                     status = "No next line".to_string();
@@ -841,15 +791,6 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn base64_matches_known_vectors() {
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
-        assert_eq!(base64_encode(b"hello world"), "aGVsbG8gd29ybGQ=");
-    }
 
     #[test]
     fn wrap_chars_always_returns_at_least_one_chunk() {
