@@ -26,6 +26,9 @@ enum Edit {
         old_text: String,
         new_text: String,
     },
+    /// Several edits made as one step (e.g. replace all), in the order
+    /// they were applied. Undone in reverse order.
+    Batch(Vec<Edit>),
 }
 
 /// Lowercases `c` and strips any accent, via canonical decomposition, so
@@ -531,12 +534,62 @@ impl Buffer {
         true
     }
 
+    /// Replaces every match of `query` (case- and accent-insensitive, as
+    /// in [`Buffer::find_all`]) with `replacement`, as a single undo step.
+    /// Overlapping matches are skipped left to right, so "aa" in "aaa"
+    /// replaces once. Returns how many matches were replaced.
+    pub fn replace_all(&mut self, query: &str, replacement: &str) -> usize {
+        let mut ranges = Vec::new();
+        for (start, end) in self.find_all(query) {
+            if ranges.last().is_none_or(|&(_, prev_end)| start >= prev_end) {
+                ranges.push((start, end));
+            }
+        }
+        let Some(&(first_start, _)) = ranges.first() else {
+            return 0;
+        };
+        // Apply from the last match back, so earlier positions stay valid.
+        let mut edits = Vec::with_capacity(ranges.len());
+        for &(start, end) in ranges.iter().rev() {
+            let old_text = self.remove_range(start, end);
+            self.rope_insert(start, replacement);
+            edits.push(Edit::Replace {
+                at: start,
+                old_text,
+                new_text: replacement.to_string(),
+            });
+        }
+        self.cursor = first_start + replacement.chars().count();
+        self.push_edit(Edit::Batch(edits));
+        self.group_open = false;
+        ranges.len()
+    }
+
     /// Reverts the last edit. Returns `false` if there was nothing to undo.
     pub fn undo(&mut self) -> bool {
         let Some(edit) = self.undo_stack.pop() else {
             return false;
         };
-        match &edit {
+        self.revert(&edit);
+        self.redo_stack.push(edit);
+        self.group_open = false;
+        true
+    }
+
+    /// Reapplies the last undone edit. Returns `false` if there was nothing
+    /// to redo.
+    pub fn redo(&mut self) -> bool {
+        let Some(edit) = self.redo_stack.pop() else {
+            return false;
+        };
+        self.reapply(&edit);
+        self.undo_stack.push(edit);
+        self.group_open = false;
+        true
+    }
+
+    fn revert(&mut self, edit: &Edit) {
+        match edit {
             Edit::Insert { at, text } => {
                 let len = text.chars().count();
                 self.remove_range(*at, *at + len);
@@ -560,19 +613,16 @@ impl Buffer {
                 self.rope_insert(*at, old_text);
                 self.cursor = *at + old_text.chars().count();
             }
+            Edit::Batch(edits) => {
+                for edit in edits.iter().rev() {
+                    self.revert(edit);
+                }
+            }
         }
-        self.redo_stack.push(edit);
-        self.group_open = false;
-        true
     }
 
-    /// Reapplies the last undone edit. Returns `false` if there was nothing
-    /// to redo.
-    pub fn redo(&mut self) -> bool {
-        let Some(edit) = self.redo_stack.pop() else {
-            return false;
-        };
-        match &edit {
+    fn reapply(&mut self, edit: &Edit) {
+        match edit {
             Edit::Insert { at, text } => {
                 self.rope_insert(*at, text);
                 self.cursor = *at + text.chars().count();
@@ -592,10 +642,12 @@ impl Buffer {
                 self.rope_insert(*at, new_text);
                 self.cursor = *at + new_text.chars().count();
             }
+            Edit::Batch(edits) => {
+                for edit in edits {
+                    self.reapply(edit);
+                }
+            }
         }
-        self.undo_stack.push(edit);
-        self.group_open = false;
-        true
     }
 }
 
@@ -1235,6 +1287,63 @@ mod tests {
         assert_eq!(buf.selected_text().as_deref(), Some("fin"));
         assert!(buf.redo());
         assert_eq!(buf.mark(), Some(0));
+    }
+
+    #[test]
+    fn replace_all_ignores_case_and_accents_and_is_one_undo_step() {
+        let mut buf = Buffer::new();
+        buf.insert("Café, cafe y CAFÉ con 你好");
+        assert_eq!(buf.replace_all("cafe", "té"), 3);
+        assert_eq!(buf.text(), "té, té y té con 你好");
+        assert!(buf.is_dirty());
+
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "Café, cafe y CAFÉ con 你好");
+        assert!(buf.undo(), "the earlier insert is the only other step");
+        assert_eq!(buf.text(), "");
+        assert!(!buf.undo());
+        assert!(buf.redo());
+        assert!(buf.redo());
+        assert_eq!(buf.text(), "té, té y té con 你好");
+    }
+
+    #[test]
+    fn replace_all_with_no_matches_changes_nothing() {
+        let mut buf = Buffer::new();
+        buf.insert("hola");
+        assert_eq!(buf.replace_all("adiós", "x"), 0);
+        assert_eq!(buf.replace_all("", "x"), 0);
+        assert_eq!(buf.text(), "hola");
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "", "no empty step was recorded");
+    }
+
+    #[test]
+    fn replace_all_with_text_containing_the_query_does_not_loop() {
+        let mut buf = Buffer::new();
+        buf.insert("a-a-a");
+        assert_eq!(buf.replace_all("a", "aa"), 3);
+        assert_eq!(buf.text(), "aa-aa-aa");
+    }
+
+    #[test]
+    fn replace_all_skips_overlapping_matches() {
+        let mut buf = Buffer::new();
+        buf.insert("aaa");
+        assert_eq!(buf.replace_all("aa", "b"), 1);
+        assert_eq!(buf.text(), "ba");
+    }
+
+    #[test]
+    fn replace_all_handles_emoji_and_moves_the_mark_along() {
+        let mut buf = Buffer::new();
+        buf.insert("🙂 x 🙂 fin");
+        mark_at(&mut buf, 6, 9);
+        assert_eq!(buf.replace_all("🙂", "ñañ"), 2);
+        assert_eq!(buf.text(), "ñañ x ñañ fin");
+        assert_eq!(buf.mark(), Some(10));
+        buf.move_document_end();
+        assert_eq!(buf.selected_text().as_deref(), Some("fin"));
     }
 
     #[test]

@@ -32,7 +32,7 @@ Alt+L           Copy current line
 Alt+Up / Down   Copy previous / next line
 Ctrl+F          Find (highlights matches, ignores case/accents)
 Ctrl+R          Find and replace (Tab switches field, Enter replaces
-                and advances; hold Enter to replace all)
+                and advances, Ctrl+A replaces all as one undo step)
 Ctrl+L          Toggle read-only mode
 F10 / Ctrl+H    This help
 
@@ -390,7 +390,11 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                 if status.starts_with("Read-only") {
                     status.clone()
                 } else {
-                    let counter = if s.matches.is_empty() {
+                    // A message from the last action (e.g. "Replaced 3")
+                    // takes the counter's place until the next keystroke.
+                    let counter = if !status.is_empty() {
+                        status.clone()
+                    } else if s.matches.is_empty() {
                         "No matches".to_string()
                     } else {
                         format!("{}/{}", s.current + 1, s.matches.len())
@@ -399,7 +403,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                         let (find_marker, replace_marker) =
                             if s.editing_replacement { ("", "> ") } else { ("> ", "") };
                         format!(
-                            "{find_marker}Find: {}  {replace_marker}Replace: {}  {counter}  [Tab switch, Enter replace+next, Esc cancel]",
+                            "{find_marker}Find: {}  {replace_marker}Replace: {}  {counter}  [Tab switch, Enter replace+next, Ctrl+A all, Esc cancel]",
                             s.query, s.replacement
                         )
                     } else {
@@ -595,6 +599,11 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
         }
 
         if let Some(s) = search.as_mut() {
+            // Any key replaces the last action's message with the counter
+            // again; Esc keeps it visible after the bar closes.
+            if key.code != KeyCode::Esc {
+                status.clear();
+            }
             match key.code {
                 KeyCode::Esc => search = None,
                 KeyCode::Char('r' | 'R') if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -604,6 +613,17 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool)
                         s.is_replace = true;
                         status.clear();
                     }
+                }
+                KeyCode::Char('a' | 'A')
+                    if s.is_replace && key.modifiers.contains(KeyModifiers::CONTROL) =>
+                {
+                    let count = buffer.replace_all(&s.query, &s.replacement);
+                    s.recompute(buffer);
+                    status = match count {
+                        0 => "No matches to replace".to_string(),
+                        1 => "Replaced 1".to_string(),
+                        n => format!("Replaced {n}"),
+                    };
                 }
                 KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => {}
                 KeyCode::Tab if s.is_replace => s.editing_replacement = !s.editing_replacement,
