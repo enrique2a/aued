@@ -53,7 +53,15 @@ Repository: https://github.com/enrique2a/aued
 
 ## Proposed design (can be changed)
 - Shortcuts: Ctrl+S, Ctrl+Z, Ctrl+C, Ctrl+V, Ctrl+F, Ctrl+R (replace),
-  Ctrl+G (go to line), Alt+M (middle), F8 (mark), F10 (menu with everything).
+  Ctrl+G (go to line), Alt+M (middle), F8 (mark), F10 / Ctrl+H (help,
+  Ctrl+H as a mobile-friendly alias since F-keys aren't reachable on most
+  phone SSH keyboards), Ctrl+L (toggle read-only).
+- Read-only mode: editable by default (open and type, per the goal above);
+  `-r` / `--read-only` on the command line starts locked, and Ctrl+L
+  toggles it anytime. While locked, editing keys are blocked (with a
+  status hint) but navigation, search, mark/copy and save still work —
+  this protects against accidental edits (e.g. fat-fingering on a phone)
+  without turning the editor modal.
 - Console: bottom bar with shortcuts, mouse, clipboard through OSC 52.
 - Search: highlight while typing, counter, ignores case and accents.
 - Mobile: floating panel with Move, Select and Edit sections;

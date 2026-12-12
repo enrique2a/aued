@@ -27,14 +27,28 @@ Ctrl+V          Paste
 Alt+W           Copy current/next word
 Alt+L           Copy current line
 Alt+Up / Down   Copy previous / next line
+Ctrl+L          Toggle read-only mode
+F10 / Ctrl+H    This help
 
-F10 or Esc to close this help";
+Esc to close this help";
 
 fn main() -> io::Result<()> {
+    let mut read_only = false;
+    let mut file_arg: Option<String> = None;
     let mut args = env::args();
     let program = args.next().unwrap_or_else(|| "aued".to_string());
-    let Some(file_arg) = args.next() else {
-        eprintln!("Usage: {program} <file>");
+    for arg in args {
+        match arg.as_str() {
+            "-r" | "--read-only" => read_only = true,
+            _ => {
+                if file_arg.is_none() {
+                    file_arg = Some(arg);
+                }
+            }
+        }
+    }
+    let Some(file_arg) = file_arg else {
+        eprintln!("Usage: {program} [-r|--read-only] <file>");
         std::process::exit(1);
     };
 
@@ -46,10 +60,23 @@ fn main() -> io::Result<()> {
 
     let mut terminal = ratatui::try_init()?;
     execute!(io::stdout(), EnableBracketedPaste)?;
-    let result = run(&mut terminal, &mut buffer);
+    let result = run(&mut terminal, &mut buffer, read_only);
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::try_restore()?;
     result
+}
+
+/// Truncates `path` (keeping its end) to fit in `max_width` columns, so the
+/// status bar's fixed hints never get pushed off-screen by a long path.
+fn truncate_path(path: &str, max_width: usize) -> String {
+    let max_width = max_width.max(1);
+    if path.chars().count() <= max_width {
+        return path.to_string();
+    }
+    let chars: Vec<char> = path.chars().collect();
+    let keep = max_width.saturating_sub(1).min(chars.len());
+    let start = chars.len() - keep;
+    format!("…{}", chars[start..].iter().collect::<String>())
 }
 
 /// Splits `text` into chunks of at most `width` chars each (a hard wrap,
@@ -177,7 +204,7 @@ fn make_span(text: String, highlighted: bool) -> Span<'static> {
     }
 }
 
-fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
+fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer, mut read_only: bool) -> io::Result<()> {
     let mut status = String::new();
     let mut confirm_quit = false;
     let mut goto_input: Option<String> = None;
@@ -194,7 +221,7 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
 
             if help_visible {
                 frame.render_widget(Paragraph::new(HELP_TEXT), text_area);
-                frame.render_widget(Paragraph::new("F10 or Esc to close"), status_area);
+                frame.render_widget(Paragraph::new("F10 / Ctrl+H or Esc to close"), status_area);
                 return;
             }
 
@@ -233,21 +260,30 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
                 .collect();
             frame.render_widget(Paragraph::new(lines), text_area);
 
-            let path_display = buffer
-                .path()
-                .map(|p| p.display().to_string())
-                .unwrap_or_else(|| "[No Name]".to_string());
             let dirty_marker = if buffer.is_dirty() { "*" } else { "" };
+            let readonly_tag = if read_only { " [READ-ONLY]" } else { "" };
             let status_line = if confirm_quit {
                 "Unsaved changes. Quit anyway? (y/n)".to_string()
             } else if let Some(input) = &goto_input {
                 format!("Go to line: {input}")
             } else if !status.is_empty() {
-                status.clone()
+                if status.starts_with("Read-only") {
+                    status.clone()
+                } else {
+                    format!("{status}{readonly_tag}")
+                }
             } else if buffer.mark().is_some() {
-                "-- MARK --  Ctrl+C copy  F8 cancel  F10 help".to_string()
+                format!("-- MARK --  Ctrl+C copy  F8 cancel{readonly_tag}  F10/Ctrl+H help")
             } else {
-                format!("{path_display}{dirty_marker}  F10 help")
+                let suffix = format!("{dirty_marker}{readonly_tag}  F10/Ctrl+H help");
+                let available = (status_area.width as usize)
+                    .saturating_sub(suffix.chars().count())
+                    .max(4);
+                let path_display = buffer
+                    .path()
+                    .map(|p| truncate_path(&p.display().to_string(), available))
+                    .unwrap_or_else(|| "[No Name]".to_string());
+                format!("{path_display}{suffix}")
             };
             frame.render_widget(Paragraph::new(status_line), status_area);
 
@@ -263,15 +299,21 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
         let key = match event::read()? {
             Event::Key(k) if k.kind == KeyEventKind::Press => k,
             Event::Paste(text) => {
-                buffer.insert(&text);
-                status.clear();
+                if read_only {
+                    status = "Read-only — Ctrl+L to unlock".to_string();
+                } else {
+                    buffer.insert(&text);
+                    status.clear();
+                }
                 continue;
             }
             _ => continue,
         };
 
         if help_visible {
-            if matches!(key.code, KeyCode::F(10) | KeyCode::Esc) {
+            if matches!(key.code, KeyCode::F(10) | KeyCode::Esc)
+                || matches!(key.code, KeyCode::Char('h' | 'H') if key.modifiers.contains(KeyModifiers::CONTROL))
+            {
                 help_visible = false;
             }
             continue;
@@ -339,10 +381,22 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
                         status = "Nothing marked (press F8 to mark)".to_string();
                     }
                 }
+                'v' | 'V' if read_only => {
+                    status = "Read-only — Ctrl+L to unlock".to_string();
+                }
                 'v' | 'V' if !clipboard.is_empty() => {
                     buffer.insert(&clipboard);
                     status.clear();
                 }
+                'l' | 'L' => {
+                    read_only = !read_only;
+                    status = if read_only {
+                        "Read-only mode".to_string()
+                    } else {
+                        "Editing enabled".to_string()
+                    };
+                }
+                'h' | 'H' => help_visible = true,
                 _ => {}
             },
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
@@ -389,6 +443,11 @@ fn run(terminal: &mut DefaultTerminal, buffer: &mut Buffer) -> io::Result<()> {
                 } else {
                     status = "No next line".to_string();
                 }
+            }
+            KeyCode::Char(_) | KeyCode::Enter | KeyCode::Backspace | KeyCode::Delete
+                if read_only =>
+            {
+                status = "Read-only — Ctrl+L to unlock".to_string();
             }
             KeyCode::Char(c) => {
                 buffer.insert(&c.to_string());
@@ -442,5 +501,23 @@ mod tests {
         assert_eq!(wrap_chars("abc", 0), vec!["abc"]);
         assert_eq!(wrap_chars("abcde", 2), vec!["ab", "cd", "e"]);
         assert_eq!(wrap_chars("你好吗世界", 2), vec!["你好", "吗世", "界"]);
+    }
+
+    #[test]
+    fn truncate_path_keeps_short_paths_untouched() {
+        assert_eq!(truncate_path("short.txt", 20), "short.txt");
+    }
+
+    #[test]
+    fn truncate_path_keeps_the_end_with_an_ellipsis() {
+        let result = truncate_path("/very/long/path/to/file.txt", 10);
+        assert_eq!(result, "…/file.txt");
+        assert_eq!(result.chars().count(), 10);
+    }
+
+    #[test]
+    fn truncate_path_handles_a_tiny_width() {
+        let result = truncate_path("archivo_con_nombre_largo.txt", 1);
+        assert_eq!(result.chars().count(), 1);
     }
 }
