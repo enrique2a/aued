@@ -47,6 +47,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::ptr;
 
+use aued_core::browser::{self, Browser, BrowserError, Row};
+use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
 use aued_core::settings::{self, Settings};
 use aued_core::{Buffer, Workspace};
@@ -758,6 +760,213 @@ pub unsafe extern "C" fn aued_doc_replace_all(
     with_doc(ws, 0, |doc| doc.replace_all(query, replacement))
 }
 
+// ---------------------------------------------------------------- file browser
+
+/// What happened after an action in the file browser. `kind`:
+/// 0 nothing, 1 open `path`, 2 save to `path`, 3 the folder `path` can't
+/// be opened (`error` has the system's message), 4 no folder at the typed
+/// `path`. The caller frees `path` and `error` with [`aued_str_free`].
+#[repr(C)]
+#[derive(Debug)]
+pub struct AuedBrowserAction {
+    pub kind: i32,
+    pub path: AuedStr,
+    pub error: AuedStr,
+}
+
+fn browser_action(action: browser::Action) -> AuedBrowserAction {
+    let (kind, path, error) = match action {
+        browser::Action::None => (0, None, String::new()),
+        browser::Action::Open(path) => (1, Some(path), String::new()),
+        browser::Action::Save(path) => (2, Some(path), String::new()),
+        browser::Action::Error(BrowserError::FolderOpenFailed { dir, error }) => {
+            (3, Some(dir), error)
+        }
+        browser::Action::Error(BrowserError::NoSuchFolder(path)) => (4, Some(path), String::new()),
+    };
+    AuedBrowserAction {
+        kind,
+        path: out_str(path.map(|p| p.display().to_string()).unwrap_or_default()),
+        error: out_str(error),
+    }
+}
+
+fn no_action() -> AuedBrowserAction {
+    browser_action(browser::Action::None)
+}
+
+/// Runs `f` on the browser, or returns `default` for a null handle or a
+/// panic.
+unsafe fn with_browser<T>(b: *mut Browser, default: T, f: impl FnOnce(&mut Browser) -> T) -> T {
+    match b.as_mut() {
+        None => default,
+        Some(b) => catch_unwind(AssertUnwindSafe(|| f(b))).unwrap_or(default),
+    }
+}
+
+/// Opens a file browser; `mode` is 0 for Open, 1 for Save. It starts in
+/// `dir`, or, if that is empty or can't be read, the current folder, then
+/// the home folder. The handle goes to `out` (null on failure) and is freed
+/// with [`aued_browser_free`]. Returns kind 3 if no folder could be opened.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_new(
+    mode: i32,
+    dir: *const u8,
+    dir_len: usize,
+    out: *mut *mut Browser,
+) -> AuedBrowserAction {
+    write(out, ptr::null_mut());
+    let mode = if mode == 1 {
+        browser::Mode::Save
+    } else {
+        browser::Mode::Open
+    };
+    let dir = in_str(dir, dir_len).unwrap_or("").to_string();
+    let result = catch_unwind(|| {
+        let mut tries: Vec<PathBuf> = Vec::new();
+        if !dir.is_empty() {
+            tries.push(PathBuf::from(&dir));
+        }
+        tries.push(PathBuf::from("."));
+        tries.extend(files::home_dir());
+        let mut last = None;
+        for start in tries {
+            match Browser::new(mode, &start) {
+                Ok(b) => return Ok(b),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.expect("at least one folder was tried"))
+    });
+    match result {
+        Ok(Ok(b)) => {
+            write(out, Box::into_raw(Box::new(b)));
+            no_action()
+        }
+        Ok(Err(e)) => browser_action(browser::Action::Error(e)),
+        Err(_) => browser_action(browser::Action::Error(BrowserError::FolderOpenFailed {
+            dir: PathBuf::from(dir),
+            error: String::new(),
+        })),
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_free(b: *mut Browser) {
+    if !b.is_null() {
+        drop(Box::from_raw(b));
+    }
+}
+
+/// The folder shown.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_dir(b: *mut Browser) -> AuedStr {
+    with_browser(b, out_str(String::new()), |b| {
+        out_str(b.dir().display().to_string())
+    })
+}
+
+/// The typed text (filter, name or path).
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_filter(b: *mut Browser) -> AuedStr {
+    with_browser(b, out_str(String::new()), |b| {
+        out_str(b.filter().to_string())
+    })
+}
+
+/// The rows, in order, as one string: each row is a kind character and
+/// its text, and rows are separated by NUL (names and paths can't contain
+/// it). Kinds: `u` the folder above (no text), `d` a folder, `f` a file,
+/// `n` a new file to create (Open), `s` save here under the typed name
+/// (Save), `g` a typed path to a folder, `p` a typed path to a file.
+/// Empty when there are no rows. One call per change: building the rows
+/// filters every name in the folder.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_rows(b: *mut Browser) -> AuedStr {
+    with_browser(b, out_str(String::new()), |b| {
+        let rows: Vec<String> = b
+            .rows()
+            .into_iter()
+            .map(|row| match row {
+                Row::Parent => "u".to_string(),
+                Row::Entry(e) if e.is_dir => format!("d{}", e.name),
+                Row::Entry(e) => format!("f{}", e.name),
+                Row::NewFile(name) => format!("n{name}"),
+                Row::SaveHere(name) => format!("s{name}"),
+                Row::TypedPath(path) if path.is_dir() => format!("g{}", path.display()),
+                Row::TypedPath(path) => format!("p{}", path.display()),
+            })
+            .collect();
+        out_str(rows.join("\0"))
+    })
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_selected(b: *mut Browser) -> usize {
+    with_browser(b, 0, |b| b.selected())
+}
+
+/// Selects row `index`, kept within the rows.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_select(b: *mut Browser, index: usize) {
+    with_browser(b, (), |b| b.select(index))
+}
+
+/// Moves the selection by `delta` rows, stopping at the ends.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_move(b: *mut Browser, delta: isize) {
+    with_browser(b, (), |b| b.move_selection(delta))
+}
+
+/// Replaces the typed text (from a text field). False if not UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_set_filter(
+    b: *mut Browser,
+    text: *const u8,
+    len: usize,
+) -> bool {
+    let Some(text) = in_str(text, len) else {
+        return false;
+    };
+    with_browser(b, false, |b| {
+        b.set_filter(text);
+        true
+    })
+}
+
+/// Backspace: deletes the last typed character, or goes up a folder.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_backspace(b: *mut Browser) -> AuedBrowserAction {
+    with_browser(b, no_action(), |b| browser_action(b.backspace()))
+}
+
+/// Goes to the folder above.
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_go_up(b: *mut Browser) -> AuedBrowserAction {
+    with_browser(b, no_action(), |b| browser_action(b.go_up()))
+}
+
+/// Acts on the selected row (Enter, or a second click).
+#[no_mangle]
+pub unsafe extern "C" fn aued_browser_activate(b: *mut Browser) -> AuedBrowserAction {
+    with_browser(b, no_action(), |b| browser_action(b.activate()))
+}
+
+/// What is at `path`: 0 nothing, 1 a file, 2 a folder. For "Save as": a
+/// folder can't be saved over, and a file needs the user's consent.
+#[no_mangle]
+pub unsafe extern "C" fn aued_path_kind(path: *const u8, len: usize) -> i32 {
+    let Some(path) = in_str(path, len) else {
+        return 0;
+    };
+    catch_unwind(|| match files::path_kind(Path::new(path)) {
+        PathKind::Missing => 0,
+        PathKind::File => 1,
+        PathKind::Folder => 2,
+    })
+    .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1112,6 +1321,116 @@ mod tests {
             Lang::from_code(&code).is_some_and(|l| l.code() == code),
             "{code}"
         );
+    }
+
+    unsafe fn take_action(a: AuedBrowserAction) -> (i32, String, String) {
+        (a.kind, take(a.path), take(a.error))
+    }
+
+    unsafe fn browser_at(mode: i32, dir: &Path) -> *mut Browser {
+        let d = dir.to_str().unwrap();
+        let mut b = ptr::null_mut();
+        assert_eq!(
+            take_action(aued_browser_new(mode, d.as_ptr(), d.len(), &mut b)).0,
+            0
+        );
+        assert!(!b.is_null());
+        b
+    }
+
+    #[test]
+    fn browser_lists_filters_and_saves() {
+        let dir = fs::canonicalize(temp_dir("browser")).unwrap();
+        fs::create_dir(dir.join("docs")).unwrap();
+        fs::write(dir.join("nota ñ.txt"), "x").unwrap();
+        unsafe {
+            let b = browser_at(1, &dir);
+            assert_eq!(take(aued_browser_dir(b)), dir.display().to_string());
+            assert_eq!(take(aued_browser_rows(b)), "u\0ddocs\0fnota ñ.txt");
+
+            let name = "nota";
+            assert!(aued_browser_set_filter(b, name.as_ptr(), name.len()));
+            assert_eq!(take(aued_browser_filter(b)), "nota");
+            assert_eq!(take(aued_browser_rows(b)), "snota\0fnota ñ.txt");
+            aued_browser_move(b, 5);
+            assert_eq!(aued_browser_selected(b), 1);
+            aued_browser_select(b, 0);
+            let (kind, path, _) = take_action(aued_browser_activate(b));
+            assert_eq!((kind, path), (2, dir.join("nota").display().to_string()));
+
+            // Backspace edits the name, then goes up.
+            aued_browser_backspace(b);
+            assert_eq!(take(aued_browser_filter(b)), "not");
+            aued_browser_set_filter(b, ptr::null(), 0);
+            assert_eq!(take_action(aued_browser_backspace(b)).0, 0);
+            assert_eq!(
+                take(aued_browser_dir(b)),
+                dir.parent().unwrap().display().to_string()
+            );
+            aued_browser_free(b);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browser_open_mode_and_typed_paths() {
+        let dir = fs::canonicalize(temp_dir("browser_open")).unwrap();
+        fs::create_dir(dir.join("docs")).unwrap();
+        unsafe {
+            let b = browser_at(0, &dir);
+            let typed = format!("{}/", dir.join("docs").display());
+            aued_browser_set_filter(b, typed.as_ptr(), typed.len());
+            assert_eq!(
+                take(aued_browser_rows(b)),
+                format!("g{typed}"),
+                "kept as typed"
+            );
+            let missing = "/no/such/aued/";
+            aued_browser_set_filter(b, missing.as_ptr(), missing.len());
+            assert_eq!(
+                take_action(aued_browser_activate(b)),
+                (4, missing.to_string(), String::new())
+            );
+            let new = "receta";
+            aued_browser_set_filter(b, new.as_ptr(), new.len());
+            assert_eq!(take(aued_browser_rows(b)), "nreceta");
+            let (kind, path, _) = take_action(aued_browser_activate(b));
+            assert_eq!((kind, path), (1, dir.join("receta").display().to_string()));
+            aued_browser_free(b);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browser_start_falls_back_and_null_is_safe() {
+        unsafe {
+            let bad = "/no/such/aued/folder";
+            let mut b = ptr::null_mut();
+            let (kind, _, _) = take_action(aued_browser_new(1, bad.as_ptr(), bad.len(), &mut b));
+            assert_eq!(kind, 0, "fell back to the current folder");
+            assert!(!b.is_null());
+            aued_browser_free(b);
+
+            let null = ptr::null_mut();
+            assert_eq!(take(aued_browser_rows(null)), "");
+            assert_eq!(take_action(aued_browser_activate(null)).0, 0);
+            aued_browser_free(null);
+        }
+    }
+
+    #[test]
+    fn path_kinds() {
+        let dir = temp_dir("path_kind");
+        let file = dir.join("a.txt");
+        fs::write(&file, "x").unwrap();
+        let kind = |p: &Path| {
+            let p = p.to_str().unwrap();
+            unsafe { aued_path_kind(p.as_ptr(), p.len()) }
+        };
+        assert_eq!(kind(&dir), 2);
+        assert_eq!(kind(&file), 1);
+        assert_eq!(kind(&dir.join("b.txt")), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
