@@ -21,6 +21,15 @@ Work in progress. What works:
   close it. On phones it is a sheet from the bottom, and the strip, its
   close buttons and the menus are sized for fingers (menus leave out the
   shortcut keys, and the status line the help hint; Help is in ⋮).
+- The edit panel, for fingers: a round button at the bottom right opens
+  a panel of large buttons in three sections. Move: arrows, words, pages,
+  line start, middle and end, document start and end, go to line.
+  Select: mark start, select word, line or all, copy word, line, the line
+  above or below, line number. Edit: undo, redo, cut, copy, paste, delete
+  ahead, find, replace, read-only. Arrows and delete repeat while held;
+  the panel never takes the focus, so the keyboard stays up. Drag it by
+  its handle. Edit panel in the ⋮ menu turns it on or off (saved as
+  `edit_panel`); it starts on for phones and off for desktops.
 - Editing: typing, including Chinese through the system's input method;
   arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y; click, drag and
   double-click; the wheel, and a finger drag scrolls.

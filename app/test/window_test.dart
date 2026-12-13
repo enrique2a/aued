@@ -183,6 +183,8 @@ void main() {
             .checked,
         isTrue,
       );
+      await tester.ensureVisible(find.byKey(const Key('menu-maximized')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('menu-maximized')));
       await tester.pumpAndSettle();
       expect(window.maximized, isFalse);

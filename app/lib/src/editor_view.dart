@@ -12,9 +12,11 @@ import 'browser_panel.dart';
 import 'editor_app.dart'
     show EditorStyle, LanguageChoice, Translate, openErrorMessage;
 import 'find_bar.dart';
+import 'edit_panel.dart';
 import 'help_dialog.dart';
 import 'open_files.dart';
 import 'paths.dart';
+import 'preferences.dart';
 import 'window.dart';
 import 'recent.dart';
 import 'scroll_bar.dart';
@@ -42,7 +44,12 @@ class EditorView extends StatefulWidget {
     this.window,
     this.storage,
     this.recent,
+    this.preferences,
   });
+
+  /// The app's settings, as whether the edit panel shows; null keeps
+  /// them for this run only.
+  final Preferences? preferences;
 
   /// The recently used files: Open recent in the menu, and files opened
   /// or saved go first in it. Null for none.
@@ -113,6 +120,17 @@ class EditorViewState extends State<EditorView>
   bool _temporaryMark = false;
 
   String? _message;
+
+  // The edit panel: whether it is on (from the menu, saved), open (the
+  // panel) or folded (its button), and how far it was dragged from the
+  // bottom right corner.
+  late bool _panelShown =
+      widget.preferences?.flag(_panelSetting, orElse: touchPlatform) ??
+      touchPlatform;
+  bool _panelOpen = false;
+  int _panelSection = 0;
+  Offset _panelInset = Offset.zero;
+  static const _panelSetting = 'edit_panel';
 
   // Open and Save as: the browser in place of the text.
   FileBrowser? _browser;
@@ -636,6 +654,289 @@ class EditorViewState extends State<EditorView>
   bool get _readOnly => _ws.tabReadOnly(_ws.activeTab);
 
   /// True, with a hint, if the active tab is locked against edits.
+  // ------------------------------------------------------------ commands
+  // Shared by the keys and the edit panel.
+
+  /// A cursor motion; `select` (Shift) starts or extends a selection.
+  void _move(Motion motion, {bool select = false}) {
+    _beforeMove(select);
+    _ws.move(motion);
+    _moved();
+  }
+
+  /// Up or down by screen rows, keeping the column.
+  void _moveRows(int rows, {bool select = false}) {
+    _beforeMove(select);
+    _vertical(rows);
+    _moved(keepGoal: true);
+  }
+
+  /// PgUp (-1) and PgDn (1): the view and the cursor move a screen.
+  void _page(int direction, {bool select = false}) {
+    final rows = math.max(1, (_height / _rowHeight(_topLine)).floor() - 1);
+    _scrollBy(direction * rows * _rowHeight(_topLine));
+    _moveRows(direction * rows, select: select);
+  }
+
+  void _deleteBackward() {
+    if (_blocked()) return;
+    if (!_replaceSelection('')) _ws.deleteBackward();
+    _edited();
+  }
+
+  void _deleteForward() {
+    if (_blocked()) return;
+    if (!_replaceSelection('')) _ws.deleteForward();
+    _edited();
+  }
+
+  /// Ctrl+C: from the mark, or the selection, to the cursor.
+  void _copySelection() =>
+      _copy(_ws.selectedText, 'copied', 'nothing-marked', clearMark: true);
+
+  /// Alt+W: the current or next word.
+  void _copyWord() => _copy(_ws.copyWord(), 'copied-word', 'no-word');
+
+  /// Alt+L, Alt+↑ and Alt+↓: the current (0), previous (-1) or next (1)
+  /// line.
+  void _copyLine(int offset) => switch (offset) {
+    0 => _copy(_ws.copyLine(0), 'copied-line', 'no-word'),
+    < 0 => _copy(_ws.copyLine(-1), 'copied-previous-line', 'no-previous-line'),
+    _ => _copy(_ws.copyLine(1), 'copied-next-line', 'no-next-line'),
+  };
+
+  // ------------------------------------------------------------ panel
+
+  /// The menu's Edit panel: shows or hides the panel's button, saved.
+  void _toggleEditPanel() {
+    setState(() {
+      _panelShown = !_panelShown;
+      _panelOpen = false;
+    });
+    widget.preferences?.setFlag(_panelSetting, _panelShown);
+  }
+
+  /// The panel's buttons, as the keys and the context menu do it.
+  List<PanelSection> _panelSections() {
+    final editable = !_readOnly;
+    final selected = _hasSelection;
+    final hasText = _ws.lengthChars > 0;
+    return [
+      (
+        'panel-move',
+        [
+          PanelAction(
+            'panel-left',
+            Icons.arrow_back,
+            () => _move(Motion.left),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-right',
+            Icons.arrow_forward,
+            () => _move(Motion.right),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-up',
+            Icons.arrow_upward,
+            () => _moveRows(-1),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-down',
+            Icons.arrow_downward,
+            () => _moveRows(1),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-word-left',
+            Icons.keyboard_double_arrow_left,
+            () => _move(Motion.wordLeft),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-word-right',
+            Icons.keyboard_double_arrow_right,
+            () => _move(Motion.wordRight),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-page-up',
+            Icons.keyboard_double_arrow_up,
+            () => _page(-1),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-page-down',
+            Icons.keyboard_double_arrow_down,
+            () => _page(1),
+            repeat: true,
+          ),
+          PanelAction(
+            'panel-line-start',
+            Icons.first_page,
+            () => _move(Motion.lineStart),
+          ),
+          PanelAction(
+            'panel-line-middle',
+            Icons.format_align_center,
+            () => _move(Motion.lineMiddle),
+          ),
+          PanelAction(
+            'panel-line-end',
+            Icons.last_page,
+            () => _move(Motion.lineEnd),
+          ),
+          PanelAction('panel-goto', Icons.numbers, _goToLine),
+          PanelAction(
+            'panel-document-start',
+            Icons.vertical_align_top,
+            () => _move(Motion.documentStart),
+          ),
+          PanelAction(
+            'panel-document-end',
+            Icons.vertical_align_bottom,
+            () => _move(Motion.documentEnd),
+          ),
+        ],
+      ),
+      (
+        'panel-select',
+        [
+          PanelAction(
+            'panel-mark',
+            Icons.flag_outlined,
+            _toggleMark,
+            on: _ws.mark != null && !_temporaryMark,
+          ),
+          PanelAction(
+            'context-select-word',
+            Icons.text_fields,
+            _ws.wordRangeAt(_ws.cursor) == null
+                ? null
+                : () => _selectWith(_ws.selectWord),
+          ),
+          PanelAction(
+            'context-select-line',
+            Icons.short_text,
+            hasText ? () => _selectWith(_ws.selectLine) : null,
+          ),
+          PanelAction(
+            'context-select-all',
+            Icons.select_all,
+            hasText ? _selectAll : null,
+          ),
+          PanelAction('panel-copy-word', Icons.content_copy, _copyWord),
+          PanelAction('panel-copy-line', Icons.copy_all, () => _copyLine(0)),
+          PanelAction(
+            'panel-copy-previous-line',
+            Icons.upload_outlined,
+            () => _copyLine(-1),
+          ),
+          PanelAction(
+            'panel-copy-next-line',
+            Icons.download_outlined,
+            () => _copyLine(1),
+          ),
+          PanelAction('context-copy-line-number', Icons.tag, _copyLineNumber),
+        ],
+      ),
+      (
+        'panel-edit',
+        [
+          PanelAction(
+            'context-undo',
+            Icons.undo,
+            editable && _ws.canUndo ? _undo : null,
+          ),
+          PanelAction(
+            'context-redo',
+            Icons.redo,
+            editable && _ws.canRedo ? _redo : null,
+          ),
+          PanelAction(
+            'context-cut',
+            Icons.content_cut,
+            editable && selected ? _cut : null,
+          ),
+          PanelAction(
+            'context-copy',
+            Icons.content_copy,
+            selected ? _copySelection : null,
+          ),
+          PanelAction(
+            'context-paste',
+            Icons.content_paste,
+            editable ? _paste : null,
+          ),
+          PanelAction(
+            'panel-delete',
+            Icons.backspace_outlined,
+            editable ? _deleteForward : null,
+            repeat: true,
+          ),
+          PanelAction(
+            'menu-find',
+            Icons.search,
+            () => _openFind(replace: false),
+          ),
+          PanelAction(
+            'menu-replace',
+            Icons.find_replace,
+            editable ? () => _openFind(replace: true) : null,
+          ),
+          PanelAction(
+            'menu-read-only',
+            _readOnly ? Icons.lock : Icons.lock_open,
+            _toggleReadOnly,
+            on: _readOnly,
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// The panel, or its button, over the bottom right of the text, kept
+  /// inside the `area` it may be dragged around in.
+  Widget _panelLayer(Size area, double right) {
+    if (!_panelOpen) {
+      return Positioned(
+        right: right + 12,
+        bottom: 12,
+        child: ExcludeFocus(
+          child: FloatingActionButton.small(
+            key: const Key('panel-button'),
+            heroTag: null,
+            tooltip: widget.tr('menu-edit-panel'),
+            onPressed: () => setState(() => _panelOpen = true),
+            child: const Icon(Icons.touch_app_outlined),
+          ),
+        ),
+      );
+    }
+    // Its height isn't known before layout; this is about its tallest.
+    const height = EditPanel.tileHeight * 4 + 64;
+    final maxRight = math.max(0.0, area.width - EditPanel.width);
+    final maxBottom = math.max(0.0, area.height - height);
+    final inset = Offset(
+      _panelInset.dx.clamp(0.0, maxRight),
+      _panelInset.dy.clamp(0.0, maxBottom),
+    );
+    return Positioned(
+      right: math.min(right + 8 + inset.dx, maxRight),
+      bottom: math.min(8 + inset.dy, maxBottom),
+      child: EditPanel(
+        tr: widget.tr,
+        sections: _panelSections(),
+        section: _panelSection,
+        onSection: (i) => setState(() => _panelSection = i),
+        onDrag: (delta) => setState(() => _panelInset = inset - delta),
+        onClose: () => setState(() => _panelOpen = false),
+      ),
+    );
+  }
+
   bool _blocked() {
     if (!_readOnly) return false;
     _say(widget.tr('read-only-hint'));
@@ -806,12 +1107,7 @@ class EditorViewState extends State<EditorView>
           'context-copy',
           tr('context-copy'),
           'Ctrl+C',
-          () => _copy(
-            _ws.selectedText,
-            'copied',
-            'nothing-marked',
-            clearMark: true,
-          ),
+          _copySelection,
           enabled: selected,
         ),
         _menuItem(
@@ -1280,19 +1576,8 @@ class EditorViewState extends State<EditorView>
     final shift = keys.isShiftPressed;
     final key = event.logicalKey;
 
-    void move(Motion motion) {
-      _beforeMove(shift);
-      _ws.move(motion);
-      _moved();
-    }
-
-    void vertical(int rows) {
-      _beforeMove(shift);
-      _vertical(rows);
-      _moved(keepGoal: true);
-    }
-
-    final page = math.max(1, (_height / _rowHeight(_topLine)).floor() - 1);
+    void move(Motion motion) => _move(motion, select: shift);
+    void vertical(int rows) => _moveRows(rows, select: shift);
 
     if (keys.isAltPressed && !ctrl) {
       switch (key) {
@@ -1303,13 +1588,13 @@ class EditorViewState extends State<EditorView>
         case LogicalKeyboardKey.keyM:
           move(Motion.lineMiddle);
         case LogicalKeyboardKey.keyW:
-          _copy(_ws.copyWord(), 'copied-word', 'no-word');
+          _copyWord();
         case LogicalKeyboardKey.keyL:
-          _copy(_ws.copyLine(0), 'copied-line', 'no-word');
+          _copyLine(0);
         case LogicalKeyboardKey.arrowUp:
-          _copy(_ws.copyLine(-1), 'copied-previous-line', 'no-previous-line');
+          _copyLine(-1);
         case LogicalKeyboardKey.arrowDown:
-          _copy(_ws.copyLine(1), 'copied-next-line', 'no-next-line');
+          _copyLine(1);
         default:
           return KeyEventResult.ignored;
       }
@@ -1337,7 +1622,7 @@ class EditorViewState extends State<EditorView>
         case LogicalKeyboardKey.keyK:
           _toggleMark();
         case LogicalKeyboardKey.keyC:
-          _copy(_ws.selectedText, 'copied', 'nothing-marked', clearMark: true);
+          _copySelection();
         case LogicalKeyboardKey.keyV:
           _paste();
         case LogicalKeyboardKey.keyL:
@@ -1362,23 +1647,17 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.arrowDown:
         vertical(1);
       case LogicalKeyboardKey.pageUp:
-        _scrollBy(-page * _rowHeight(_topLine));
-        vertical(-page);
+        _page(-1, select: shift);
       case LogicalKeyboardKey.pageDown:
-        _scrollBy(page * _rowHeight(_topLine));
-        vertical(page);
+        _page(1, select: shift);
       case LogicalKeyboardKey.home:
         move(Motion.lineStart);
       case LogicalKeyboardKey.end:
         move(Motion.lineEnd);
       case LogicalKeyboardKey.backspace:
-        if (_blocked()) break;
-        if (!_replaceSelection('')) _ws.deleteBackward();
-        _edited();
+        _deleteBackward();
       case LogicalKeyboardKey.delete:
-        if (_blocked()) break;
-        if (!_replaceSelection('')) _ws.deleteForward();
-        _edited();
+        _deleteForward();
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.numpadEnter:
         if (_blocked()) break;
@@ -1982,6 +2261,12 @@ class EditorViewState extends State<EditorView>
           checked: _readOnly,
           child: Text(tr('menu-read-only')),
         ),
+        CheckedPopupMenuItem(
+          key: const Key('menu-edit-panel'),
+          value: _toggleEditPanel,
+          checked: _panelShown,
+          child: Text(tr('menu-edit-panel')),
+        ),
         if (widget.window != null) ...[
           const PopupMenuDivider(),
           CheckedPopupMenuItem(
@@ -2168,6 +2453,7 @@ class EditorViewState extends State<EditorView>
               label: (p) => _scrollLabel(p, shown),
             ),
           ),
+          if (_panelShown) _panelLayer(constraints.biggest, barWidth),
         ],
       );
     },

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'aued_ffi.dart';
 import 'editor_view.dart';
 import 'window.dart';
+import 'preferences.dart';
 import 'recent.dart';
 import 'storage.dart';
 
@@ -138,6 +139,7 @@ class _AuedAppState extends State<AuedApp> {
   late final _languages = widget.lib.languages();
   WindowKeeper? _keeper;
   RecentFiles? _recent;
+  Preferences? _preferences;
 
   @override
   void initState() {
@@ -145,6 +147,10 @@ class _AuedAppState extends State<AuedApp> {
     final window = widget.window;
     final path = widget.lib.settingsPath();
     if (path != null) {
+      _preferences = Preferences(
+        (key) => widget.lib.setting(path, key),
+        (key, value) => widget.lib.setSetting(path, key, value),
+      );
       final recent = _recent = RecentFiles(widget.lib, path);
       // The files from the command line, the first one newest.
       final ws = widget.workspace;
@@ -198,6 +204,7 @@ class _AuedAppState extends State<AuedApp> {
     window: widget.window,
     storage: widget.storage,
     recent: _recent,
+    preferences: _preferences,
     languageChoice: LanguageChoice(
       languages: _languages,
       translate: widget.lib.translate,
@@ -221,7 +228,11 @@ class EditorApp extends StatelessWidget {
     this.window,
     this.storage,
     this.recent,
+    this.preferences,
   });
+
+  /// The app's settings; null keeps them for this run only.
+  final Preferences? preferences;
 
   /// The recently used files, for the menu's Open recent.
   final RecentFiles? recent;
@@ -269,6 +280,7 @@ class EditorApp extends StatelessWidget {
           window: window,
           storage: storage,
           recent: recent,
+          preferences: preferences,
         ),
       ),
     ),
