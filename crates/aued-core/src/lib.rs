@@ -3,6 +3,7 @@
 //! Text buffer, cursor, selection, undo/redo, search and file I/O live here.
 //! The TUI and GUI front ends depend on this crate only.
 
+pub mod browser;
 mod buffer;
 pub mod files;
 pub mod i18n;

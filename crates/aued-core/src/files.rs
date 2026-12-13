@@ -94,6 +94,26 @@ pub fn home_dir() -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// What is at a path, for "Save as": a folder can't be saved over, and
+/// an existing file needs the user's consent first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathKind {
+    Folder,
+    File,
+    /// Nothing yet (or nothing we can see).
+    Missing,
+}
+
+pub fn path_kind(path: &Path) -> PathKind {
+    if path.is_dir() {
+        PathKind::Folder
+    } else if path.exists() {
+        PathKind::File
+    } else {
+        PathKind::Missing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +273,18 @@ mod tests {
             expand_path("~/x", None, base),
             PathBuf::from("/srv/docs/~/x")
         );
+    }
+
+    #[test]
+    fn path_kind_tells_folders_files_and_missing_paths_apart() {
+        let dir = std::env::temp_dir().join(format!("aued_path_kind_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, "x").unwrap();
+        assert_eq!(path_kind(&dir), PathKind::Folder);
+        assert_eq!(path_kind(&file), PathKind::File);
+        assert_eq!(path_kind(&dir.join("b.txt")), PathKind::Missing);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

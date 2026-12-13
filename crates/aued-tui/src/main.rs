@@ -6,6 +6,7 @@ mod browser;
 mod clipboard;
 mod tr;
 
+use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang};
 use aued_core::settings::{self, Settings};
 use aued_core::Buffer;
@@ -95,28 +96,6 @@ fn main() -> io::Result<()> {
     let _ = execute!(io::stdout(), DisableBracketedPaste);
     ratatui::try_restore()?;
     result
-}
-
-/// What to do with the path picked in the "Save as" browser.
-#[derive(Debug, PartialEq)]
-enum SaveTarget {
-    /// The path names a directory, which can't be overwritten with text.
-    Directory(PathBuf),
-    /// A file already exists there; ask before overwriting it.
-    ConfirmOverwrite(PathBuf),
-    /// Nothing is there yet; save directly.
-    Save(PathBuf),
-}
-
-/// Decides what "Save as" should do with the picked `path`.
-fn check_save_target(path: PathBuf) -> SaveTarget {
-    if path.is_dir() {
-        SaveTarget::Directory(path)
-    } else if path.exists() {
-        SaveTarget::ConfirmOverwrite(path)
-    } else {
-        SaveTarget::Save(path)
-    }
 }
 
 /// The last part of `path` (its file or folder name), for status
@@ -1036,16 +1015,16 @@ fn run(
                         status = t("not-saved");
                     }
                 }
-                Action::Save(path) => match check_save_target(path) {
+                Action::Save(path) => match files::path_kind(&path) {
                     // Stay in the browser so another name can be picked.
-                    SaveTarget::Directory(path) => {
+                    PathKind::Folder => {
                         status = tf("is-folder", &[("name", &short_name(&path))]);
                     }
-                    SaveTarget::ConfirmOverwrite(path) => {
+                    PathKind::File => {
                         browser = None;
                         confirm_overwrite = Some(path);
                     }
-                    SaveTarget::Save(path) => {
+                    PathKind::Missing => {
                         status = save_to(buffer, &path);
                         // On failure, stay in the browser to pick elsewhere.
                         if buffer.path() == Some(path.as_path()) {
@@ -1813,36 +1792,6 @@ mod tests {
         );
         assert_eq!(short_name(Path::new("notas.txt")), "notas.txt");
         assert_eq!(short_name(Path::new("/")), "/");
-    }
-
-    #[test]
-    fn save_target_new_file_saves_directly() {
-        let dir = temp_dir("new_file");
-        let path = dir.join("notas ñ 你好.txt");
-        assert_eq!(check_save_target(path.clone()), SaveTarget::Save(path));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn save_target_existing_file_asks_to_overwrite() {
-        let dir = temp_dir("existing");
-        let path = dir.join("existing.txt");
-        std::fs::write(&path, "old").unwrap();
-        assert_eq!(
-            check_save_target(path.clone()),
-            SaveTarget::ConfirmOverwrite(path)
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn save_target_refuses_a_directory() {
-        let dir = temp_dir("directory");
-        assert_eq!(
-            check_save_target(dir.clone()),
-            SaveTarget::Directory(dir.clone())
-        );
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
