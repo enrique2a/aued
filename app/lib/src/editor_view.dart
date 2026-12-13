@@ -136,10 +136,18 @@ class EditorViewState extends State<EditorView>
   late bool _panelOpen =
       widget.preferences?.flag(_panelOpenSetting, orElse: false) ?? false;
   int _panelSection = 0;
-  late Offset _panelInset = _savedPanelInset();
+
+  /// The top left of the panel and its button in the text area; null
+  /// for the start place.
+  late Offset? _panelAt = _savedPanelAt();
   static const _panelSetting = 'edit_panel';
   static const _panelOpenSetting = 'edit_panel_open';
-  static const _panelAtSetting = 'edit_panel_at';
+  static const _panelAtSetting = 'edit_panel_pos';
+
+  /// The start place: this far from the left (about 3 cm on a desktop
+  /// screen) and this many text lines down.
+  static const _panelStartLeft = 120.0;
+  static const _panelStartLines = 5;
 
   // Keyboard space: a band at the bottom, a percentage of the window's
   // height, for a phone's keyboard over remote desktop; saved. A tap on
@@ -753,19 +761,29 @@ class EditorViewState extends State<EditorView>
     widget.preferences?.setFlag(_panelOpenSetting, open);
   }
 
-  /// Where the panel was dragged to, saved as `right,bottom` from the
-  /// corner; it is kept inside the window when shown.
-  Offset _savedPanelInset() {
+  /// Where the panel was dragged to, saved as `left,top` in the text
+  /// area; it is kept inside it when shown.
+  Offset? _savedPanelAt() {
     final parts = (widget.preferences?[_panelAtSetting] ?? '').split(',');
-    if (parts.length != 2) return Offset.zero;
+    if (parts.length != 2) return null;
     final x = double.tryParse(parts[0]);
     final y = double.tryParse(parts[1]);
-    if (x == null || y == null || x < 0 || y < 0) return Offset.zero;
+    if (x == null || y == null || x < 0 || y < 0) return null;
     return Offset(x, y);
   }
 
-  void _savePanelInset() => widget.preferences?[_panelAtSetting] =
-      '${_panelInset.dx.round()},${_panelInset.dy.round()}';
+  void _savePanelAt() {
+    final at = _panelAt;
+    widget.preferences?[_panelAtSetting] = at == null
+        ? ''
+        : '${at.dx.round()},${at.dy.round()}';
+  }
+
+  /// A double tap on the panel's grip: back to the start place.
+  void _resetPanelAt() {
+    setState(() => _panelAt = null);
+    _savePanelAt();
+  }
 
   /// The panel's buttons, as the keys and the context menu do it.
   List<PanelSection> _panelSections() {
@@ -948,50 +966,57 @@ class EditorViewState extends State<EditorView>
     ];
   }
 
-  /// The panel, or its button, over the bottom right of the text, kept
-  /// inside the `area` it may be dragged around in.
+  /// The panel, or its button, over the text where it was dragged to
+  /// (at first near the top left), kept inside the `area` beside the
+  /// scroll bar `right` wide.
   Widget _panelLayer(Size area, double right) {
-    if (!_panelOpen) {
-      return Positioned(
-        right: right + 12,
-        bottom: 12,
-        child: ExcludeFocus(
-          child: FloatingActionButton.small(
-            key: const Key('panel-button'),
-            heroTag: null,
-            tooltip: widget.tr('menu-edit-panel'),
-            onPressed: () => _setPanelOpen(true),
-            child: const Icon(Icons.touch_app_outlined),
-          ),
-        ),
-      );
-    }
-    // Its height isn't known before layout; this is about its tallest.
-    const height = EditPanel.tileHeight * 4 + 64;
-    final maxRight = math.max(0.0, area.width - EditPanel.width);
-    final maxBottom = math.max(0.0, area.height - height);
-    final inset = Offset(
-      _panelInset.dx.clamp(0.0, maxRight),
-      _panelInset.dy.clamp(0.0, maxBottom),
+    final open = _panelOpen;
+    // The panel's height isn't known before layout; this is about its
+    // tallest.
+    final size = open
+        ? const Size(EditPanel.width, EditPanel.tileHeight * 4 + 64)
+        : const Size(40, 40);
+    final want =
+        _panelAt ??
+        Offset(_panelStartLeft, _panelStartLines * _rowHeight(_topLine));
+    final at = Offset(
+      want.dx.clamp(0.0, math.max(0.0, area.width - right - size.width)),
+      want.dy.clamp(0.0, math.max(0.0, area.height - size.height)),
     );
+    void drag(Offset delta) => setState(() => _panelAt = at + delta);
     return Positioned(
-      right: math.min(right + 8 + inset.dx, maxRight),
-      // Too tall for the area (a small window, or a big keyboard space):
-      // its header stays in view at the top.
-      top: area.height < height ? 0 : null,
-      bottom: area.height < height ? null : math.min(8 + inset.dy, maxBottom),
-      child: EditPanel(
-        tr: widget.tr,
-        sections: _panelSections(),
-        section: _panelSection,
-        onSection: (i) => setState(() => _panelSection = i),
-        onDrag: (delta) => setState(() => _panelInset = inset - delta),
-        onDragEnd: _savePanelInset,
-        onClose: () => _setPanelOpen(false),
-        // Phones make room for their own keyboard.
-        keyboardSpace: touchPlatform ? null : _keyboardBandOn,
-        onKeyboardSpace: _toggleKeyboardSpace,
-      ),
+      left: at.dx,
+      top: at.dy,
+      child: open
+          ? EditPanel(
+              tr: widget.tr,
+              sections: _panelSections(),
+              section: _panelSection,
+              onSection: (i) => setState(() => _panelSection = i),
+              onDrag: drag,
+              onDragEnd: _savePanelAt,
+              onReset: _resetPanelAt,
+              onClose: () => _setPanelOpen(false),
+              // Phones make room for their own keyboard.
+              keyboardSpace: touchPlatform ? null : _keyboardBandOn,
+              onKeyboardSpace: _toggleKeyboardSpace,
+            )
+          // The button moves too: a drag moves it, a tap opens the panel
+          // in its place.
+          : GestureDetector(
+              key: const Key('panel-button-drag'),
+              onPanUpdate: (d) => drag(d.delta),
+              onPanEnd: (_) => _savePanelAt(),
+              child: ExcludeFocus(
+                child: FloatingActionButton.small(
+                  key: const Key('panel-button'),
+                  heroTag: null,
+                  tooltip: widget.tr('menu-edit-panel'),
+                  onPressed: () => _setPanelOpen(true),
+                  child: const Icon(Icons.touch_app_outlined),
+                ),
+              ),
+            ),
     );
   }
 

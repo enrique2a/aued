@@ -45,6 +45,7 @@ class EditPanel extends StatelessWidget {
     required this.onDrag,
     required this.onClose,
     this.onDragEnd,
+    this.onReset,
     this.keyboardSpace,
     this.onKeyboardSpace,
   });
@@ -58,6 +59,9 @@ class EditPanel extends StatelessWidget {
 
   /// When a drag ends, as to save where the panel is.
   final VoidCallback? onDragEnd;
+
+  /// A double tap on the grip: back to the start place.
+  final VoidCallback? onReset;
 
   /// Whether the keyboard space band is on; with [onKeyboardSpace], the
   /// header has a button that turns it on and off. Null for none.
@@ -96,8 +100,20 @@ class EditPanel extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(8, 4, 0, 0),
                   child: Row(
                     children: [
-                      Icon(Icons.drag_indicator, color: scheme.outline),
-                      const SizedBox(width: 4),
+                      // Only the grip takes a double tap, so the section
+                      // names answer a tap at once.
+                      GestureDetector(
+                        key: const Key('panel-grip'),
+                        behavior: HitTestBehavior.opaque,
+                        onDoubleTap: onReset,
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(0, 8, 4, 8),
+                          child: Icon(
+                            Icons.drag_indicator,
+                            color: scheme.outline,
+                          ),
+                        ),
+                      ),
                       for (final (i, (name, _)) in sections.indexed)
                         Expanded(
                           child: _SectionTab(

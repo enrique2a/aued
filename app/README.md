@@ -22,19 +22,22 @@ Work in progress. What works:
   close it. On phones it is a sheet from the bottom, and the strip, its
   close buttons and the menus are sized for fingers (menus leave out the
   shortcut keys, and the status line the help hint; Help is in ⋮).
-- The edit panel, for fingers: a round button at the bottom right opens
-  a panel of large buttons in three sections. Move: arrows, words, pages,
-  line start, middle and end, document start and end, go to line.
+- The edit panel, for fingers: a round button over the text opens, in its
+  place, a panel of large buttons in three sections. Move: arrows, words,
+  pages, line start, middle and end, document start and end, go to line.
   Select: mark start, select word, line or all, copy word, line, the line
   above or below, line number. Edit: undo, redo, cut, copy, paste, delete
   ahead, find, replace, read-only. Arrows and delete repeat while held;
   the panel never takes the focus, so the keyboard stays up. Drag it by
-  its handle; whether it is open and where it was dragged are kept for
-  next time (`edit_panel_open`, `edit_panel_at`). Edit panel in the ⋮
-  menu turns it on or off (saved as `edit_panel`); it starts on for
-  phones and for Windows over remote desktop (RDP), and off for other
-  desktops. On a desktop its keyboard button turns
-  Keyboard space on and off, at the last size chosen (a third at first).
+  its handle, and the button too, anywhere over the text; it starts near
+  the top left, 5 lines down and 120 px (about 3 cm on a desktop screen)
+  from the left, and a double tap on the grip ⠿ takes it back there.
+  Whether it is open and where it is are kept for next time
+  (`edit_panel_open`, `edit_panel_pos`). Edit panel in the ⋮ menu turns it
+  on or off (saved as `edit_panel`); it starts on for phones and for
+  Windows over remote desktop (RDP), and off for other desktops. On a
+  desktop its keyboard button turns Keyboard space on and off, at the last
+  size chosen (a third at first).
 - Keyboard space… in the ⋮ menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
   phone's on-screen keyboard over remote desktop, which the app can't

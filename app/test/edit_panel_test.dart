@@ -2,6 +2,7 @@
 
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
+import 'package:aued/src/editor_view.dart';
 import 'package:aued/src/preferences.dart';
 import 'package:aued/src/touch.dart';
 import 'package:flutter/services.dart';
@@ -158,13 +159,13 @@ void main() {
     final before = tester.getTopLeft(find.byKey(const Key('edit-panel')));
     await tester.drag(
       find.byKey(const Key('panel-handle')),
-      const Offset(-100, -80),
+      const Offset(100, 80),
     );
     await tester.pumpAndSettle();
     final after = tester.getTopLeft(find.byKey(const Key('edit-panel')));
     // Less the slop the drag spends before it starts.
-    expect(before.dx - after.dx, inInclusiveRange(70, 100));
-    expect(before.dy - after.dy, inInclusiveRange(50, 80));
+    expect(after.dx - before.dx, inInclusiveRange(70, 100));
+    expect(after.dy - before.dy, inInclusiveRange(50, 80));
   });
 
   testWidgets(
@@ -201,11 +202,11 @@ void main() {
     expect(saved['edit_panel_open'], 'on');
     await tester.drag(
       find.byKey(const Key('panel-handle')),
-      const Offset(-100, -80),
+      const Offset(100, 80),
     );
     await tester.pumpAndSettle();
     final at = tester.getTopLeft(find.byKey(const Key('edit-panel')));
-    expect(saved['edit_panel_at'], isNotNull);
+    expect(saved['edit_panel_pos'], isNotNull);
 
     // A new start, with the same settings.
     await tester.pumpWidget(const SizedBox());
@@ -224,7 +225,7 @@ void main() {
 
   testWidgets('a bad saved place is the corner', (tester) async {
     saved['edit_panel_open'] = 'on';
-    saved['edit_panel_at'] = 'here';
+    saved['edit_panel_pos'] = 'here';
     await show(tester, 'uno');
     expect(find.byKey(const Key('edit-panel')), findsOneWidget);
   });
@@ -300,4 +301,80 @@ void main() {
     await start();
     expect(find.byKey(const Key('panel-button')), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  group('where it is', () {
+    final button = find.byKey(const Key('panel-button'));
+    final panel = find.byKey(const Key('edit-panel'));
+    final text = find.byKey(const Key('scroll-bar'));
+
+    /// The text area's top left: below the tab strip.
+    Offset areaTopLeft(WidgetTester tester) =>
+        Offset(0, tester.getTopLeft(text).dy);
+
+    testWidgets('it starts near the top left: 5 lines down, 120 px in, and '
+        'the panel opens in the button\'s place', (tester) async {
+      await show(tester, 'uno');
+      final s = tester.state<EditorViewState>(find.byType(EditorView));
+      final rowH = s.textStyle.fontSize! * s.textStyle.height!;
+      final origin = areaTopLeft(tester);
+      final at = tester.getTopLeft(button) - origin;
+      expect(at.dx, closeTo(120, 1));
+      expect(at.dy, closeTo(5 * rowH, 2));
+      await tap(tester, 'panel-button');
+      expect(tester.getTopLeft(panel) - origin, at);
+    });
+
+    testWidgets('the button is dragged too, and the panel follows it', (
+      tester,
+    ) async {
+      await show(tester, 'uno');
+      final before = tester.getTopLeft(button);
+      await tester.drag(button, const Offset(150, 120));
+      await tester.pumpAndSettle();
+      final after = tester.getTopLeft(button);
+      expect(after.dx - before.dx, inInclusiveRange(110, 150));
+      expect(after.dy - before.dy, inInclusiveRange(90, 120));
+      expect(saved['edit_panel_pos'], isNotNull);
+      expect(
+        find.byKey(const Key('edit-panel')),
+        findsNothing,
+        reason: 'a drag is not a tap',
+      );
+      await tap(tester, 'panel-button');
+      expect(tester.getTopLeft(panel), after);
+    });
+
+    testWidgets('a double tap on the grip goes back to the start', (
+      tester,
+    ) async {
+      await show(tester, 'uno');
+      await tap(tester, 'panel-button');
+      final start = tester.getTopLeft(panel);
+      await tester.drag(
+        find.byKey(const Key('panel-handle')),
+        const Offset(100, 80),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(panel), isNot(start));
+
+      final grip = find.byKey(const Key('panel-grip'));
+      await tester.tap(grip);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(grip);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(panel), start);
+      expect(saved['edit_panel_pos'], '');
+    });
+
+    testWidgets('a narrow phone keeps the panel whole', (tester) async {
+      tester.view.physicalSize = const Size(360, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await show(tester, 'uno');
+      await tap(tester, 'panel-button');
+      final box = tester.getRect(panel);
+      expect(box.left, greaterThanOrEqualTo(0));
+      expect(box.right, lessThanOrEqualTo(360));
+    });
+  });
 }
