@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -1662,6 +1662,8 @@ class EditorViewState extends State<EditorView>
         _goToLine();
       case LogicalKeyboardKey.keyH:
         _showHelp();
+      case LogicalKeyboardKey.keyQ:
+        _quit();
       default:
         return KeyEventResult.ignored;
     }
@@ -2136,8 +2138,24 @@ class EditorViewState extends State<EditorView>
       _closeBrowser();
     } else if (_search != null) {
       _closeFind();
-    } else if (await confirmQuit()) {
+    } else {
+      await _quit();
+    }
+  }
+
+  /// Ends a desktop app; tests, which may not exit, replace it.
+  @visibleForTesting
+  static Future<void> Function() exitApp = () =>
+      ServicesBinding.instance.exitApplication(AppExitType.required);
+
+  /// Ctrl+Q and the menu's Quit: asks first if anything is unsaved. A
+  /// phone closes as with back; a desktop exits without asking again.
+  Future<void> _quit() async {
+    if (!canQuit || !await confirmQuit()) return;
+    if (touchPlatform) {
       await SystemNavigator.pop();
+    } else {
+      await exitApp();
     }
   }
 
@@ -2418,6 +2436,7 @@ class EditorViewState extends State<EditorView>
         ],
         const PopupMenuDivider(),
         item('menu-help', tr('menu-help'), 'F10', _showHelp),
+        if (canQuit) item('menu-quit', tr('menu-quit'), 'Ctrl+Q', _quit),
       ],
     );
   }

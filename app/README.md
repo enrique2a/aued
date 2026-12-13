@@ -14,8 +14,9 @@ Work in progress. What works:
   click to switch, and drag to reorder (a long press first on phones). A
   dot marks unsaved tabs; the strip scrolls when there are many. Opening a
   file that is already open switches to its tab, and a file opened from an
-  empty untitled tab takes its place. Closing the window asks first if
-  anything is unsaved.
+  empty untitled tab takes its place. Closing the window, Ctrl+Q or Quit
+  in the ⋮ menu asks first if anything is unsaved (iOS has no Quit:
+  apps there don't close themselves).
 - The list button beside + (with the number of tabs), or Open files… in
   the ⋮ menu, lists every tab with its folder: tap one to switch, × to
   close it. On phones it is a sheet from the bottom, and the strip, its

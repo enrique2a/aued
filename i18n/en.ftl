@@ -162,6 +162,7 @@ help-text-app =
     Alt+↑ / ↓       Copy the previous / next line
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
+    Ctrl+Q          Quit (asks if there are unsaved changes)
     F11             Full screen on or off; the ⋮ menu also maximizes, enlarges, shrinks or fits the window to the screen
     ⋮ menu          Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
@@ -222,6 +223,7 @@ menu-replace = Replace
 menu-goto = Go to line
 menu-read-only = Read-only
 menu-help = Help
+menu-quit = Quit
 menu-maximized = Maximized
 menu-full-screen = Full screen (F11)
 menu-larger = Larger window

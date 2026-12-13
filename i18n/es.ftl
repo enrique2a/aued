@@ -163,6 +163,7 @@ help-text-app =
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
+    Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
     F11             Pantalla completa sí o no; el menú ⋮ también maximiza, agranda, achica o ajusta la ventana a la pantalla
     Menú ⋮          Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
@@ -223,6 +224,7 @@ menu-replace = Reemplazar
 menu-goto = Ir a la línea
 menu-read-only = Solo lectura
 menu-help = Ayuda
+menu-quit = Salir
 menu-maximized = Maximizada
 menu-full-screen = Pantalla completa (F11)
 menu-larger = Ventana más grande

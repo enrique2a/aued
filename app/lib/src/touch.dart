@@ -7,3 +7,6 @@ bool get touchPlatform => switch (defaultTargetPlatform) {
   TargetPlatform.android || TargetPlatform.iOS => true,
   _ => false,
 };
+
+/// iOS apps don't quit themselves, so there is no Quit there.
+bool get canQuit => defaultTargetPlatform != TargetPlatform.iOS;
