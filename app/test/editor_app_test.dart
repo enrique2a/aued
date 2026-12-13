@@ -16,24 +16,6 @@ void main() {
   String Function(String, [Map<String, String>]) trIn(String lang) =>
       (key, [args = const {}]) => lib.translate(lang, key, args);
 
-  testWidgets('shows the lines with numbers and the untitled name', (
-    tester,
-  ) async {
-    ws.insert('primera\nsegunda\n你好');
-    await tester.pumpWidget(EditorApp(workspace: ws, tr: trIn('es')));
-    expect(find.text('primera'), findsOneWidget);
-    expect(find.text('你好'), findsOneWidget);
-    expect(find.text('3'), findsOneWidget, reason: 'line number');
-    expect(find.text('[Sin nombre]*'), findsOneWidget, reason: 'unsaved');
-  });
-
-  testWidgets('only the visible lines are built', (tester) async {
-    ws.insert(List.generate(5000, (i) => 'line $i').join('\n'));
-    await tester.pumpWidget(EditorApp(workspace: ws, tr: trIn('en')));
-    expect(find.text('line 0'), findsOneWidget);
-    expect(find.text('line 4999'), findsNothing);
-  });
-
   testWidgets('a message replaces the file name in the status line', (
     tester,
   ) async {

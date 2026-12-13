@@ -1,0 +1,868 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'aued_ffi.dart';
+import 'editor_app.dart' show EditorStyle, Translate;
+
+/// The editing area and its status line. The editing logic is in the
+/// Rust library; this widget draws the visible lines, turns keys, taps,
+/// drags and IME input into library calls, and keeps the cursor in view.
+///
+/// Text input goes through Flutter's delta text input, so the system's
+/// input methods work (Chinese pinyin, phone keyboards): text being
+/// composed is drawn underlined at the cursor and only reaches the
+/// document once committed, as one undo step.
+class EditorView extends StatefulWidget {
+  const EditorView({
+    super.key,
+    required this.workspace,
+    required this.tr,
+    this.message,
+    this.autofocus = true,
+  });
+
+  final Workspace workspace;
+  final Translate tr;
+
+  /// A first message for the status line, such as an error from opening.
+  final String? message;
+  final bool autofocus;
+
+  @override
+  State<EditorView> createState() => EditorViewState();
+}
+
+/// One line on screen: where it is and how it was laid out.
+class _Visible {
+  _Visible(this.line, this.y, this.painter, this.text, this.start);
+
+  final int line;
+  final double y;
+  final TextPainter painter;
+  final String text;
+
+  /// The char index where the line starts in the document.
+  final int start;
+}
+
+class EditorViewState extends State<EditorView>
+    with TextInputClient, DeltaTextInputClient {
+  Workspace get _ws => widget.workspace;
+
+  final FocusNode _focus = FocusNode(debugLabel: 'editor');
+  final GlobalKey _areaKey = GlobalKey();
+
+  // Laid-out lines, by line number; cleared on any edit or width change.
+  final Map<int, TextPainter> _painters = {};
+  final Map<int, String> _texts = {};
+  TextPainter? _preeditPainter;
+
+  double _textWidth = 0;
+  double _height = 0;
+  double _gutterWidth = 0;
+
+  // Scroll position: the line at the top, and how far into it (pixels).
+  int _topLine = 0;
+  double _topOffset = 0;
+
+  // Where ↑/↓ aim, so the column is kept across shorter rows.
+  double? _goalX;
+  bool _revealCursor = true;
+
+  /// True if the mark was set by a drag, double-click or Shift+arrows:
+  /// such a selection ends with the next plain move or click.
+  bool _temporaryMark = false;
+
+  String? _message;
+
+  TextInputConnection? _input;
+  TextEditingValue _ime = TextEditingValue.empty;
+
+  /// Text the input method is composing, not in the document yet.
+  String _preedit = '';
+  Rect? _caretRect;
+
+  // ------------------------------------------------------------ for tests
+
+  @visibleForTesting
+  double get textLeft => _gutterWidth;
+
+  @visibleForTesting
+  String get preedit => _preedit;
+
+  @visibleForTesting
+  int get topLine => _topLine;
+
+  @visibleForTesting
+  double get topOffset => _topOffset;
+
+  @visibleForTesting
+  List<int> visibleLines() => [for (final v in _visible()) v.line];
+
+  // ------------------------------------------------------------ lifecycle
+
+  @override
+  void initState() {
+    super.initState();
+    _message = widget.message;
+    _focus.addListener(_focusChanged);
+  }
+
+  @override
+  void dispose() {
+    _focus.removeListener(_focusChanged);
+    _focus.dispose();
+    _input?.close();
+    _clearLayout();
+    super.dispose();
+  }
+
+  void _focusChanged() {
+    if (_focus.hasFocus) {
+      _openInput();
+    } else {
+      _input?.close();
+      _input = null;
+    }
+    setState(() {});
+  }
+
+  // ------------------------------------------------------------ layout
+
+  void _clearLayout() {
+    for (final p in _painters.values) {
+      p.dispose();
+    }
+    _painters.clear();
+    _texts.clear();
+    _preeditPainter?.dispose();
+    _preeditPainter = null;
+  }
+
+  TextPainter _layout(String text, {String preedit = '', int at = 0}) {
+    final TextSpan span;
+    if (preedit.isEmpty) {
+      span = TextSpan(text: text, style: EditorStyle.body);
+    } else {
+      final split = charToUtf16(text, at);
+      span = TextSpan(
+        style: EditorStyle.body,
+        children: [
+          TextSpan(text: text.substring(0, split)),
+          TextSpan(
+            text: preedit,
+            style: const TextStyle(decoration: TextDecoration.underline),
+          ),
+          TextSpan(text: text.substring(split)),
+        ],
+      );
+    }
+    return TextPainter(text: span, textDirection: TextDirection.ltr)
+      ..layout(maxWidth: math.max(_textWidth, 1));
+  }
+
+  /// The line's text as in the document.
+  String _text(int line) => _texts[line] ??= _ws.lineText(line);
+
+  /// The line laid out, including any text being composed in it.
+  TextPainter _painter(int line) {
+    if (_preedit.isNotEmpty && line == _ws.cursorLineCol.$1) {
+      return _preeditPainter ??= _layout(
+        _text(line),
+        preedit: _preedit,
+        at: _ws.cursorLineCol.$2,
+      );
+    }
+    return _painters[line] ??= _layout(_text(line));
+  }
+
+  double _rowHeight(int line) => _painter(line).preferredLineHeight;
+
+  /// The caret's top-left within the line's layout.
+  Offset _caretIn(int line, int col) {
+    final offset = charToUtf16(_text(line), col + _preedit.runes.length);
+    return _painter(line)
+        .getOffsetForCaret(TextPosition(offset: offset), Rect.zero);
+  }
+
+  void _measureGutter() {
+    final digits = '${_ws.lineCount}'.length;
+    final p = TextPainter(
+      text: TextSpan(text: '0' * digits, style: EditorStyle.body),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    _gutterWidth = 8 + p.width + 12;
+    p.dispose();
+  }
+
+  // ------------------------------------------------------------ scrolling
+
+  /// Moves the top of the view by `dy` pixels, between lines as needed.
+  void _moveTop(double dy) {
+    final count = _ws.lineCount;
+    _topOffset += dy;
+    while (_topOffset < 0 && _topLine > 0) {
+      _topLine--;
+      _topOffset += _painter(_topLine).height;
+    }
+    if (_topOffset < 0) _topOffset = 0;
+    while (_topLine < count - 1 && _topOffset >= _painter(_topLine).height) {
+      _topOffset -= _painter(_topLine).height;
+      _topLine++;
+    }
+  }
+
+  /// Scrolls by `dy` pixels, stopping when the last line reaches the
+  /// bottom (as in the console).
+  void _scrollBy(double dy) {
+    _moveTop(dy);
+    final count = _ws.lineCount;
+    var below = -_topOffset;
+    for (var l = _topLine; l < count && below < _height; l++) {
+      below += _painter(l).height;
+    }
+    if (below < _height) _moveTop(below - _height);
+  }
+
+  void _ensureCursorVisible() {
+    final (line, col) = _ws.cursorLineCol;
+    final caretY = _caretIn(line, col).dy;
+    final rowH = _rowHeight(line);
+    if (line < _topLine || (line == _topLine && caretY < _topOffset)) {
+      _topLine = line;
+      _topOffset = caretY;
+      return;
+    }
+    var y = -_topOffset;
+    for (var l = _topLine; l < line; l++) {
+      y += _painter(l).height;
+      if (y > _height) {
+        // Far below: put the caret's row at the bottom.
+        _topLine = line;
+        _topOffset = caretY;
+        _moveTop(rowH - _height);
+        return;
+      }
+    }
+    y += caretY;
+    if (y + rowH > _height) _moveTop(y + rowH - _height);
+  }
+
+  List<_Visible> _visible() {
+    final count = _ws.lineCount;
+    final lines = <_Visible>[];
+    var y = -_topOffset;
+    for (var l = _topLine; l < count && y < _height; l++) {
+      final p = _painter(l);
+      lines.add(_Visible(l, y, p, _text(l), _ws.lineStart(l)));
+      y += p.height;
+    }
+    return lines;
+  }
+
+  // ------------------------------------------------------------ positions
+
+  /// The document position at `point` in the text area.
+  int _positionAt(Offset point) {
+    final count = _ws.lineCount;
+    var y = point.dy + _topOffset;
+    var line = _topLine;
+    if (y < 0) {
+      // Above the view: walk up.
+      while (y < 0 && line > 0) {
+        line--;
+        y += _painter(line).height;
+      }
+    } else {
+      while (line < count - 1 && y >= _painter(line).height) {
+        y -= _painter(line).height;
+        line++;
+      }
+    }
+    final p = _painter(line);
+    final inside = Offset(point.dx - _gutterWidth, y.clamp(0, p.height - 1));
+    final offset = p.getPositionForOffset(inside).offset;
+    return _ws.lineStart(line) + utf16ToChar(_text(line), offset);
+  }
+
+  /// Moves `rows` screen rows down (negative: up), aiming at the
+  /// remembered column.
+  void _vertical(int rows) {
+    final count = _ws.lineCount;
+    var (line, col) = _ws.cursorLineCol;
+    final caret = _caretIn(line, col);
+    _goalX ??= caret.dx;
+    var p = _painter(line);
+    final rowH = p.preferredLineHeight;
+    var y = caret.dy + rowH / 2;
+    for (var i = 0; i < rows.abs(); i++) {
+      y += rows.sign * rowH;
+      if (y < 0) {
+        if (line == 0) {
+          y = rowH / 2;
+          break;
+        }
+        line--;
+        p = _painter(line);
+        y = p.height - rowH / 2;
+      } else if (y >= p.height) {
+        if (line == count - 1) {
+          y = p.height - rowH / 2;
+          break;
+        }
+        line++;
+        p = _painter(line);
+        y = rowH / 2;
+      }
+    }
+    final offset = p.getPositionForOffset(Offset(_goalX!, y)).offset;
+    _ws.cursor = _ws.lineStart(line) + utf16ToChar(_text(line), offset);
+  }
+
+  // ------------------------------------------------------------ changes
+
+  /// After an edit: the layout is stale and the status line may change.
+  void _edited() {
+    _clearLayout();
+    _goalX = null;
+    _message = null;
+    _revealCursor = true;
+    setState(() {});
+  }
+
+  /// After a cursor move or a mark change.
+  void _moved({bool keepGoal = false}) {
+    if (!keepGoal) _goalX = null;
+    _message = null;
+    _revealCursor = true;
+    setState(() {});
+  }
+
+  /// Starts or extends a Shift selection, or ends a temporary one.
+  void _beforeMove(bool select) {
+    if (select) {
+      if (_ws.mark == null) {
+        _ws.setMark(_ws.cursor);
+        _temporaryMark = true;
+      }
+    } else if (_temporaryMark) {
+      _ws.clearMark();
+      _temporaryMark = false;
+    }
+  }
+
+  void _say(String message) => setState(() => _message = message);
+
+  void _save() {
+    if (_ws.tabPath(_ws.activeTab) == null) {
+      // Save as, with a file browser, comes with the rest of the commands.
+      _say(widget.tr('not-saved'));
+      return;
+    }
+    try {
+      _ws.save();
+      _say(widget.tr('saved'));
+    } on AuedFileException catch (e) {
+      _say(widget.tr('save-failed', {'error': e.message}));
+    }
+  }
+
+  // ------------------------------------------------------------ keys
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // While composing, keys belong to the input method.
+    if (_preedit.isNotEmpty) return KeyEventResult.ignored;
+
+    final keys = HardwareKeyboard.instance;
+    final ctrl = keys.isControlPressed || keys.isMetaPressed;
+    final shift = keys.isShiftPressed;
+    final key = event.logicalKey;
+
+    void move(Motion motion) {
+      _beforeMove(shift);
+      _ws.move(motion);
+      _moved();
+    }
+
+    void vertical(int rows) {
+      _beforeMove(shift);
+      _vertical(rows);
+      _moved(keepGoal: true);
+    }
+
+    final page = math.max(1, (_height / _rowHeight(_topLine)).floor() - 1);
+
+    if (ctrl && !keys.isAltPressed) {
+      switch (key) {
+        case LogicalKeyboardKey.arrowLeft:
+          move(Motion.wordLeft);
+        case LogicalKeyboardKey.arrowRight:
+          move(Motion.wordRight);
+        case LogicalKeyboardKey.home:
+          move(Motion.documentStart);
+        case LogicalKeyboardKey.end:
+          move(Motion.documentEnd);
+        case LogicalKeyboardKey.keyZ:
+          _ws.undo() ? _edited() : _say(widget.tr('nothing-to-undo'));
+        case LogicalKeyboardKey.keyY:
+          _ws.redo() ? _edited() : _say(widget.tr('nothing-to-redo'));
+        case LogicalKeyboardKey.keyS:
+          _save();
+        default:
+          return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+
+    switch (key) {
+      case LogicalKeyboardKey.arrowLeft:
+        move(Motion.left);
+      case LogicalKeyboardKey.arrowRight:
+        move(Motion.right);
+      case LogicalKeyboardKey.arrowUp:
+        vertical(-1);
+      case LogicalKeyboardKey.arrowDown:
+        vertical(1);
+      case LogicalKeyboardKey.pageUp:
+        _scrollBy(-page * _rowHeight(_topLine));
+        vertical(-page);
+      case LogicalKeyboardKey.pageDown:
+        _scrollBy(page * _rowHeight(_topLine));
+        vertical(page);
+      case LogicalKeyboardKey.home:
+        move(Motion.lineStart);
+      case LogicalKeyboardKey.end:
+        move(Motion.lineEnd);
+      case LogicalKeyboardKey.backspace:
+        _ws.deleteBackward();
+        _edited();
+      case LogicalKeyboardKey.delete:
+        _ws.deleteForward();
+        _edited();
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
+        _ws.insert('\n');
+        _edited();
+      case LogicalKeyboardKey.escape:
+        _beforeMove(false);
+        _moved();
+      // Tab inserts nothing, as in the console, and keeps the focus here.
+      case LogicalKeyboardKey.tab:
+        break;
+      default:
+        // Characters reach the document through the input method.
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  // ------------------------------------------------------------ pointer
+
+  /// Two presses on the same character this close together are a
+  /// double click, as in the console.
+  static const _doubleClick = Duration(milliseconds: 400);
+
+  /// Within this distance a finger is tapping, not scrolling.
+  static const _touchSlop = 8.0;
+
+  // The pointer that is down: a mouse or pen selects from `_anchor`; a
+  // finger scrolls once it moves past the slop, else it taps.
+  int? _pointer;
+  bool _touch = false;
+  Offset _downAt = Offset.zero;
+  bool _touchScrolling = false;
+  int? _anchor;
+  int? _lastClickPos;
+  Duration _lastClickTime = Duration.zero;
+
+  void _onPointerDown(PointerDownEvent e) {
+    if (_pointer != null) return;
+    _focus.requestFocus();
+    _pointer = e.pointer;
+    _touch = e.kind == PointerDeviceKind.touch;
+    _downAt = e.localPosition;
+    _touchScrolling = false;
+    if (_touch || e.buttons != kPrimaryButton) return;
+    // A mouse or pen acts at once: the cursor moves, and a drag from here
+    // selects.
+    _click(_positionAt(e.localPosition), e.timeStamp);
+  }
+
+  /// A click (mouse down, or a finger lifted without scrolling) at `pos`:
+  /// moves the cursor, or selects the word on a double click.
+  void _click(int pos, Duration time) {
+    final isDouble =
+        pos == _lastClickPos && time - _lastClickTime < _doubleClick;
+    _lastClickPos = pos;
+    _lastClickTime = time;
+    if (isDouble) {
+      final range = _ws.wordRangeAt(pos);
+      if (range != null) {
+        _ws.setMark(range.$1);
+        _ws.cursor = range.$2;
+        _temporaryMark = true;
+      }
+      _anchor = null;
+      _lastClickPos = null; // a third click starts over
+      _moved();
+      return;
+    }
+    _beforeMove(false);
+    _ws.cursor = pos;
+    _anchor = _touch ? null : pos;
+    _moved();
+  }
+
+  void _onPointerMove(PointerMoveEvent e) {
+    if (e.pointer != _pointer) return;
+    if (_touch) {
+      if (!_touchScrolling &&
+          (e.localPosition - _downAt).distance > _touchSlop) {
+        _touchScrolling = true;
+      }
+      if (_touchScrolling) setState(() => _scrollBy(-e.delta.dy));
+      return;
+    }
+    final anchor = _anchor;
+    if (anchor == null) return;
+    final pos = _positionAt(e.localPosition);
+    if (pos == _ws.cursor) return;
+    if (_ws.mark == null) {
+      _ws.setMark(anchor);
+      _temporaryMark = true;
+    }
+    // Dragging past the top or bottom scrolls, as the cursor stays in view.
+    _ws.cursor = pos;
+    _moved();
+  }
+
+  void _onPointerUp(PointerUpEvent e) {
+    if (e.pointer != _pointer) return;
+    if (_touch && !_touchScrolling) {
+      _click(_positionAt(e.localPosition), e.timeStamp);
+    }
+    _pointer = null;
+    _anchor = null;
+  }
+
+  void _onPointerCancel(PointerCancelEvent e) {
+    if (e.pointer != _pointer) return;
+    _pointer = null;
+    _anchor = null;
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      setState(() => _scrollBy(event.scrollDelta.dy));
+    }
+  }
+
+  // ------------------------------------------------------------ input method
+
+  void _openInput() {
+    if (_input?.attached ?? false) return;
+    _input = TextInput.attach(
+      this,
+      const TextInputConfiguration(
+        inputType: TextInputType.multiline,
+        inputAction: TextInputAction.newline,
+        enableDeltaModel: true,
+        autocorrect: false,
+        enableSuggestions: false,
+      ),
+    );
+    _ime = TextEditingValue.empty;
+    _input!.setEditingState(_ime);
+    _input!.show();
+  }
+
+  @override
+  TextEditingValue get currentTextEditingValue => _ime;
+
+  @override
+  void updateEditingValueWithDeltas(List<TextEditingDelta> deltas) {
+    var edited = false;
+    for (final delta in deltas) {
+      if (delta is TextEditingDeltaDeletion &&
+          delta.deletedRange.end > _ime.text.length) {
+        // Deleting text we didn't give the input method: it is in the
+        // document before the cursor (Backspace on a phone keyboard).
+        _ws.deleteBackward(delta.deletedRange.end - _ime.text.length);
+        edited = true;
+        continue;
+      }
+      try {
+        _ime = delta.apply(_ime);
+      } on Object {
+        // Out of step with the input method: start again from empty.
+        _ime = TextEditingValue.empty;
+      }
+    }
+    _commitIme(edited: edited);
+  }
+
+  /// Moves finished text from the input method into the document, and
+  /// keeps the text still being composed as the preedit.
+  void _commitIme({bool edited = false}) {
+    final text = _ime.text;
+    final composing = _ime.composing;
+    final String committed;
+    final String preedit;
+    if (composing.isValid && !composing.isCollapsed) {
+      committed =
+          text.substring(0, composing.start) + text.substring(composing.end);
+      preedit = composing.textInside(text);
+    } else {
+      committed = text;
+      preedit = '';
+    }
+    if (committed.isNotEmpty) {
+      _ws.insert(committed);
+      edited = true;
+      // Leave only the composing text with the input method.
+      _ime = TextEditingValue(
+        text: preedit,
+        selection: TextSelection.collapsed(offset: preedit.length),
+        composing: preedit.isEmpty
+            ? TextRange.empty
+            : TextRange(start: 0, end: preedit.length),
+      );
+      _input?.setEditingState(_ime);
+    }
+    if (preedit != _preedit) {
+      _preedit = preedit;
+      _preeditPainter?.dispose();
+      _preeditPainter = null;
+      edited = true;
+    }
+    if (edited) _edited();
+  }
+
+  @override
+  void updateEditingValue(TextEditingValue value) {
+    // Only used without the delta model, which this client asks for.
+    _ime = value;
+    _commitIme();
+  }
+
+  @override
+  void performAction(TextInputAction action) {
+    if (action == TextInputAction.newline && _preedit.isEmpty) {
+      _ws.insert('\n');
+      _edited();
+    }
+  }
+
+  @override
+  void connectionClosed() {
+    _input = null;
+    if (_preedit.isNotEmpty) {
+      _preedit = '';
+      _edited();
+    }
+  }
+
+  @override
+  AutofillScope? get currentAutofillScope => null;
+
+  @override
+  void performPrivateCommand(String action, Map<String, dynamic> data) {}
+
+  @override
+  void updateFloatingCursor(RawFloatingCursorPoint point) {}
+
+  @override
+  void showAutocorrectionPromptRect(int start, int end) {}
+
+  @override
+  void insertTextPlaceholder(Size size) {}
+
+  @override
+  void removeTextPlaceholder() {}
+
+  @override
+  void showToolbar() {}
+
+  @override
+  void didChangeInputControl(
+    TextInputControl? oldControl,
+    TextInputControl? newControl,
+  ) {}
+
+  @override
+  void performSelector(String selectorName) {}
+
+  @override
+  void insertContent(KeyboardInsertedContent content) {}
+
+  /// Tells the input method where the caret is, so its candidate window
+  /// opens next to it.
+  void _placeInputMethod() {
+    final input = _input;
+    final box = _areaKey.currentContext?.findRenderObject() as RenderBox?;
+    final caret = _caretRect;
+    if (input == null || !input.attached || box == null || !box.hasSize) {
+      return;
+    }
+    input.setEditableSizeAndTransform(box.size, box.getTransformTo(null));
+    if (caret != null) {
+      input.setCaretRect(caret);
+      input.setComposingRect(caret);
+    }
+  }
+
+  // ------------------------------------------------------------ build
+
+  @override
+  Widget build(BuildContext context) {
+    final path = _ws.tabPath(_ws.activeTab);
+    final name = path == null
+        ? widget.tr('status-untitled')
+        : path.split(RegExp(r'[/\\]')).last;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(child: _area()),
+        ColoredBox(
+          color: EditorStyle.bar,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Text(
+              _message ?? '$name${_ws.isDirty ? '*' : ''}',
+              key: const Key('status'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _area() => LayoutBuilder(
+    builder: (context, constraints) {
+      _measureGutter();
+      final width = math.max(constraints.maxWidth - _gutterWidth - 8, 1.0);
+      if (width != _textWidth) {
+        _textWidth = width;
+        _clearLayout();
+      }
+      _height = constraints.maxHeight;
+      final count = _ws.lineCount;
+      if (_topLine >= count) {
+        _topLine = count - 1;
+        _topOffset = 0;
+      }
+      if (_revealCursor) {
+        _revealCursor = false;
+        _ensureCursorVisible();
+      }
+      // Edits can leave the view scrolled past the end.
+      _scrollBy(0);
+      final visible = _visible();
+      final (line, col) = _ws.cursorLineCol;
+      _caretRect = null;
+      for (final v in visible) {
+        if (v.line == line) {
+          final caret = _caretIn(line, col);
+          _caretRect = Rect.fromLTWH(
+            _gutterWidth + caret.dx,
+            v.y + caret.dy,
+            2,
+            v.painter.preferredLineHeight,
+          );
+        }
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) => _placeInputMethod());
+      final mark = _ws.mark;
+      final cursor = _ws.cursor;
+      return Focus(
+        focusNode: _focus,
+        autofocus: widget.autofocus,
+        onKeyEvent: _onKey,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerSignal: _onPointerSignal,
+          onPointerDown: _onPointerDown,
+          onPointerMove: _onPointerMove,
+          onPointerUp: _onPointerUp,
+          onPointerCancel: _onPointerCancel,
+          child: CustomPaint(
+            key: _areaKey,
+            size: Size.infinite,
+            painter: _EditorPainter(
+              lines: visible,
+              gutterWidth: _gutterWidth,
+              selection: mark == null
+                  ? null
+                  : (math.min(mark, cursor), math.max(mark, cursor)),
+              caret: _focus.hasFocus ? _caretRect : null,
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _EditorPainter extends CustomPainter {
+  _EditorPainter({
+    required this.lines,
+    required this.gutterWidth,
+    required this.selection,
+    required this.caret,
+  });
+
+  final List<_Visible> lines;
+  final double gutterWidth;
+  final (int, int)? selection;
+  final Rect? caret;
+
+  static const _selectionColor = Color(0x553D7EFF);
+  static const _caretColor = Color(0xFF1E1E1E);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.clipRect(Offset.zero & size);
+    final selected = Paint()..color = _selectionColor;
+    for (final v in lines) {
+      final origin = Offset(gutterWidth, v.y);
+      final sel = selection;
+      if (sel != null) {
+        final length = v.text.runes.length;
+        final start = math.max(sel.$1, v.start) - v.start;
+        final end = math.min(sel.$2, v.start + length) - v.start;
+        if (start < end) {
+          final boxes = v.painter.getBoxesForSelection(
+            TextSelection(
+              baseOffset: charToUtf16(v.text, start),
+              extentOffset: charToUtf16(v.text, end),
+            ),
+          );
+          for (final box in boxes) {
+            canvas.drawRect(box.toRect().shift(origin), selected);
+          }
+        }
+      }
+      v.painter.paint(canvas, origin);
+      final number = TextPainter(
+        text: TextSpan(
+          text: '${v.line + 1}',
+          style: EditorStyle.body.copyWith(color: EditorStyle.gutterText),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      number.paint(canvas, Offset(gutterWidth - 12 - number.width, v.y));
+      number.dispose();
+    }
+    final c = caret;
+    if (c != null) canvas.drawRect(c, Paint()..color = _caretColor);
+  }
+
+  @override
+  bool shouldRepaint(_EditorPainter old) => true;
+}

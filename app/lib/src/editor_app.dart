@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'aued_ffi.dart';
+import 'editor_view.dart';
 
 /// Looks up a translated text: `tr('opened', {'file': name})`.
 typedef Translate = String Function(String key, [Map<String, String> args]);
@@ -40,13 +41,15 @@ class EditorStyle {
   );
 }
 
-/// The whole app for now: a title bar and the active tab's text.
+/// The whole app for now: the active tab's text, editable, and a status
+/// line.
 class EditorApp extends StatelessWidget {
   const EditorApp({
     super.key,
     required this.workspace,
     required this.tr,
     this.message,
+    this.autofocus = true,
   });
 
   final Workspace workspace;
@@ -54,84 +57,24 @@ class EditorApp extends StatelessWidget {
 
   /// A message for the status line, such as an error from opening a file.
   final String? message;
+  final bool autofocus;
 
   @override
-  Widget build(BuildContext context) {
-    final path = workspace.tabPath(workspace.activeTab);
-    final name = path == null
-        ? tr('status-untitled')
-        : path.split(RegExp(r'[/\\]')).last;
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: DefaultTextStyle(
-        style: EditorStyle.body,
-        child: ColoredBox(
-          color: EditorStyle.background,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: DocumentView(workspace: workspace)),
-              ColoredBox(
-                color: EditorStyle.bar,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  child: Text(
-                    message ?? '$name${workspace.isDirty ? '*' : ''}',
-                    key: const Key('status'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: message == null
-                        ? null
-                        : const TextStyle(color: EditorStyle.error),
-                  ),
-                ),
-              ),
-            ],
-          ),
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: DefaultTextStyle(
+      style: EditorStyle.body,
+      child: ColoredBox(
+        color: EditorStyle.background,
+        child: EditorView(
+          workspace: workspace,
+          tr: tr,
+          message: message,
+          autofocus: autofocus,
         ),
       ),
-    );
-  }
-}
-
-/// The active document's lines with line numbers. Only the lines on
-/// screen are read from the library.
-class DocumentView extends StatelessWidget {
-  const DocumentView({super.key, required this.workspace});
-
-  final Workspace workspace;
-
-  @override
-  Widget build(BuildContext context) {
-    final count = workspace.lineCount;
-    final gutterChars = '$count'.length;
-    return ListView.builder(
-      itemCount: count,
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      itemBuilder: (context, line) => Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(left: 8, right: 12),
-            child: Text(
-              '${line + 1}'.padLeft(gutterChars),
-              style: const TextStyle(color: EditorStyle.gutterText),
-            ),
-          ),
-          // Long lines wrap, as in the console.
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Text(workspace.lineText(line), softWrap: true),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+    ),
+  );
 }
 
 /// Shown when the Rust library can't be used. Not translated: the

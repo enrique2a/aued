@@ -5,8 +5,11 @@ The graphical interface of aued. The editing logic lives in Rust
 `dart:ffi` and the hand-written bindings in `lib/src/aued_ffi.dart`. Texts
 come from the same `i18n/*.ftl` files as the console, through the library.
 
-Work in progress: for now it shows a file with line numbers (no editing
-yet). Only Linux desktop is set up; Android comes later.
+Work in progress: it edits one file (typing, including Chinese through the
+system's input method; arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y,
+Ctrl+S for a file that has a name; click, drag and double-click; the wheel,
+and a finger drag scrolls). Tabs and the other commands come next. Only
+Linux desktop is set up; Android comes later.
 
 ## Run (Linux)
 
