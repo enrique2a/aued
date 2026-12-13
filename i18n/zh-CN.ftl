@@ -163,6 +163,7 @@ help-text-app =
     Ctrl+L          为此标签页开启或关闭只读
     F10 / Ctrl+H    本帮助
     F11             开启或关闭全屏；⋮ 菜单还可以最大化、放大、缩小窗口或使其适合屏幕
+    ⋮ 菜单          编辑面板：用手指移动、选择和编辑的按钮；键盘空间：通过远程桌面使用手机键盘时在底部留出空间
     鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页；右键单击（触摸屏上长按）显示撤销、剪切、复制、粘贴…
 context-undo = 撤销
 context-redo = 重做
@@ -188,6 +189,11 @@ recent-none = 还没有最近的文件。
 recent-missing = { $file } 已不存在，已从列表中移除。
 open-files-title = 打开的文件
 menu-edit-panel = 编辑面板
+menu-keyboard-space = 键盘空间…
+keyboard-space-title = 键盘空间
+keyboard-space-off = 关闭
+keyboard-space-percent = 窗口的 { $percent }%
+keyboard-space-band = 键盘空间 — 点击隐藏
 panel-move = 移动
 panel-select = 选择
 panel-edit = 编辑

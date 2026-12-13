@@ -163,6 +163,7 @@ help-text-app =
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
     F11             Full screen on or off; the ⋮ menu also maximizes, enlarges, shrinks or fits the window to the screen
+    ⋮ menu          Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
 context-undo = Undo
 context-redo = Redo
@@ -188,6 +189,11 @@ recent-none = No recent files yet.
 recent-missing = { $file } is no longer there; taken out of the list.
 open-files-title = Open files
 menu-edit-panel = Edit panel
+menu-keyboard-space = Keyboard space…
+keyboard-space-title = Keyboard space
+keyboard-space-off = Off
+keyboard-space-percent = { $percent }% of the window
+keyboard-space-band = Keyboard space — tap to hide
 panel-move = Move
 panel-select = Select
 panel-edit = Edit

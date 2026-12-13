@@ -132,6 +132,14 @@ class EditorViewState extends State<EditorView>
   Offset _panelInset = Offset.zero;
   static const _panelSetting = 'edit_panel';
 
+  // Keyboard space: a band at the bottom, a percentage of the window's
+  // height, for a phone's keyboard over remote desktop; saved. A tap on
+  // the band hides it until a size is chosen again.
+  late int _keyboardSpace = _savedKeyboardSpace();
+  bool _keyboardSpaceHidden = false;
+  static const _keyboardSpaceSetting = 'keyboard_space';
+  static const _keyboardSpaces = [0, 25, 33, 40, 50];
+
   // Open and Save as: the browser in place of the text.
   FileBrowser? _browser;
   final FocusNode _fieldFocus = FocusNode(debugLabel: 'browser field');
@@ -193,6 +201,8 @@ class EditorViewState extends State<EditorView>
     super.initState();
     _message = widget.message;
     _focus.addListener(_focusChanged);
+    _queryFocus.addListener(_typingChanged);
+    _replacementFocus.addListener(_typingChanged);
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
@@ -203,6 +213,8 @@ class EditorViewState extends State<EditorView>
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _focus.removeListener(_focusChanged);
+    _queryFocus.removeListener(_typingChanged);
+    _replacementFocus.removeListener(_typingChanged);
     _focus.dispose();
     _fieldFocus.dispose();
     _query.dispose();
@@ -215,6 +227,11 @@ class EditorViewState extends State<EditorView>
     _searchTimer?.cancel();
     _clearLayout();
     super.dispose();
+  }
+
+  /// The find fields' focus decides the keyboard space too.
+  void _typingChanged() {
+    if (_keyboardSpace > 0) setState(() {});
   }
 
   void _focusChanged() {
@@ -936,6 +953,93 @@ class EditorViewState extends State<EditorView>
       ),
     );
   }
+
+  // ------------------------------------------------------------ keyboard space
+
+  /// Phones make room for their own keyboard: always Off there.
+  int _savedKeyboardSpace() {
+    if (touchPlatform) return 0;
+    final value = int.tryParse(
+      widget.preferences?[_keyboardSpaceSetting] ?? '',
+    );
+    return _keyboardSpaces.contains(value) ? value! : 0;
+  }
+
+  /// The menu's Keyboard space: Off or a part of the window, saved.
+  Future<void> _chooseKeyboardSpace() async {
+    final tr = widget.tr;
+    final chosen = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        key: const Key('keyboard-space-dialog'),
+        title: Text(tr('keyboard-space-title')),
+        children: [
+          for (final percent in _keyboardSpaces)
+            SimpleDialogOption(
+              key: Key('keyboard-space-$percent'),
+              onPressed: () => Navigator.pop(context, percent),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 32,
+                    child: percent == _keyboardSpace
+                        ? const Icon(Icons.check, size: 20)
+                        : null,
+                  ),
+                  Text(
+                    percent == 0
+                        ? tr('keyboard-space-off')
+                        : tr('keyboard-space-percent', {'percent': '$percent'}),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (chosen != null) {
+      setState(() {
+        _keyboardSpace = chosen;
+        _keyboardSpaceHidden = false;
+      });
+      widget.preferences?[_keyboardSpaceSetting] = '$chosen';
+    }
+    _focusEditor();
+  }
+
+  /// The band's height in a window `height` tall: none unless it is on,
+  /// not hidden, and the text or the find bar is being typed in.
+  double _keyboardBand(double height) {
+    if (_keyboardSpace == 0 || _keyboardSpaceHidden || _browser != null) {
+      return 0;
+    }
+    final typing =
+        _focus.hasFocus || _queryFocus.hasFocus || _replacementFocus.hasFocus;
+    return typing ? height * _keyboardSpace / 100 : 0;
+  }
+
+  Widget _keyboardSpaceBand(double height, ColorScheme scheme) => Semantics(
+    button: true,
+    child: GestureDetector(
+      key: const Key('keyboard-space'),
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        setState(() => _keyboardSpaceHidden = true);
+        _focusEditor();
+      },
+      child: Container(
+        height: height,
+        color: scheme.surfaceContainerLowest,
+        alignment: Alignment.center,
+        child: Text(
+          widget.tr('keyboard-space-band'),
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: scheme.outline),
+        ),
+      ),
+    ),
+  );
 
   bool _blocked() {
     if (!_readOnly) return false;
@@ -2042,78 +2146,92 @@ class EditorViewState extends State<EditorView>
       canRequestFocus: false,
       skipTraversal: true,
       onKeyEvent: _onTabKey,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TabStrip(
-            tabs: [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
-            active: _ws.activeTab,
-            tr: widget.tr,
-            onSelect: _switchTab,
-            onClose: _closeTab,
-            onMove: _moveTab,
-            onNew: _newTab,
-            onList: _openFiles,
-            trailing: _menu(),
-          ),
-          Expanded(
-            child: browser == null
-                ? _area()
-                : BrowserPanel(
-                    key: ObjectKey(browser),
-                    browser: browser,
-                    tr: widget.tr,
-                    fieldFocus: _fieldFocus,
-                    onAction: _onBrowserAction,
-                    onCancel: _closeBrowser,
-                  ),
-          ),
-          if (_search != null && browser == null)
-            FindBar(
-              tr: widget.tr,
-              query: _query,
-              replacement: _replacement,
-              queryFocus: _queryFocus,
-              replacementFocus: _replacementFocus,
-              replace: _search!.replace,
-              counter: _counter(),
-              onQueryChanged: _queryChanged,
-              onNext: () => _step(1),
-              onPrevious: () => _step(-1),
-              onReplace: _replaceOne,
-              onReplaceAll: _replaceAll,
-              onClose: _closeFind,
-            ),
-          Material(
-            color: scheme.surfaceContainerHigh,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      _message ?? _statusText(name),
-                      key: const Key('status'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  ),
-                  // Phones have Help in the ⋮ menu, and need the width.
-                  if (!touchPlatform)
-                    Text(
-                      widget.tr('status-help-hint'),
-                      key: const Key('help-hint'),
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: scheme.outline),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, constraints) =>
+            _column(name, browser, scheme, constraints.maxHeight),
       ),
+    );
+  }
+
+  Widget _column(
+    String name,
+    FileBrowser? browser,
+    ColorScheme scheme,
+    double height,
+  ) {
+    final band = _keyboardBand(height);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TabStrip(
+          tabs: [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
+          active: _ws.activeTab,
+          tr: widget.tr,
+          onSelect: _switchTab,
+          onClose: _closeTab,
+          onMove: _moveTab,
+          onNew: _newTab,
+          onList: _openFiles,
+          trailing: _menu(),
+        ),
+        Expanded(
+          child: browser == null
+              ? _area()
+              : BrowserPanel(
+                  key: ObjectKey(browser),
+                  browser: browser,
+                  tr: widget.tr,
+                  fieldFocus: _fieldFocus,
+                  onAction: _onBrowserAction,
+                  onCancel: _closeBrowser,
+                ),
+        ),
+        if (_search != null && browser == null)
+          FindBar(
+            tr: widget.tr,
+            query: _query,
+            replacement: _replacement,
+            queryFocus: _queryFocus,
+            replacementFocus: _replacementFocus,
+            replace: _search!.replace,
+            counter: _counter(),
+            onQueryChanged: _queryChanged,
+            onNext: () => _step(1),
+            onPrevious: () => _step(-1),
+            onReplace: _replaceOne,
+            onReplaceAll: _replaceAll,
+            onClose: _closeFind,
+          ),
+        Material(
+          color: scheme.surfaceContainerHigh,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    _message ?? _statusText(name),
+                    key: const Key('status'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ),
+                // Phones have Help in the ⋮ menu, and need the width.
+                if (!touchPlatform)
+                  Text(
+                    widget.tr('status-help-hint'),
+                    key: const Key('help-hint'),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.outline),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (band > 0) _keyboardSpaceBand(band, scheme),
+      ],
     );
   }
 
@@ -2267,6 +2385,14 @@ class EditorViewState extends State<EditorView>
           checked: _panelShown,
           child: Text(tr('menu-edit-panel')),
         ),
+        // Phones make room for their own keyboard.
+        if (!touchPlatform)
+          item(
+            'menu-keyboard-space',
+            tr('menu-keyboard-space'),
+            '',
+            _chooseKeyboardSpace,
+          ),
         if (widget.window != null) ...[
           const PopupMenuDivider(),
           CheckedPopupMenuItem(

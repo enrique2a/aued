@@ -30,6 +30,12 @@ Work in progress. What works:
   the panel never takes the focus, so the keyboard stays up. Drag it by
   its handle. Edit panel in the ⋮ menu turns it on or off (saved as
   `edit_panel`); it starts on for phones and off for desktops.
+- Keyboard space… in the ⋮ menu (desktops only) leaves a band at the
+  bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
+  phone's on-screen keyboard over remote desktop, which the app can't
+  see. The text, status line and panel stay above it. It shows while
+  typing in the text or the find bar, a tap on it hides it until a size
+  is chosen again, and the size is saved as `keyboard_space`.
 - Editing: typing, including Chinese through the system's input method;
   arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y; click, drag and
   double-click; the wheel, and a finger drag scrolls.

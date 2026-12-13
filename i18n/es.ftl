@@ -164,6 +164,7 @@ help-text-app =
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
     F11             Pantalla completa sí o no; el menú ⋮ también maximiza, agranda, achica o ajusta la ventana a la pantalla
+    Menú ⋮          Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
 context-undo = Deshacer
 context-redo = Rehacer
@@ -189,6 +190,11 @@ recent-none = Todavía no hay archivos recientes.
 recent-missing = { $file } ya no existe; se quitó de la lista.
 open-files-title = Archivos abiertos
 menu-edit-panel = Panel de edición
+menu-keyboard-space = Espacio para el teclado…
+keyboard-space-title = Espacio para el teclado
+keyboard-space-off = No
+keyboard-space-percent = { $percent }% de la ventana
+keyboard-space-band = Espacio para el teclado — toca para ocultar
 panel-move = Mover
 panel-select = Seleccionar
 panel-edit = Editar
