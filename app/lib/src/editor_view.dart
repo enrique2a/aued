@@ -734,6 +734,39 @@ class EditorViewState extends State<EditorView>
     _moved();
   }
 
+  /// The line (0-based) that document position `pos` is on.
+  int _lineOf(int pos) {
+    var lo = 0;
+    var hi = _ws.lineCount - 1;
+    while (lo < hi) {
+      final mid = (lo + hi + 1) >> 1;
+      if (_ws.lineStart(mid) <= pos) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo;
+  }
+
+  /// The context menu's Copy line number: the cursor's line, as "1234",
+  /// or the lines a selection covers, as "1234-1240".
+  void _copyLineNumber() {
+    var first = _ws.cursorLineCol.$1;
+    var last = first;
+    final mark = _ws.mark;
+    if (_hasSelection) {
+      final cursor = _ws.cursor;
+      first = _lineOf(math.min(mark!, cursor));
+      // The last selected char's line: a selection ending just after a
+      // line break doesn't reach the next line.
+      last = _lineOf(math.max(mark, cursor) - 1);
+    }
+    final number = first == last ? '${first + 1}' : '${first + 1}-${last + 1}';
+    Clipboard.setData(ClipboardData(text: number));
+    _say(widget.tr('copied-line-number', {'number': number}));
+  }
+
   bool get _hasSelection {
     final mark = _ws.mark;
     return mark != null && mark != _ws.cursor;
@@ -787,6 +820,12 @@ class EditorViewState extends State<EditorView>
             clearMark: true,
           ),
           enabled: selected,
+        ),
+        _menuItem(
+          'context-copy-line-number',
+          tr('context-copy-line-number'),
+          '',
+          _copyLineNumber,
         ),
         _menuItem(
           'context-paste',

@@ -444,4 +444,48 @@ void main() {
       expect(ws.selectedText, 'uno dos');
     });
   });
+
+  testWidgets('Copy line number: the line right-clicked', (tester) async {
+    final s = await show(tester, 'uno\ndos\ntres\ncuatro');
+    for (final row in [0, 2]) {
+      final g = await tester.startGesture(
+        Offset(s.textLeft + 2, TabStrip.height + row * 21 + 10),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('context-copy-line-number')));
+      await tester.pumpAndSettle();
+      expect(clipboard, '${row + 1}');
+      expect(status(), 'Copied line number ${row + 1}');
+    }
+  });
+
+  testWidgets('Copy line number of a selected line and of lines', (
+    tester,
+  ) async {
+    final s = await show(tester, 'uno\ndos\ntres\ncuatro');
+    Future<void> menu(int col, String key) async {
+      final g = await tester.startGesture(
+        Offset(s.textLeft + col * 15 + 2, TabStrip.height + 10),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    await menu(1, 'context-select-line');
+    expect(ws.selectedText, 'uno\n');
+    await menu(1, 'context-copy-line-number');
+    expect(clipboard, '1', reason: 'the line break is still line 1');
+
+    await menu(1, 'context-select-all');
+    await menu(1, 'context-copy-line-number');
+    expect(clipboard, '1-4');
+    expect(status(), 'Copied line number 1-4');
+  });
 }

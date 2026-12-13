@@ -42,7 +42,9 @@ Work in progress. What works:
   F8 mark isn't a selection in this sense: it stays while editing.
 - Ctrl+X cuts the selection (or from the mark) and Ctrl+A selects all.
   A right-click, or a long press on a touch screen (which selects the
-  word under the finger first), shows Undo, Redo, Cut, Copy, Paste,
+  word under the finger first), shows Undo, Redo, Cut, Copy, Copy line
+  number (the cursor's, as `1234`, or a selection's lines, as
+  `1234-1240`), Paste,
   Select all, Select word and Select line (with its line break, so Cut
   takes the whole line out), greyed where they can't act, as in a
   locked tab.
