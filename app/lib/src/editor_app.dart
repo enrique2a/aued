@@ -20,20 +20,28 @@ String openErrorMessage(Translate tr, String path, AuedFileException e) {
 
 /// Opens the files named on the command line, each in a tab; a file that
 /// doesn't exist yet gets a tab and is created by the first save. The
-/// first one that opened is shown. Returns the message for the first that
-/// failed, if any.
-String? openFiles(Workspace ws, Translate tr, List<String> paths) {
+/// first one that opened is shown. `-r` or `--read-only` (anywhere) locks
+/// them, or the empty tab if no file is named, as in the console. Returns
+/// the message for the first file that failed, if any.
+String? openFiles(Workspace ws, Translate tr, List<String> args) {
+  final readOnly = args.any((a) => a == '-r' || a == '--read-only');
+  final paths = args.where((a) => a != '-r' && a != '--read-only');
   String? message;
   int? first;
   for (final path in paths) {
     try {
       final index = ws.openOrNew(path);
       first ??= ws.tabId(index);
+      if (readOnly) ws.setTabReadOnly(index, true);
     } on AuedFileException catch (e) {
       message ??= openErrorMessage(tr, path, e);
     }
   }
-  if (first != null) ws.switchTab(ws.tabIndexOf(first)!);
+  if (first != null) {
+    ws.switchTab(ws.tabIndexOf(first)!);
+  } else if (readOnly) {
+    ws.setTabReadOnly(ws.activeTab, true);
+  }
   return message;
 }
 

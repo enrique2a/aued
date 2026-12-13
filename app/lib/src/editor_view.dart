@@ -536,6 +536,61 @@ class EditorViewState extends State<EditorView>
     }
   }
 
+  // ------------------------------------------------------------ copy
+
+  bool get _readOnly => _ws.tabReadOnly(_ws.activeTab);
+
+  /// True, with a hint, if the active tab is locked against edits.
+  bool _blocked() {
+    if (!_readOnly) return false;
+    _say(widget.tr('read-only-hint'));
+    return true;
+  }
+
+  /// Ctrl+L: locks or unlocks the active tab.
+  void _toggleReadOnly() {
+    final locked = !_readOnly;
+    _ws.setTabReadOnly(_ws.activeTab, locked);
+    if (locked && _search != null) _search!.replace = false;
+    _say(widget.tr(locked ? 'read-only-on' : 'read-only-off'));
+  }
+
+  /// F8 / Ctrl+K: sets the mark at the cursor, or cancels it.
+  void _toggleMark() {
+    if (_temporaryMark) _ws.clearMark();
+    _temporaryMark = false;
+    _ws.toggleMark();
+    _moved();
+  }
+
+  /// Puts `text` on the clipboard and says `done`, or says `none` if
+  /// there was nothing to copy.
+  void _copy(String? text, String done, String none, {bool clearMark = false}) {
+    if (text == null) {
+      _say(widget.tr(none));
+      return;
+    }
+    Clipboard.setData(ClipboardData(text: text));
+    if (clearMark) {
+      _ws.clearMark();
+      _temporaryMark = false;
+    }
+    _moved();
+    _say(widget.tr(done));
+  }
+
+  /// Ctrl+V: the clipboard's text at the cursor, as one undo step.
+  Future<void> _paste() async {
+    if (_blocked()) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text;
+    if (!mounted || text == null || text.isEmpty || _blocked()) return;
+    _beforeMove(false);
+    // Line breaks as the document keeps them.
+    _ws.insert(text.replaceAll('\r\n', '\n').replaceAll('\r', '\n'));
+    _edited();
+  }
+
   // ------------------------------------------------------------ find
 
   /// Ctrl+F (find) and Ctrl+R (find and replace): opens the bar, or
@@ -616,6 +671,7 @@ class EditorViewState extends State<EditorView>
 
   /// Replaces the current match and goes on to the next one.
   void _replaceOne() {
+    if (_blocked()) return;
     final search = _search!;
     if (search.current < 0) {
       _say(widget.tr('replace-none'));
@@ -629,6 +685,7 @@ class EditorViewState extends State<EditorView>
   }
 
   void _replaceAll() {
+    if (_blocked()) return;
     final count = _ws.replaceAll(_query.text, _replacement.text);
     _edited();
     _say(
@@ -802,7 +859,8 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.keyF when _browser == null:
         _openFind(replace: false);
       case LogicalKeyboardKey.keyR when _browser == null:
-        _openFind(replace: true);
+        // A locked document can be searched but not changed.
+        if (!_blocked()) _openFind(replace: true);
       case LogicalKeyboardKey.keyG when _browser == null:
         _goToLine();
       default:
@@ -837,6 +895,28 @@ class EditorViewState extends State<EditorView>
 
     final page = math.max(1, (_height / _rowHeight(_topLine)).floor() - 1);
 
+    if (keys.isAltPressed && !ctrl) {
+      switch (key) {
+        case LogicalKeyboardKey.keyB:
+          move(Motion.wordLeft);
+        case LogicalKeyboardKey.keyF:
+          move(Motion.wordRight);
+        case LogicalKeyboardKey.keyM:
+          move(Motion.lineMiddle);
+        case LogicalKeyboardKey.keyW:
+          _copy(_ws.copyWord(), 'copied-word', 'no-word');
+        case LogicalKeyboardKey.keyL:
+          _copy(_ws.copyLine(0), 'copied-line', 'no-word');
+        case LogicalKeyboardKey.arrowUp:
+          _copy(_ws.copyLine(-1), 'copied-previous-line', 'no-previous-line');
+        case LogicalKeyboardKey.arrowDown:
+          _copy(_ws.copyLine(1), 'copied-next-line', 'no-next-line');
+        default:
+          return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+
     if (ctrl && !keys.isAltPressed) {
       switch (key) {
         case LogicalKeyboardKey.arrowLeft:
@@ -848,9 +928,19 @@ class EditorViewState extends State<EditorView>
         case LogicalKeyboardKey.end:
           move(Motion.documentEnd);
         case LogicalKeyboardKey.keyZ:
+          if (_blocked()) break;
           _ws.undo() ? _edited() : _say(widget.tr('nothing-to-undo'));
         case LogicalKeyboardKey.keyY:
+          if (_blocked()) break;
           _ws.redo() ? _edited() : _say(widget.tr('nothing-to-redo'));
+        case LogicalKeyboardKey.keyK:
+          _toggleMark();
+        case LogicalKeyboardKey.keyC:
+          _copy(_ws.selectedText, 'copied', 'nothing-marked', clearMark: true);
+        case LogicalKeyboardKey.keyV:
+          _paste();
+        case LogicalKeyboardKey.keyL:
+          _toggleReadOnly();
         case LogicalKeyboardKey.keyS when shift:
           _openSaveAs();
         case LogicalKeyboardKey.keyS:
@@ -881,15 +971,20 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.end:
         move(Motion.lineEnd);
       case LogicalKeyboardKey.backspace:
+        if (_blocked()) break;
         _ws.deleteBackward();
         _edited();
       case LogicalKeyboardKey.delete:
+        if (_blocked()) break;
         _ws.deleteForward();
         _edited();
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.numpadEnter:
+        if (_blocked()) break;
         _ws.insert('\n');
         _edited();
+      case LogicalKeyboardKey.f8:
+        _toggleMark();
       case LogicalKeyboardKey.escape:
         _beforeMove(false);
         _moved();
@@ -1028,6 +1123,14 @@ class EditorViewState extends State<EditorView>
 
   @override
   void updateEditingValueWithDeltas(List<TextEditingDelta> deltas) {
+    if (_readOnly) {
+      // Nothing typed reaches a locked document; the input method starts
+      // again from empty.
+      _ime = TextEditingValue.empty;
+      _input?.setEditingState(_ime);
+      _blocked();
+      return;
+    }
     var edited = false;
     for (final delta in deltas) {
       if (delta is TextEditingDeltaDeletion &&
@@ -1095,6 +1198,7 @@ class EditorViewState extends State<EditorView>
   @override
   void performAction(TextInputAction action) {
     if (action == TextInputAction.newline && _preedit.isEmpty) {
+      if (_blocked()) return;
       _ws.insert('\n');
       _edited();
     }
@@ -1250,7 +1354,11 @@ class EditorViewState extends State<EditorView>
           .tr(search.replace ? 'replace-hint' : 'find-hint')
           .replaceAll(RegExp(r'^\[|\]$'), '');
     }
-    return '$name${_ws.isDirty ? '*' : ''}';
+    final tag = _readOnly ? '${widget.tr('status-read-only-tag')} ' : '';
+    if (_ws.mark != null && !_temporaryMark) {
+      return '$tag$name${_ws.isDirty ? '*' : ''}  ${widget.tr('status-mark')}';
+    }
+    return '$tag$name${_ws.isDirty ? '*' : ''}';
   }
 
   TabInfo _tabInfo(int i) {
@@ -1260,6 +1368,7 @@ class EditorViewState extends State<EditorView>
       name: path == null ? widget.tr('status-untitled') : _shortName(path),
       path: path,
       dirty: _ws.tabIsDirty(i),
+      readOnly: _ws.tabReadOnly(i),
     );
   }
 

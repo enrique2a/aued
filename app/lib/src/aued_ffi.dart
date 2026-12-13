@@ -210,6 +210,16 @@ class AuedLib {
         Int64 Function(Pointer<_Workspace>, Size),
         int Function(Pointer<_Workspace>, int)
       >('aued_tab_id');
+  late final _tabReadOnly = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_tab_read_only');
+  late final _tabSetReadOnly = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Bool),
+        bool Function(Pointer<_Workspace>, int, bool)
+      >('aued_tab_set_read_only');
   late final _tabIndexOf = _lib
       .lookupFunction<
         Int64 Function(Pointer<_Workspace>, Int64),
@@ -609,6 +619,12 @@ class Workspace {
   /// The tab's permanent id: it follows the tab when tabs move and is
   /// never given to another tab.
   int tabId(int index) => _l._tabId(_ws, index);
+
+  /// Whether the tab is locked against edits (Ctrl+L, `--read-only`).
+  /// The library only remembers it: the app blocks the edits.
+  bool tabReadOnly(int index) => _l._tabReadOnly(_ws, index);
+  bool setTabReadOnly(int index, bool readOnly) =>
+      _l._tabSetReadOnly(_ws, index, readOnly);
 
   /// Where the tab with `id` is now, or null if it was closed.
   int? tabIndexOf(int id) {

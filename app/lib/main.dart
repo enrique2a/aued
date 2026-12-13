@@ -5,8 +5,9 @@ import 'package:flutter/widgets.dart';
 import 'src/aued_ffi.dart';
 import 'src/editor_app.dart';
 
-/// `aued [file...]`: opens each file in a tab (a missing one is created by
-/// the first save), or an empty untitled tab.
+/// `aued [-r|--read-only] [file...]`: opens each file in a tab (a missing
+/// one is created by the first save), or an empty untitled tab; `-r` locks
+/// them against edits.
 void main(List<String> args) {
   final AuedLib lib;
   try {

@@ -432,6 +432,23 @@ pub unsafe extern "C" fn aued_tab_id(ws: *mut Workspace, index: usize) -> i64 {
     with_ws(ws, -1, |ws| ws.id(index).map_or(-1, |id| id as i64))
 }
 
+/// Whether the tab is locked against edits (Ctrl+L, `--read-only`). The
+/// library only remembers it: the app blocks the edits.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_read_only(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.is_read_only(index))
+}
+
+/// Locks or unlocks a tab; false if there is no such tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_set_read_only(
+    ws: *mut Workspace,
+    index: usize,
+    read_only: bool,
+) -> bool {
+    with_ws(ws, false, |ws| ws.set_read_only(index, read_only))
+}
+
 /// Where the tab with `id` is now; -1 if it was closed.
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_index_of(ws: *mut Workspace, id: i64) -> i64 {
@@ -1286,6 +1303,11 @@ mod tests {
             assert_eq!(aued_tab_index_of(ws, id), 1);
             assert_eq!(aued_tab_id(ws, 9), -1);
             assert_eq!(aued_tab_index_of(ws, -5), -1);
+
+            assert!(!aued_tab_read_only(ws, 1));
+            assert!(aued_tab_set_read_only(ws, 1, true));
+            assert!(aued_tab_read_only(ws, 1) && !aued_tab_read_only(ws, 0));
+            assert!(!aued_tab_set_read_only(ws, 9, true));
             aued_workspace_free(ws);
         }
         let _ = fs::remove_dir_all(&dir);

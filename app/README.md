@@ -32,9 +32,17 @@ Work in progress. What works:
   Tab switches fields, Enter replaces and goes on, Ctrl+A replaces all as
   one undo step. Each tab keeps its own search.
 - Ctrl+G goes to a line.
+- F8 or Ctrl+K marks where a copy starts (or cancels the mark); Ctrl+C
+  copies from it, or a mouse or Shift selection, to the system clipboard.
+  Alt+W copies the current or next word, Alt+L the line, Alt+↑/↓ the
+  previous or next line; Ctrl+V pastes. Alt+M goes to the middle of the
+  line, Alt+B/F by words.
+- Ctrl+L locks the tab against edits (a lock on the tab, [READ-ONLY] in
+  the status line); moving, finding, copying and saving still work.
+  `-r` / `--read-only` on the command line locks the files it opens.
 
-The look is Material 3, light or dark as the system is set. Mark and copy,
-read-only, help and a menu come next. Only Linux desktop is set up; Android comes later.
+The look is Material 3, light or dark as the system is set. Help and a menu
+come next. Only Linux desktop is set up; Android comes later.
 
 ## Run (Linux)
 
@@ -42,6 +50,7 @@ read-only, help and a menu come next. Only Linux desktop is set up; Android come
 cd app
 flutter run -d linux                 # an empty untitled document
 flutter run -d linux -a a.txt -a b.txt # open files, each in a tab
+flutter run -d linux -a -r -a a.txt    # locked against edits
 ```
 
 The Linux build runs `cargo build -p aued-ffi` itself (debug or release,

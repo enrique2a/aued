@@ -14,16 +14,35 @@ use crate::buffer::Buffer;
 /// while tabs move and close.
 pub struct Workspace {
     buffers: Vec<Buffer>,
-    ids: Vec<u64>,
+    /// Alongside `buffers`, one per tab.
+    tabs: Vec<TabMeta>,
     next_id: u64,
     active: usize,
+}
+
+/// What the workspace keeps about a tab besides its document.
+#[derive(Clone, Copy)]
+struct TabMeta {
+    id: u64,
+    /// Locked against edits, as `--read-only` or Ctrl+L do. The
+    /// interface enforces it; the workspace only remembers it.
+    read_only: bool,
+}
+
+impl TabMeta {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            read_only: false,
+        }
+    }
 }
 
 impl Workspace {
     pub fn new() -> Self {
         Self {
             buffers: vec![Buffer::new()],
-            ids: vec![0],
+            tabs: vec![TabMeta::new(0)],
             next_id: 1,
             active: 0,
         }
@@ -60,10 +79,10 @@ impl Workspace {
         let current = &self.buffers[self.active];
         if current.path().is_none() && current.len_chars() == 0 && !current.is_dirty() {
             self.buffers[self.active] = buffer;
-            self.ids[self.active] = id;
+            self.tabs[self.active] = TabMeta::new(id);
         } else {
             self.buffers.push(buffer);
-            self.ids.push(id);
+            self.tabs.push(TabMeta::new(id));
             self.active = self.buffers.len() - 1;
         }
         self.active
@@ -77,12 +96,28 @@ impl Workspace {
 
     /// The permanent id of the tab at `index`.
     pub fn id(&self, index: usize) -> Option<u64> {
-        self.ids.get(index).copied()
+        self.tabs.get(index).map(|t| t.id)
     }
 
     /// Where the tab with `id` is now, if it is still open.
     pub fn index_of(&self, id: u64) -> Option<usize> {
-        self.ids.iter().position(|&i| i == id)
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// Whether the tab at `index` is locked against edits.
+    pub fn is_read_only(&self, index: usize) -> bool {
+        self.tabs.get(index).is_some_and(|t| t.read_only)
+    }
+
+    /// Locks or unlocks the tab at `index`; false if there is none.
+    pub fn set_read_only(&mut self, index: usize, read_only: bool) -> bool {
+        match self.tabs.get_mut(index) {
+            Some(tab) => {
+                tab.read_only = read_only;
+                true
+            }
+            None => false,
+        }
     }
 
     /// The tab already showing `path`, if any.
@@ -97,7 +132,7 @@ impl Workspace {
     pub fn new_tab(&mut self) -> usize {
         let id = self.fresh_id();
         self.buffers.push(Buffer::new());
-        self.ids.push(id);
+        self.tabs.push(TabMeta::new(id));
         self.active = self.buffers.len() - 1;
         self.active
     }
@@ -112,8 +147,8 @@ impl Workspace {
         }
         let buffer = self.buffers.remove(from);
         self.buffers.insert(to, buffer);
-        let id = self.ids.remove(from);
-        self.ids.insert(to, id);
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
         self.active = if self.active == from {
             to
         } else if from < self.active && self.active <= to {
@@ -133,11 +168,11 @@ impl Workspace {
             return;
         }
         self.buffers.remove(index);
-        self.ids.remove(index);
+        self.tabs.remove(index);
         if self.buffers.is_empty() {
             let id = self.fresh_id();
             self.buffers.push(Buffer::new());
-            self.ids.push(id);
+            self.tabs.push(TabMeta::new(id));
         }
         // Tabs after the closed one shift left, so the active document
         // keeps its index only if it was before it.
@@ -349,6 +384,30 @@ mod tests {
         assert_eq!(ws.len(), 1);
         let fresh = ws.id(0).unwrap();
         assert!(!ids.contains(&fresh) && fresh != new);
+    }
+
+    #[test]
+    fn read_only_belongs_to_its_tab() {
+        let mut ws = numbered(3);
+        assert!(!ws.is_read_only(0));
+        assert!(ws.set_read_only(1, true));
+        assert!(!ws.set_read_only(9, true));
+        assert!(!ws.is_read_only(9));
+
+        // It follows the tab when tabs move and close.
+        ws.move_tab(1, 2);
+        assert!(ws.is_read_only(2) && !ws.is_read_only(1));
+        ws.close(0);
+        assert!(ws.is_read_only(1));
+
+        // A file opened in place of an empty tab starts unlocked.
+        let path = temp_path("read_only.txt");
+        fs::write(&path, "x").unwrap();
+        let mut ws = Workspace::new();
+        ws.set_read_only(0, true);
+        assert_eq!(ws.open(&path).unwrap(), 0);
+        assert!(!ws.is_read_only(0));
+        let _ = fs::remove_file(&path);
     }
 
     /// A workspace of `n` untitled tabs, each holding its own number.
