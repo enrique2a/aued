@@ -491,6 +491,24 @@ impl Buffer {
             .map(|(start, end)| self.rope.slice(start..end).to_string())
     }
 
+    /// Selects the whole document: the mark at its start and the cursor
+    /// at its end.
+    pub fn select_all(&mut self) {
+        self.mark = Some(0);
+        self.move_to(self.rope.len_chars());
+    }
+
+    /// Deletes the text between the mark and the cursor as one undo step,
+    /// clears the mark and returns the text. `None`, changing nothing, if
+    /// no mark is set or nothing is between them.
+    pub fn cut(&mut self) -> Option<String> {
+        let (start, end) = self.selection_range().filter(|(s, e)| s < e)?;
+        let text = self.rope.slice(start..end).to_string();
+        self.replace_range(start, end, "");
+        self.mark = None;
+        Some(text)
+    }
+
     /// Moves to the start of the next word (Ctrl+Right), skipping the rest
     /// of the current word and any spaces, punctuation and line breaks
     /// after it. Goes to the end of the document if no word follows.
@@ -631,6 +649,16 @@ impl Buffer {
         self.push_edit(Edit::Batch(edits));
         self.group_open = false;
         ranges.len()
+    }
+
+    /// Whether there is an edit to undo.
+    pub fn can_undo(&self) -> bool {
+        !self.undo_stack.is_empty()
+    }
+
+    /// Whether there is an undone edit to redo.
+    pub fn can_redo(&self) -> bool {
+        !self.redo_stack.is_empty()
     }
 
     /// Reverts the last edit. Returns `false` if there was nothing to undo.
@@ -1026,6 +1054,29 @@ mod tests {
         assert!(buf.redo());
         assert_eq!(buf.text(), "té con leche");
         assert!(!buf.redo());
+    }
+
+    #[test]
+    fn select_all_and_cut() {
+        let mut buf = Buffer::new();
+        assert!(!buf.can_undo() && !buf.can_redo());
+        assert_eq!(buf.cut(), None, "no mark");
+        buf.insert("uno dos 你好");
+        assert!(buf.can_undo());
+        buf.set_mark(4);
+        buf.set_cursor(4);
+        assert_eq!(buf.cut(), None, "nothing between mark and cursor");
+        buf.set_cursor(8);
+        assert_eq!(buf.cut().as_deref(), Some("dos "));
+        assert_eq!(buf.text(), "uno 你好");
+        assert_eq!((buf.cursor(), buf.mark()), (4, None));
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "uno dos 你好", "one undo step");
+        assert!(buf.can_redo());
+        buf.select_all();
+        assert_eq!(buf.selection_range(), Some((0, 10)));
+        assert_eq!(buf.cut().as_deref(), Some("uno dos 你好"));
+        assert_eq!(buf.text(), "");
     }
 
     #[test]

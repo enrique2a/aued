@@ -827,6 +827,16 @@ pub unsafe extern "C" fn aued_doc_redo(ws: *mut Workspace) -> bool {
     with_doc(ws, false, |doc| doc.redo())
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_can_undo(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.can_undo())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_can_redo(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.can_redo())
+}
+
 // ---------------------------------------------------------------- mark and copy
 
 /// The mark's position, or -1 if there is no mark.
@@ -851,6 +861,20 @@ pub unsafe extern "C" fn aued_doc_clear_mark(ws: *mut Workspace) {
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_set_mark(ws: *mut Workspace, pos: usize) {
     with_doc(ws, (), |doc| doc.set_mark(pos))
+}
+
+/// Selects the whole document: the mark at its start, the cursor at its
+/// end.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_select_all(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.select_all())
+}
+
+/// Deletes the text between the mark and the cursor as one undo step and
+/// gives it in `out`. False (and nothing changed) if nothing is selected.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_cut(ws: *mut Workspace, out: *mut AuedStr) -> bool {
+    optional_str(ws, out, |doc| doc.cut())
 }
 
 /// The text between the mark and the cursor. False (and `out` untouched)
@@ -880,7 +904,7 @@ pub unsafe extern "C" fn aued_doc_copy_line(
 unsafe fn optional_str(
     ws: *mut Workspace,
     out: *mut AuedStr,
-    f: impl FnOnce(&Buffer) -> Option<String>,
+    f: impl FnOnce(&mut Buffer) -> Option<String>,
 ) -> bool {
     match with_doc(ws, None, |doc| f(doc)) {
         Some(text) => {
@@ -1299,6 +1323,29 @@ mod tests {
             }
             aued_doc_goto_line(ws, 1);
             assert_eq!(aued_doc_cursor(ws), 8);
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn select_all_cut_and_what_can_be_undone() {
+        unsafe {
+            let ws = aued_workspace_new();
+            assert!(!aued_doc_can_undo(ws) && !aued_doc_can_redo(ws));
+            insert(ws, "uno dos");
+            assert!(aued_doc_can_undo(ws));
+            let mut out = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            assert!(!aued_doc_cut(ws, &mut out), "nothing selected");
+            aued_doc_select_all(ws);
+            assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (0, 7));
+            assert!(aued_doc_cut(ws, &mut out));
+            assert_eq!(take(out), "uno dos");
+            assert_eq!(aued_doc_mark(ws), -1);
+            assert!(aued_doc_undo(ws));
+            assert!(aued_doc_can_redo(ws));
             aued_workspace_free(ws);
         }
     }

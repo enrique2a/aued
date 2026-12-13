@@ -156,13 +156,22 @@ help-text-app =
     F8 / Ctrl+K     Marcar inicio / quitar la marca
     Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor
     Ctrl+V          Pegar
+    Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
+    Ctrl+A          Seleccionar todo
     Alt+W           Copiar la palabra actual o la siguiente
     Alt+L           Copiar la línea actual
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
     F11             Pantalla completa sí o no; el menú ⋮ también maximiza, agranda, achica o ajusta la ventana a la pantalla
-    Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña
+    Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
+context-undo = Deshacer
+context-redo = Rehacer
+context-cut = Cortar
+context-copy = Copiar
+context-paste = Pegar
+context-select-all = Seleccionar todo
+cut-done = Cortado
 menu-new-tab = Pestaña nueva
 menu-open = Abrir…
 menu-open-recent = Abrir reciente…

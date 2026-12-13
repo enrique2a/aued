@@ -155,13 +155,22 @@ help-text-app =
     F8 / Ctrl+K     标记起点 / 取消标记
     Ctrl+C          复制从标记（或选中内容）到光标的文本
     Ctrl+V          粘贴
+    Ctrl+X          剪切所选内容（或从标记到光标）
+    Ctrl+A          全选
     Alt+W           复制当前或下一个词
     Alt+L           复制当前行
     Alt+↑ / ↓       复制上一行 / 下一行
     Ctrl+L          为此标签页开启或关闭只读
     F10 / Ctrl+H    本帮助
     F11             开启或关闭全屏；⋮ 菜单还可以最大化、放大、缩小窗口或使其适合屏幕
-    鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页
+    鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页；右键单击（触摸屏上长按）显示撤销、剪切、复制、粘贴…
+context-undo = 撤销
+context-redo = 重做
+context-cut = 剪切
+context-copy = 复制
+context-paste = 粘贴
+context-select-all = 全选
+cut-done = 已剪切
 menu-new-tab = 新建标签页
 menu-open = 打开…
 menu-open-recent = 打开最近的文件…

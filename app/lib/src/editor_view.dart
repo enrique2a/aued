@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
@@ -188,6 +189,7 @@ class EditorViewState extends State<EditorView>
     _replacementFocus.dispose();
     _browser?.dispose();
     _input?.close();
+    _longPress?.cancel();
     _clearLayout();
     super.dispose();
   }
@@ -649,6 +651,140 @@ class EditorViewState extends State<EditorView>
     _edited();
   }
 
+  void _undo() {
+    if (_blocked()) return;
+    _ws.undo() ? _edited() : _say(widget.tr('nothing-to-undo'));
+  }
+
+  void _redo() {
+    if (_blocked()) return;
+    _ws.redo() ? _edited() : _say(widget.tr('nothing-to-redo'));
+  }
+
+  /// Ctrl+X: the selection (or from the mark) to the clipboard, and out
+  /// of the document as one undo step.
+  void _cut() {
+    if (_blocked()) return;
+    final text = _ws.cut();
+    if (text == null) {
+      _say(widget.tr('nothing-marked'));
+      return;
+    }
+    Clipboard.setData(ClipboardData(text: text));
+    _temporaryMark = false;
+    _edited();
+    _say(widget.tr('cut-done'));
+  }
+
+  /// Ctrl+A: selects the whole document, as a drag would; moving the
+  /// cursor ends it.
+  void _selectAll() {
+    _ws.selectAll();
+    _temporaryMark = true;
+    _moved();
+  }
+
+  bool get _hasSelection {
+    final mark = _ws.mark;
+    return mark != null && mark != _ws.cursor;
+  }
+
+  /// The menu of a right-click or a long press, at `at` (global): undo,
+  /// redo, cut, copy, paste and select all, greyed when they can't act.
+  Future<void> _showContextMenu(Offset at) async {
+    final tr = widget.tr;
+    final editable = !_readOnly;
+    final selected = _hasSelection;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final action = await showMenu<void Function()>(
+      context: context,
+      position: RelativeRect.fromRect(
+        at & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        _menuItem(
+          'context-undo',
+          tr('context-undo'),
+          'Ctrl+Z',
+          _undo,
+          enabled: editable && _ws.canUndo,
+        ),
+        _menuItem(
+          'context-redo',
+          tr('context-redo'),
+          'Ctrl+Y',
+          _redo,
+          enabled: editable && _ws.canRedo,
+        ),
+        const PopupMenuDivider(),
+        _menuItem(
+          'context-cut',
+          tr('context-cut'),
+          'Ctrl+X',
+          _cut,
+          enabled: editable && selected,
+        ),
+        _menuItem(
+          'context-copy',
+          tr('context-copy'),
+          'Ctrl+C',
+          () => _copy(
+            _ws.selectedText,
+            'copied',
+            'nothing-marked',
+            clearMark: true,
+          ),
+          enabled: selected,
+        ),
+        _menuItem(
+          'context-paste',
+          tr('context-paste'),
+          'Ctrl+V',
+          _paste,
+          enabled: editable,
+        ),
+        const PopupMenuDivider(),
+        _menuItem(
+          'context-select-all',
+          tr('context-select-all'),
+          'Ctrl+A',
+          _selectAll,
+          enabled: _ws.lengthChars > 0,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    action?.call();
+    _focusEditor();
+  }
+
+  /// A menu entry: its label, and its keys at the right.
+  PopupMenuItem<void Function()> _menuItem(
+    String key,
+    String label,
+    String keys,
+    void Function() action, {
+    bool enabled = true,
+  }) => PopupMenuItem(
+    key: Key(key),
+    value: action,
+    enabled: enabled,
+    child: Row(
+      children: [
+        Expanded(child: Text(label)),
+        const SizedBox(width: 24),
+        Text(
+          keys,
+          style: TextStyle(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    ),
+  );
+
   // ------------------------------------------------------------ find
 
   /// Ctrl+F (find) and Ctrl+R (find and replace): opens the bar, or
@@ -1040,11 +1176,13 @@ class EditorViewState extends State<EditorView>
         case LogicalKeyboardKey.end:
           move(Motion.documentEnd);
         case LogicalKeyboardKey.keyZ:
-          if (_blocked()) break;
-          _ws.undo() ? _edited() : _say(widget.tr('nothing-to-undo'));
+          _undo();
         case LogicalKeyboardKey.keyY:
-          if (_blocked()) break;
-          _ws.redo() ? _edited() : _say(widget.tr('nothing-to-redo'));
+          _redo();
+        case LogicalKeyboardKey.keyX:
+          _cut();
+        case LogicalKeyboardKey.keyA:
+          _selectAll();
         case LogicalKeyboardKey.keyK:
           _toggleMark();
         case LogicalKeyboardKey.keyC:
@@ -1130,6 +1268,12 @@ class EditorViewState extends State<EditorView>
   int? _lastClickPos;
   Duration _lastClickTime = Duration.zero;
 
+  /// Waits for a finger held still: a long press.
+  Timer? _longPress;
+
+  /// The finger down now made a long press, so its lift isn't a tap.
+  bool _longPressed = false;
+
   void _onPointerDown(PointerDownEvent e) {
     if (_pointer != null) return;
     if (_focus.hasFocus) {
@@ -1145,7 +1289,18 @@ class EditorViewState extends State<EditorView>
     _touch = e.kind == PointerDeviceKind.touch;
     _downAt = e.localPosition;
     _touchScrolling = false;
-    if (_touch || e.buttons != kPrimaryButton) return;
+    _longPressed = false;
+    _longPress?.cancel();
+    if (_touch) {
+      final at = e.position;
+      _longPress = Timer(kLongPressTimeout, () => _onLongPress(at));
+      return;
+    }
+    if (e.buttons == kSecondaryMouseButton) {
+      _onRightClick(_positionAt(e.localPosition), e.position);
+      return;
+    }
+    if (e.buttons != kPrimaryButton) return;
     // A mouse or pen acts at once: the cursor moves, and a drag from here
     // selects.
     _click(_positionAt(e.localPosition), e.timeStamp);
@@ -1176,12 +1331,45 @@ class EditorViewState extends State<EditorView>
     _moved();
   }
 
+  /// A right-click: outside the selection it moves the cursor there
+  /// first; then the menu.
+  void _onRightClick(int pos, Offset at) {
+    final mark = _ws.mark;
+    final cursor = _ws.cursor;
+    final inside =
+        _hasSelection &&
+        pos >= math.min(mark!, cursor) &&
+        pos <= math.max(mark, cursor);
+    if (!inside) {
+      _beforeMove(false);
+      _ws.cursor = pos;
+      _moved();
+    }
+    _showContextMenu(at);
+  }
+
+  /// A finger held still: selects the word under it, then the menu.
+  void _onLongPress(Offset at) {
+    if (_pointer == null || _touchScrolling || !mounted) return;
+    _longPressed = true;
+    final range = _ws.wordRangeAt(_positionAt(_downAt));
+    if (range != null) {
+      _ws.setMark(range.$1);
+      _ws.cursor = range.$2;
+      _temporaryMark = true;
+      _moved();
+    }
+    _showContextMenu(at);
+  }
+
   void _onPointerMove(PointerMoveEvent e) {
     if (e.pointer != _pointer) return;
     if (_touch) {
       if (!_touchScrolling &&
+          !_longPressed &&
           (e.localPosition - _downAt).distance > _touchSlop) {
         _touchScrolling = true;
+        _longPress?.cancel();
       }
       if (_touchScrolling) setState(() => _scrollBy(-e.delta.dy));
       return;
@@ -1201,7 +1389,8 @@ class EditorViewState extends State<EditorView>
 
   void _onPointerUp(PointerUpEvent e) {
     if (e.pointer != _pointer) return;
-    if (_touch && !_touchScrolling) {
+    _longPress?.cancel();
+    if (_touch && !_touchScrolling && !_longPressed) {
       _click(_positionAt(e.localPosition), e.timeStamp);
     }
     _pointer = null;
@@ -1210,6 +1399,7 @@ class EditorViewState extends State<EditorView>
 
   void _onPointerCancel(PointerCancelEvent e) {
     if (e.pointer != _pointer) return;
+    _longPress?.cancel();
     _pointer = null;
     _anchor = null;
   }
@@ -1587,27 +1777,7 @@ class EditorViewState extends State<EditorView>
   /// The ⋮ menu, so the commands can be found without knowing the keys.
   Widget _menu() {
     final tr = widget.tr;
-    PopupMenuItem<void Function()> item(
-      String key,
-      String label,
-      String keys,
-      void Function() action,
-    ) => PopupMenuItem(
-      key: Key(key),
-      value: action,
-      child: Row(
-        children: [
-          Expanded(child: Text(label)),
-          const SizedBox(width: 24),
-          Text(
-            keys,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
+    final item = _menuItem;
 
     /// A text command: over the file browser, close it first.
     void Function() onText(void Function() action) => () {

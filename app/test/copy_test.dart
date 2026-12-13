@@ -4,6 +4,8 @@
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
+import 'package:aued/src/tab_strip.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -230,5 +232,112 @@ void main() {
     expect(ws.tabReadOnly(0), isTrue);
     openFiles(ws, tr, ['/tmp/aued-no-such-dir-x/b.txt']);
     expect(ws.tabReadOnly(1), isFalse);
+  });
+
+  bool enabled(WidgetTester tester, String key) => tester
+      .widget<PopupMenuItem<void Function()>>(find.byKey(Key(key)))
+      .enabled;
+
+  /// A point on the first line, just after the boundary before `col`.
+  Offset onText(WidgetTester tester, EditorViewState s, int col) =>
+      Offset(s.textLeft + col * 15 + 2, TabStrip.height + 10);
+
+  testWidgets('Ctrl+A selects all and Ctrl+X cuts it to the clipboard', (
+    tester,
+  ) async {
+    await show(tester, 'uno dos');
+    await press(tester, LogicalKeyboardKey.keyX, ctrl: true);
+    expect(status(), 'Nothing marked (press F8/Ctrl+K to mark)');
+    await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+    expect(ws.selectedText, 'uno dos');
+    await press(tester, LogicalKeyboardKey.keyX, ctrl: true);
+    expect(clipboard, 'uno dos');
+    expect(ws.text, '');
+    expect(status(), 'Cut');
+    await press(tester, LogicalKeyboardKey.keyZ, ctrl: true);
+    expect(ws.text, 'uno dos', reason: 'one undo step');
+  });
+
+  testWidgets('a right-click shows the menu, greyed where it can\'t act', (
+    tester,
+  ) async {
+    final s = await show(tester, 'uno dos');
+    final g = await tester.startGesture(
+      onText(tester, s, 1),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('context-cut')), findsOneWidget);
+    expect(ws.cursor, 1, reason: 'moved where clicked');
+    expect(enabled(tester, 'context-undo'), isTrue);
+    expect(enabled(tester, 'context-redo'), isFalse);
+    expect(enabled(tester, 'context-cut'), isFalse, reason: 'no selection');
+    expect(enabled(tester, 'context-copy'), isFalse);
+    expect(enabled(tester, 'context-paste'), isTrue);
+    await tester.tap(find.byKey(const Key('context-select-all')));
+    await tester.pumpAndSettle();
+    expect(ws.selectedText, 'uno dos');
+
+    // Inside the selection a right-click keeps it, so Cut acts on it.
+    final g2 = await tester.startGesture(
+      onText(tester, s, 2),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g2.up();
+    await tester.pumpAndSettle();
+    expect(enabled(tester, 'context-cut'), isTrue);
+    await tester.tap(find.byKey(const Key('context-cut')));
+    await tester.pumpAndSettle();
+    expect(ws.text, '');
+    expect(clipboard, 'uno dos');
+
+    await g.down(onText(tester, s, 0));
+    await g.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('context-paste')));
+    await tester.pumpAndSettle();
+    expect(ws.text, 'uno dos');
+  });
+
+  testWidgets('a long press selects the word and shows the menu', (
+    tester,
+  ) async {
+    final s = await show(tester, 'uno dos');
+    final g = await tester.startGesture(
+      onText(tester, s, 5),
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(ws.selectedText, 'dos');
+    expect(ws.cursor, 7, reason: 'the lift is not a tap');
+    expect(enabled(tester, 'context-copy'), isTrue);
+    await tester.tap(find.byKey(const Key('context-copy')));
+    await tester.pumpAndSettle();
+    expect(clipboard, 'dos');
+  });
+
+  testWidgets('in a locked tab the menu only copies and selects', (
+    tester,
+  ) async {
+    final s = await show(tester, 'uno dos');
+    ws.setTabReadOnly(0, true);
+    ws.selectAll();
+    final g = await tester.startGesture(
+      onText(tester, s, 1),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g.up();
+    await tester.pumpAndSettle();
+    for (final key in ['undo', 'redo', 'cut', 'paste']) {
+      expect(enabled(tester, 'context-$key'), isFalse, reason: key);
+    }
+    expect(enabled(tester, 'context-copy'), isTrue);
+    expect(enabled(tester, 'context-select-all'), isTrue);
   });
 }

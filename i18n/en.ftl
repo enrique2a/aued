@@ -155,13 +155,22 @@ help-text-app =
     F8 / Ctrl+K     Mark start / cancel mark
     Ctrl+C          Copy from the mark (or the selection) to the cursor
     Ctrl+V          Paste
+    Ctrl+X          Cut the selection (or from the mark to the cursor)
+    Ctrl+A          Select all
     Alt+W           Copy the current or next word
     Alt+L           Copy the current line
     Alt+↑ / ↓       Copy the previous / next line
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
     F11             Full screen on or off; the ⋮ menu also maximizes, enlarges, shrinks or fits the window to the screen
-    Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab
+    Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
+context-undo = Undo
+context-redo = Redo
+context-cut = Cut
+context-copy = Copy
+context-paste = Paste
+context-select-all = Select all
+cut-done = Cut
 menu-new-tab = New tab
 menu-open = Open…
 menu-open-recent = Open recent…

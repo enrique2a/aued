@@ -360,6 +360,8 @@ class AuedLib {
   late final _docDeleteForward = _voidAt('aued_doc_delete_forward');
   late final _docUndo = _bool('aued_doc_undo');
   late final _docRedo = _bool('aued_doc_redo');
+  late final _docCanUndo = _bool('aued_doc_can_undo');
+  late final _docCanRedo = _bool('aued_doc_can_redo');
 
   // ------------------------------------------------------------ mark, copy
 
@@ -370,6 +372,8 @@ class AuedLib {
       >('aued_doc_mark');
   late final _docToggleMark = _void('aued_doc_toggle_mark');
   late final _docClearMark = _void('aued_doc_clear_mark');
+  late final _docSelectAll = _void('aued_doc_select_all');
+  late final _docCut = _optStr('aued_doc_cut');
   late final _docSetMark = _voidAt('aued_doc_set_mark');
   late final _docSelectedText = _optStr('aued_doc_selected_text');
   late final _docCopyWord = _optStr('aued_doc_copy_word');
@@ -798,6 +802,8 @@ class Workspace {
   void deleteForward([int count = 1]) => _l._docDeleteForward(_ws, count);
   bool undo() => _l._docUndo(_ws);
   bool redo() => _l._docRedo(_ws);
+  bool get canUndo => _l._docCanUndo(_ws);
+  bool get canRedo => _l._docCanRedo(_ws);
 
   // ------------------------------------------------------------ mark, copy
 
@@ -809,6 +815,13 @@ class Workspace {
 
   void toggleMark() => _l._docToggleMark(_ws);
   void clearMark() => _l._docClearMark(_ws);
+
+  /// The mark at the start and the cursor at the end.
+  void selectAll() => _l._docSelectAll(_ws);
+
+  /// Deletes the text between the mark and the cursor as one undo step
+  /// and returns it; null if nothing is selected.
+  String? cut() => _optional((s) => _l._docCut(_ws, s));
   void setMark(int pos) => _l._docSetMark(_ws, pos);
 
   String? _optional(bool Function(Pointer<_Str>) f) =>
