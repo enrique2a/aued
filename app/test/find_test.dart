@@ -195,4 +195,32 @@ void main() {
     await press(tester, LogicalKeyboardKey.arrowUp);
     expect(ws.cursorLineCol.$1, 98);
   });
+
+  group('a big document', () {
+    // Over a million chars: searches wait for a pause in typing.
+    final big = List.generate(110000, (i) => 'line $i\n').join();
+
+    testWidgets('searches once typing pauses, or at once when its matches '
+        'are needed', (tester) async {
+      final s = await show(tester, big);
+      await press(tester, LogicalKeyboardKey.keyF, ctrl: true);
+      await tester.enterText(
+        find.byKey(const Key('find-field')),
+        'line 109999',
+      );
+      await tester.pump();
+      expect(text('find-counter'), '…');
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(text('find-counter'), '1/1');
+      expect(s.search!.$1.length, 1);
+
+      // Enter right after typing doesn't wait.
+      await tester.enterText(find.byKey(const Key('find-field')), 'line 5000');
+      await tester.pump();
+      expect(text('find-counter'), '…');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(text('find-counter'), isNot('…'));
+      expect(ws.lineText(ws.cursorLineCol.$1), startsWith('line 5000'));
+    });
+  });
 }

@@ -317,6 +317,23 @@ void main() {
     });
   });
 
+  testWidgets('scrolling a long document keeps only the lines near the '
+      'view laid out', (tester) async {
+    final s = await show(
+      tester,
+      List.generate(5000, (i) => 'line $i').join('\n'),
+    );
+    final mouse = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(mouse.hover(const Offset(300, 300)));
+    for (var i = 0; i < 60; i++) {
+      await tester.sendEventToBinding(mouse.scroll(const Offset(0, 80 * rowH)));
+      await tester.pump();
+    }
+    expect(s.topLine, greaterThan(4000));
+    expect(s.layoutCount, lessThanOrEqualTo(1000 + 100));
+    expect(s.visibleLines().first, s.topLine, reason: 'still drawn');
+  });
+
   group('view', () {
     testWidgets('the cursor stays in view', (tester) async {
       final s = await show(

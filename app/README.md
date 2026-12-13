@@ -85,6 +85,11 @@ flutter run -d linux -a a.txt -a b.txt # open files, each in a tab
 flutter run -d linux -a -r -a a.txt    # locked against edits
 ```
 
+`flutter run` makes a debug build, with the Rust library unoptimized:
+several times slower on big files (a search through a million lines
+takes seconds). To judge speed, use `flutter run --profile` (no hot
+reload) or `--release`.
+
 The Linux build runs `cargo build -p aued-ffi` itself (debug or release,
 matching the app) and puts `libaued_ffi.so` in the bundle's `lib/` folder.
 

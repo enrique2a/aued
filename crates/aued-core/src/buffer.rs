@@ -630,17 +630,78 @@ impl Buffer {
     /// Empty if `query` is empty or has no matches.
     pub fn find_all(&self, query: &str) -> Vec<(usize, usize)> {
         let needle: Vec<char> = query.chars().map(fold_char).collect();
-        if needle.is_empty() {
+        let len = needle.len();
+        if len == 0 || len > self.rope.len_chars() {
             return Vec::new();
         }
-        let haystack: Vec<char> = self.rope.chars().map(fold_char).collect();
-        if needle.len() > haystack.len() {
-            return Vec::new();
+        // Knuth-Morris-Pratt over the rope's chunks: one pass, no copy of
+        // the document. `back[i]` is the length of the longest proper
+        // prefix of `needle[..=i]` that is also a suffix of it.
+        let mut back = vec![0; len];
+        let mut k = 0;
+        for i in 1..len {
+            while k > 0 && needle[i] != needle[k] {
+                k = back[k - 1];
+            }
+            if needle[i] == needle[k] {
+                k += 1;
+            }
+            back[i] = k;
         }
-        (0..=haystack.len() - needle.len())
-            .filter(|&start| haystack[start..start + needle.len()] == needle[..])
-            .map(|start| (start, start + needle.len()))
-            .collect()
+        let mut matches = Vec::new();
+        let mut matched = 0;
+        let mut pos = 0;
+        let mut step = |c: char, pos: &mut usize, matched: &mut usize| {
+            while *matched > 0 && needle[*matched] != c {
+                *matched = back[*matched - 1];
+            }
+            if needle[*matched] == c {
+                *matched += 1;
+            }
+            *pos += 1;
+            if *matched == len {
+                matches.push((*pos - len, *pos));
+                // Go on from the overlap, so "aa" is found twice in "aaa".
+                *matched = back[len - 1];
+            }
+        };
+        // Bytes that fold to the needle's first char, for skipping ahead
+        // in plain ASCII text; none if that char isn't ASCII.
+        let first = needle[0];
+        let starts: &[u8] = if first.is_ascii() {
+            &[first as u8, first.to_ascii_uppercase() as u8]
+        } else {
+            &[]
+        };
+        for chunk in self.rope.chunks() {
+            if !chunk.is_ascii() {
+                for c in chunk.chars() {
+                    step(fold_char(c), &mut pos, &mut matched);
+                }
+                continue;
+            }
+            // Most text: one byte is one char, folded by lowercasing.
+            let bytes = chunk.as_bytes();
+            let mut i = 0;
+            while i < bytes.len() {
+                if matched == 0 {
+                    // Nothing under way: jump to where a match could start.
+                    let Some(skip) = bytes[i..].iter().position(|b| starts.contains(b)) else {
+                        pos += bytes.len() - i;
+                        break;
+                    };
+                    pos += skip;
+                    i += skip;
+                }
+                step(
+                    bytes[i].to_ascii_lowercase() as char,
+                    &mut pos,
+                    &mut matched,
+                );
+                i += 1;
+            }
+        }
+        matches
     }
 
     /// Replaces the chars in `start..end` with `replacement`, as a single
@@ -1069,6 +1130,44 @@ mod tests {
         assert_eq!(buf.find_all("你好"), vec![(15, 17)]);
         assert_eq!(buf.find_all("nope"), Vec::new());
         assert_eq!(buf.find_all(""), Vec::new());
+    }
+
+    #[test]
+    fn find_all_agrees_with_a_plain_search() {
+        // The old way: fold everything, then compare at every position.
+        fn plain(text: &str, query: &str) -> Vec<(usize, usize)> {
+            let hay: Vec<char> = text.chars().map(fold_char).collect();
+            let needle: Vec<char> = query.chars().map(fold_char).collect();
+            if needle.is_empty() || needle.len() > hay.len() {
+                return Vec::new();
+            }
+            (0..=hay.len() - needle.len())
+                .filter(|&s| hay[s..s + needle.len()] == needle[..])
+                .map(|s| (s, s + needle.len()))
+                .collect()
+        }
+        // Long enough for the rope to hold it in many chunks.
+        let mut text = String::new();
+        for i in 0..3000 {
+            text.push_str(["aab", "aaab", "Ába ", "你好你", "abab\n"][i % 5]);
+        }
+        let mut buf = Buffer::new();
+        buf.insert(&text);
+        for query in [
+            "a",
+            "aa",
+            "aab",
+            "abab",
+            "aba",
+            "ABA",
+            "你好",
+            "好你好",
+            "b\na",
+            "zz",
+        ] {
+            assert_eq!(buf.find_all(query), plain(&text, query), "{query}");
+        }
+        assert_eq!(buf.find_all(&text), vec![(0, text.chars().count())]);
     }
 
     #[test]

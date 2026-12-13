@@ -190,6 +190,7 @@ class EditorViewState extends State<EditorView>
     _browser?.dispose();
     _input?.close();
     _longPress?.cancel();
+    _searchTimer?.cancel();
     _clearLayout();
     super.dispose();
   }
@@ -264,6 +265,30 @@ class EditorViewState extends State<EditorView>
     return TextPainter(text: span, textDirection: TextDirection.ltr)
       ..layout(maxWidth: math.max(_textWidth, 1));
   }
+
+  /// How many laid-out lines to keep before trimming, and how far above
+  /// and below the top line they are kept then.
+  static const _keepLayouts = 1000;
+  static const _keepAround = 300;
+
+  /// Forgets the laid-out lines far from the view, so scrolling through a
+  /// long document doesn't keep every line it passed.
+  void _trimLayout() {
+    if (_painters.length <= _keepLayouts && _texts.length <= _keepLayouts) {
+      return;
+    }
+    bool far(int line) => (line - _topLine).abs() > _keepAround;
+    _painters.removeWhere((line, p) {
+      if (!far(line)) return false;
+      p.dispose();
+      return true;
+    });
+    _texts.removeWhere((line, _) => far(line));
+  }
+
+  /// How many lines are laid out now; for tests.
+  @visibleForTesting
+  int get layoutCount => _painters.length;
 
   /// The line's text as in the document.
   String _text(int line) => _texts[line] ??= _ws.lineText(line);
@@ -427,7 +452,12 @@ class EditorViewState extends State<EditorView>
 
   /// After an edit: the layout is stale and the status line may change.
   void _edited() {
-    _search?.refresh(_ws, _query.text);
+    if (_search != null) {
+      _searchLater(() {
+        _search!.refresh(_ws, _query.text);
+        setState(() {});
+      });
+    }
     _clearLayout();
     _goalX = null;
     _message = null;
@@ -857,13 +887,48 @@ class EditorViewState extends State<EditorView>
   }
 
   void _closeFind() {
+    _searchTimer?.cancel();
+    _pendingSearch = null;
     _search = null;
     setState(() {});
     _focus.requestFocus();
   }
 
-  /// After typing in the find field: the first match from the cursor.
-  void _queryChanged() {
+  /// From this many chars on, a search takes long enough (tens of
+  /// milliseconds and up) to wait for a pause in typing.
+  static const _bigDocument = 1000000;
+  static const _searchDelay = Duration(milliseconds: 150);
+  Timer? _searchTimer;
+  void Function()? _pendingSearch;
+
+  /// Runs `search` at once in a small document; in a big one, once
+  /// typing (in the document or the find field) pauses. Until then the
+  /// matches aren't shown, as they may be out of date.
+  void _searchLater(void Function() search) {
+    _searchTimer?.cancel();
+    if (_ws.lengthChars < _bigDocument) {
+      _pendingSearch = null;
+      search();
+      return;
+    }
+    _pendingSearch = search;
+    _searchTimer = Timer(_searchDelay, _flushSearch);
+    setState(() {});
+  }
+
+  /// Runs a waiting search now, before its matches are used.
+  void _flushSearch() {
+    _searchTimer?.cancel();
+    final search = _pendingSearch;
+    _pendingSearch = null;
+    if (search != null && mounted && _search != null) search();
+  }
+
+  /// After typing in the find field.
+  void _queryChanged() => _searchLater(_findQuery);
+
+  /// The first match of the find field's text from the cursor.
+  void _findQuery() {
     final search = _search!;
     search.current = -1;
     search.refresh(_ws, _query.text);
@@ -887,6 +952,7 @@ class EditorViewState extends State<EditorView>
   }
 
   void _step(int delta) {
+    _flushSearch();
     final search = _search!;
     final n = search.matches.length;
     if (n == 0) {
@@ -900,6 +966,7 @@ class EditorViewState extends State<EditorView>
   /// Replaces the current match and goes on to the next one.
   void _replaceOne() {
     if (_blocked()) return;
+    _flushSearch();
     final search = _search!;
     if (search.current < 0) {
       _say(widget.tr('replace-none'));
@@ -908,6 +975,7 @@ class EditorViewState extends State<EditorView>
     final (start, end) = search.matches[search.current];
     _ws.replaceRange(start, end, _replacement.text);
     _edited();
+    _flushSearch();
     // The next match now has the replaced one's index.
     _showMatch();
   }
@@ -926,6 +994,7 @@ class EditorViewState extends State<EditorView>
   String _counter() {
     final search = _search!;
     if (_query.text.isEmpty) return '';
+    if (_pendingSearch != null) return '…';
     if (search.matches.isEmpty) return widget.tr('find-no-matches');
     return '${search.current + 1}/${search.matches.length}';
   }
@@ -1921,6 +1990,7 @@ class EditorViewState extends State<EditorView>
       }
       // Edits can leave the view scrolled past the end.
       _scrollBy(0);
+      _trimLayout();
       final visible = _visible();
       final (line, col) = _ws.cursorLineCol;
       _caretRect = null;
@@ -1961,7 +2031,9 @@ class EditorViewState extends State<EditorView>
               caret: _focus.hasFocus ? _caretRect : null,
               colors: _colors,
               textStyle: _style,
-              matches: _search?.matches ?? const [],
+              matches: _pendingSearch == null
+                  ? _search?.matches ?? const []
+                  : const [],
               current: _search?.current ?? -1,
             ),
           ),
