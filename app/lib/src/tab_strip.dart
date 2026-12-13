@@ -98,12 +98,14 @@ class _TabStripState extends State<TabStrip> {
     }
     final viewport = RenderAbstractViewport.of(box);
     // The offsets that put the tab at the start and at the end of the
-    // view; anything between them shows it whole.
+    // view; anything between them shows it whole. A tab wider than the
+    // view (as in a first frame with no width yet) shows its start.
     final atStart = viewport.getOffsetToReveal(box, 0).offset;
     final atEnd = viewport.getOffsetToReveal(box, 1).offset;
-    final target = position.pixels
-        .clamp(atEnd, atStart)
-        .clamp(0.0, position.maxScrollExtent);
+    final shown = atEnd <= atStart
+        ? position.pixels.clamp(atEnd, atStart)
+        : atStart;
+    final target = shown.clamp(0.0, position.maxScrollExtent);
     if ((target - position.pixels).abs() > 0.5) {
       _scroll.animateTo(
         target,
