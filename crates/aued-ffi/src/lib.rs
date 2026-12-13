@@ -870,6 +870,18 @@ pub unsafe extern "C" fn aued_doc_select_all(ws: *mut Workspace) {
     with_doc(ws, (), |doc| doc.select_all())
 }
 
+/// Selects the word at the cursor. False on spaces or punctuation.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_select_word(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.select_word())
+}
+
+/// Selects the cursor's line with its line break. False if it is empty.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_select_line(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.select_line())
+}
+
 /// Deletes the text between the mark and the cursor as one undo step and
 /// gives it in `out`. False (and nothing changed) if nothing is selected.
 #[no_mangle]
@@ -1346,6 +1358,16 @@ mod tests {
             assert_eq!(aued_doc_mark(ws), -1);
             assert!(aued_doc_undo(ws));
             assert!(aued_doc_can_redo(ws));
+
+            aued_doc_set_cursor(ws, 5);
+            assert!(aued_doc_select_word(ws));
+            assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (4, 7));
+            assert!(aued_doc_select_line(ws));
+            assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (0, 7));
+            aued_doc_clear_mark(ws);
+            aued_doc_set_cursor(ws, 0);
+            aued_doc_delete_forward(ws, 3);
+            assert!(!aued_doc_select_word(ws), "on a space");
             aued_workspace_free(ws);
         }
     }

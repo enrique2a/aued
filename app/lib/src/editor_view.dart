@@ -684,6 +684,14 @@ class EditorViewState extends State<EditorView>
     _moved();
   }
 
+  /// The context menu's Select word and Select line: a selection like a
+  /// drag's, which moving ends.
+  void _selectWith(bool Function() select) {
+    if (!select()) return;
+    _temporaryMark = true;
+    _moved();
+  }
+
   bool get _hasSelection {
     final mark = _ws.mark;
     return mark != null && mark != _ws.cursor;
@@ -751,6 +759,20 @@ class EditorViewState extends State<EditorView>
           tr('context-select-all'),
           'Ctrl+A',
           _selectAll,
+          enabled: _ws.lengthChars > 0,
+        ),
+        _menuItem(
+          'context-select-word',
+          tr('context-select-word'),
+          '',
+          () => _selectWith(_ws.selectWord),
+          enabled: _ws.wordRangeAt(_ws.cursor) != null,
+        ),
+        _menuItem(
+          'context-select-line',
+          tr('context-select-line'),
+          '',
+          () => _selectWith(_ws.selectLine),
           enabled: _ws.lengthChars > 0,
         ),
       ],

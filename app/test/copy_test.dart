@@ -340,4 +340,27 @@ void main() {
     expect(enabled(tester, 'context-copy'), isTrue);
     expect(enabled(tester, 'context-select-all'), isTrue);
   });
+
+  testWidgets('the menu selects the word or the line clicked', (tester) async {
+    final s = await show(tester, 'uno dos\ntres');
+    Future<void> menuAt(int col, String key) async {
+      final g = await tester.startGesture(
+        onText(tester, s, col),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    await menuAt(5, 'context-select-word');
+    expect(ws.selectedText, 'dos');
+    await menuAt(5, 'context-select-line');
+    expect(ws.selectedText, 'uno dos\n');
+    await press(tester, LogicalKeyboardKey.keyX, ctrl: true);
+    expect(ws.text, 'tres');
+    expect(clipboard, 'uno dos\n');
+  });
 }

@@ -39,8 +39,10 @@ Work in progress. What works:
   line, Alt+B/F by words.
 - Ctrl+X cuts the selection (or from the mark) and Ctrl+A selects all.
   A right-click, or a long press on a touch screen (which selects the
-  word under the finger first), shows Undo, Redo, Cut, Copy, Paste and
-  Select all, greyed where they can't act, as in a locked tab.
+  word under the finger first), shows Undo, Redo, Cut, Copy, Paste,
+  Select all, Select word and Select line (with its line break, so Cut
+  takes the whole line out), greyed where they can't act, as in a
+  locked tab.
 - Ctrl+L locks the tab against edits (a lock on the tab, [READ-ONLY] in
   the status line); moving, finding, copying and saving still work.
   `-r` / `--read-only` on the command line locks the files it opens.

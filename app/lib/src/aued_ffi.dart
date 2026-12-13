@@ -373,6 +373,8 @@ class AuedLib {
   late final _docToggleMark = _void('aued_doc_toggle_mark');
   late final _docClearMark = _void('aued_doc_clear_mark');
   late final _docSelectAll = _void('aued_doc_select_all');
+  late final _docSelectWord = _bool('aued_doc_select_word');
+  late final _docSelectLine = _bool('aued_doc_select_line');
   late final _docCut = _optStr('aued_doc_cut');
   late final _docSetMark = _voidAt('aued_doc_set_mark');
   late final _docSelectedText = _optStr('aued_doc_selected_text');
@@ -818,6 +820,12 @@ class Workspace {
 
   /// The mark at the start and the cursor at the end.
   void selectAll() => _l._docSelectAll(_ws);
+
+  /// Selects the word at the cursor; false on spaces or punctuation.
+  bool selectWord() => _l._docSelectWord(_ws);
+
+  /// Selects the cursor's line with its line break; false if it is empty.
+  bool selectLine() => _l._docSelectLine(_ws);
 
   /// Deletes the text between the mark and the cursor as one undo step
   /// and returns it; null if nothing is selected.

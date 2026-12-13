@@ -498,6 +498,37 @@ impl Buffer {
         self.move_to(self.rope.len_chars());
     }
 
+    /// Selects the word at the cursor (as [`Buffer::word_range_at`]): the
+    /// mark at its start and the cursor at its end. False, changing
+    /// nothing, on spaces or punctuation.
+    pub fn select_word(&mut self) -> bool {
+        let Some((start, end)) = self.word_range_at(self.cursor) else {
+            return false;
+        };
+        self.mark = Some(start);
+        self.move_to(end);
+        true
+    }
+
+    /// Selects the cursor's line with its line break, so cutting it takes
+    /// the whole line out (the last line has none). False, changing
+    /// nothing, if the line is empty and has no break.
+    pub fn select_line(&mut self) -> bool {
+        let (line, _) = self.cursor_line_col();
+        let start = self.rope.line_to_char(line);
+        let end = if line + 1 < self.rope.len_lines() {
+            self.rope.line_to_char(line + 1)
+        } else {
+            self.rope.len_chars()
+        };
+        if start == end {
+            return false;
+        }
+        self.mark = Some(start);
+        self.move_to(end);
+        true
+    }
+
     /// Deletes the text between the mark and the cursor as one undo step,
     /// clears the mark and returns the text. `None`, changing nothing, if
     /// no mark is set or nothing is between them.
@@ -1077,6 +1108,34 @@ mod tests {
         assert_eq!(buf.selection_range(), Some((0, 10)));
         assert_eq!(buf.cut().as_deref(), Some("uno dos 你好"));
         assert_eq!(buf.text(), "");
+    }
+
+    #[test]
+    fn select_word_and_line() {
+        let mut buf = Buffer::new();
+        assert!(!buf.select_word() && !buf.select_line(), "empty");
+        buf.insert("uno dos\ntres, 你好\n");
+        buf.set_cursor(5);
+        assert!(buf.select_word());
+        assert_eq!(buf.selected_text().as_deref(), Some("dos"));
+        assert_eq!(buf.cursor(), 7);
+        assert!(buf.select_line());
+        assert_eq!(buf.selected_text().as_deref(), Some("uno dos\n"));
+        assert_eq!(buf.cursor(), 8, "at the start of the next line");
+        buf.clear_mark();
+        buf.set_cursor(13);
+        assert!(!buf.select_word(), "on the space after the comma");
+        assert_eq!(buf.mark(), None);
+        buf.set_cursor(14);
+        assert!(buf.select_word());
+        assert_eq!(buf.selected_text().as_deref(), Some("你好"));
+        assert!(buf.select_line());
+        assert_eq!(buf.cut().as_deref(), Some("tres, 你好\n"));
+        assert_eq!(buf.text(), "uno dos\n");
+        assert!(!buf.select_line(), "the empty last line");
+        buf.insert("fin");
+        assert!(buf.select_line());
+        assert_eq!(buf.selected_text().as_deref(), Some("fin"), "no break");
     }
 
     #[test]
