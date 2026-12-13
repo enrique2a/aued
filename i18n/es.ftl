@@ -145,6 +145,7 @@ help-text-app =
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
     Ctrl+Y          Rehacer
     Ctrl+G          Ir a la línea
+    Ctrl+= / Ctrl+-  Agrandar / achicar el texto (Ctrl+0: vuelve al 100%; también Ctrl+rueda)
     Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
     Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza y avanza, Ctrl+A reemplaza todo)
     Flechas         Mover el cursor (↑/↓ mantienen la columna)
@@ -195,6 +196,10 @@ menu-close-tab = Cerrar pestaña
 recent-none = Todavía no hay archivos recientes.
 recent-missing = { $file } ya no existe; se quitó de la lista.
 open-files-title = Archivos abiertos
+menu-zoom-in = Acercar
+menu-zoom-out = Alejar
+menu-zoom-reset = Restablecer zoom ({ $percent }%)
+zoom-level = Zoom { $percent }%
 menu-edit-panel = Panel de edición
 menu-keyboard-space = Espacio para el teclado…
 keyboard-space-title = Espacio para el teclado

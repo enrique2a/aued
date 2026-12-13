@@ -127,6 +127,20 @@ class EditorViewState extends State<EditorView>
 
   String? _message;
 
+  /// The text's size, in percent of [EditorStyle.body]'s: one of
+  /// [zoomSteps], saved.
+  late int _zoom = _savedZoom();
+  static const _zoomSetting = 'zoom';
+
+  /// The sizes Zoom in and Zoom out step through, as a browser's.
+  static const zoomSteps = [
+    50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, //
+  ];
+
+  /// The zoom, for tests.
+  @visibleForTesting
+  int get zoom => _zoom;
+
   /// File ▸ Open recent: read when the File menu opens.
   late List<String> _recentFiles = widget.recent?.list() ?? const [];
 
@@ -284,7 +298,7 @@ class EditorViewState extends State<EditorView>
   /// Takes the theme's colors; a change (light to dark) lays the lines
   /// out again.
   void _useColors(ColorScheme scheme) {
-    final style = EditorStyle.body.copyWith(color: scheme.onSurface);
+    final style = _zoomed.copyWith(color: scheme.onSurface);
     if (style != _style) {
       _style = style;
       _clearLayout();
@@ -381,7 +395,7 @@ class EditorViewState extends State<EditorView>
   void _measureGutter() {
     final digits = '${_ws.lineCount}'.length;
     final p = TextPainter(
-      text: TextSpan(text: '0' * digits, style: EditorStyle.body),
+      text: TextSpan(text: '0' * digits, style: _zoomed),
       textDirection: TextDirection.ltr,
     )..layout();
     _gutterWidth = 8 + p.width + 12;
@@ -1084,6 +1098,36 @@ class EditorViewState extends State<EditorView>
     ),
   );
 
+  // ------------------------------------------------------------ zoom
+
+  /// The text style at the zoom.
+  TextStyle get _zoomed => EditorStyle.body.copyWith(
+    fontSize: EditorStyle.body.fontSize! * _zoom / 100,
+  );
+
+  int _savedZoom() {
+    final value = int.tryParse(widget.preferences?[_zoomSetting] ?? '');
+    return zoomSteps.contains(value) ? value! : 100;
+  }
+
+  /// Zoom in (1), out (-1), or back to 100% (0), saved. The top line
+  /// stays at the top; a cursor that was in view stays in view.
+  void _zoomBy(int step) {
+    final at = zoomSteps.indexOf(_zoom);
+    final next = step == 0
+        ? 100
+        : zoomSteps[(at + step).clamp(0, zoomSteps.length - 1)];
+    if (next != _zoom) {
+      final cursorShown = _caretRect != null;
+      // The same part of the top line stays at the top.
+      _topOffset = _topOffset * next / _zoom;
+      _zoom = next;
+      _revealCursor = cursorShown;
+      widget.preferences?[_zoomSetting] = '$next';
+    }
+    _say(widget.tr('zoom-level', {'percent': '$_zoom'}));
+  }
+
   bool _blocked() {
     if (!_readOnly) return false;
     _say(widget.tr('read-only-hint'));
@@ -1683,6 +1727,14 @@ class EditorViewState extends State<EditorView>
         _showHelp();
       case LogicalKeyboardKey.keyQ:
         _quit();
+      case LogicalKeyboardKey.equal ||
+          LogicalKeyboardKey.add ||
+          LogicalKeyboardKey.numpadAdd:
+        _zoomBy(1);
+      case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
+        _zoomBy(-1);
+      case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
+        _zoomBy(0);
       default:
         return KeyEventResult.ignored;
     }
@@ -1960,9 +2012,15 @@ class EditorViewState extends State<EditorView>
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
-    if (event is PointerScrollEvent) {
-      setState(() => _scrollBy(event.scrollDelta.dy));
+    if (event is! PointerScrollEvent) return;
+    final keys = HardwareKeyboard.instance;
+    // Ctrl+wheel zooms: up in, down out, a step a notch.
+    if (keys.isControlPressed || keys.isMetaPressed) {
+      final dy = event.scrollDelta.dy;
+      if (dy != 0) _zoomBy(dy < 0 ? 1 : -1);
+      return;
     }
+    setState(() => _scrollBy(event.scrollDelta.dy));
   }
 
   // ------------------------------------------------------------ input method
@@ -2545,6 +2603,23 @@ class EditorViewState extends State<EditorView>
         ),
       ]),
       MenuGroup('menu-group-view', tr('menu-group-view'), [
+        item(
+          'menu-zoom-in',
+          _zoom < zoomSteps.last ? () => _zoomBy(1) : null,
+          keys: ctrl(LogicalKeyboardKey.equal, control: true),
+        ),
+        item(
+          'menu-zoom-out',
+          _zoom > zoomSteps.first ? () => _zoomBy(-1) : null,
+          keys: ctrl(LogicalKeyboardKey.minus, control: true),
+        ),
+        item(
+          'menu-zoom-reset',
+          () => _zoomBy(0),
+          label: tr('menu-zoom-reset', {'percent': '$_zoom'}),
+          keys: ctrl(LogicalKeyboardKey.digit0, control: true),
+        ),
+        const MenuLine(),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         // Phones make room for their own keyboard.
         if (!touchPlatform)
