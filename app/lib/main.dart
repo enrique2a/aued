@@ -29,5 +29,5 @@ void main(List<String> args) {
       message = openErrorMessage(tr, args.first, e);
     }
   }
-  runApp(EditorApp(workspace: workspace, tr: tr, message: message));
+  runApp(EditorApp(workspace: workspace, tr: tr, lang: lang, message: message));
 }

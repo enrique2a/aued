@@ -2,8 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
 import 'editor_app.dart' show EditorStyle, Translate;
@@ -79,12 +80,9 @@ class EditorViewState extends State<EditorView>
 
   String? _message;
 
-  // Save as: the browser in place of the text, and the file waiting for
-  // "overwrite?" while the question is up.
+  // Save as: the browser in place of the text.
   FileBrowser? _saveBrowser;
   final FocusNode _fieldFocus = FocusNode(debugLabel: 'browser field');
-  final FocusNode _questionFocus = FocusNode(debugLabel: 'question');
-  String? _confirmPath;
 
   TextInputConnection? _input;
   TextEditingValue _ime = TextEditingValue.empty;
@@ -113,8 +111,9 @@ class EditorViewState extends State<EditorView>
   @visibleForTesting
   FileBrowser? get saveBrowser => _saveBrowser;
 
+  /// The text style the lines are laid out with, colored by the theme.
   @visibleForTesting
-  String? get confirmPath => _confirmPath;
+  TextStyle get textStyle => _style;
 
   // ------------------------------------------------------------ lifecycle
 
@@ -130,7 +129,6 @@ class EditorViewState extends State<EditorView>
     _focus.removeListener(_focusChanged);
     _focus.dispose();
     _fieldFocus.dispose();
-    _questionFocus.dispose();
     _saveBrowser?.dispose();
     _input?.close();
     _clearLayout();
@@ -149,6 +147,29 @@ class EditorViewState extends State<EditorView>
 
   // ------------------------------------------------------------ layout
 
+  /// The text style with the theme's color; the laid-out lines use it.
+  TextStyle _style = EditorStyle.body;
+  _Colors _colors = const _Colors(
+    gutter: Color(0xFF8A8A8A),
+    selection: Color(0x553D7EFF),
+    caret: Color(0xFF1E1E1E),
+  );
+
+  /// Takes the theme's colors; a change (light to dark) lays the lines
+  /// out again.
+  void _useColors(ColorScheme scheme) {
+    final style = EditorStyle.body.copyWith(color: scheme.onSurface);
+    if (style != _style) {
+      _style = style;
+      _clearLayout();
+    }
+    _colors = _Colors(
+      gutter: scheme.outline,
+      selection: scheme.primary.withValues(alpha: 0.28),
+      caret: scheme.primary,
+    );
+  }
+
   void _clearLayout() {
     for (final p in _painters.values) {
       p.dispose();
@@ -162,11 +183,11 @@ class EditorViewState extends State<EditorView>
   TextPainter _layout(String text, {String preedit = '', int at = 0}) {
     final TextSpan span;
     if (preedit.isEmpty) {
-      span = TextSpan(text: text, style: EditorStyle.body);
+      span = TextSpan(text: text, style: _style);
     } else {
       final split = charToUtf16(text, at);
       span = TextSpan(
-        style: EditorStyle.body,
+        style: _style,
         children: [
           TextSpan(text: text.substring(0, split)),
           TextSpan(
@@ -412,7 +433,6 @@ class EditorViewState extends State<EditorView>
 
   void _closeSaveAs() {
     _saveBrowser?.dispose();
-    _confirmPath = null;
     setState(() => _saveBrowser = null);
     // The editor's focus node is back in the tree after this frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
@@ -427,11 +447,7 @@ class EditorViewState extends State<EditorView>
           case PathKind.folder:
             _say(tr('is-folder', {'name': _shortName(path)}));
           case PathKind.file:
-            setState(() {
-              _confirmPath = path;
-              _message = null;
-            });
-            _questionFocus.requestFocus();
+            _confirmOverwrite(path);
           case PathKind.missing:
             _saveTo(path);
         }
@@ -452,51 +468,26 @@ class EditorViewState extends State<EditorView>
       _say(widget.tr('saved-as', {'file': _shortName(path)}));
     } on AuedFileException catch (e) {
       // Stay in the browser to pick another place.
-      _confirmPath = null;
       _fieldFocus.requestFocus();
       _say(widget.tr('save-failed', {'error': e.message}));
     }
   }
 
-  /// The answer to "overwrite?": yes saves, no goes back to the browser.
-  void _answer(bool yes) {
-    final path = _confirmPath;
-    if (path == null) return;
+  /// Asks before replacing a file: yes saves, no goes back to the
+  /// browser to pick another name.
+  Future<void> _confirmOverwrite(String path) async {
+    final yes = await askYesNo(
+      context,
+      widget.tr,
+      widget.tr('confirm-overwrite', {'file': _shortName(path)}),
+    );
+    if (!mounted || _saveBrowser == null) return;
     if (yes) {
       _saveTo(path);
     } else {
-      setState(() => _confirmPath = null);
       _fieldFocus.requestFocus();
     }
   }
-
-  /// Keys answering the question: y (or the first letter of the
-  /// language's "yes", such as s for "sí") means yes, anything else no,
-  /// as in the console.
-  KeyEventResult _onQuestionKey(FocusNode node, KeyEvent event) {
-    if (event is KeyUpEvent) return KeyEventResult.ignored;
-    // A modifier on its own (Shift before a capital Y): wait for the key.
-    if (_modifiers.contains(event.logicalKey)) return KeyEventResult.handled;
-    final c = (event.character ?? '').toLowerCase();
-    final yes = widget.tr('button-yes').toLowerCase();
-    final yesKeys = {
-      'y',
-      if (yes.isNotEmpty && RegExp('[a-z]').hasMatch(yes[0])) yes[0],
-    };
-    _answer(c.isNotEmpty && yesKeys.contains(c));
-    return KeyEventResult.handled;
-  }
-
-  static final _modifiers = {
-    LogicalKeyboardKey.shiftLeft,
-    LogicalKeyboardKey.shiftRight,
-    LogicalKeyboardKey.controlLeft,
-    LogicalKeyboardKey.controlRight,
-    LogicalKeyboardKey.altLeft,
-    LogicalKeyboardKey.altRight,
-    LogicalKeyboardKey.metaLeft,
-    LogicalKeyboardKey.metaRight,
-  };
 
   // ------------------------------------------------------------ keys
 
@@ -854,6 +845,8 @@ class EditorViewState extends State<EditorView>
         ? widget.tr('status-untitled')
         : path.split(RegExp(r'[/\\]')).last;
     final browser = _saveBrowser;
+    final scheme = Theme.of(context).colorScheme;
+    _useColors(scheme);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -869,58 +862,24 @@ class EditorViewState extends State<EditorView>
                   onCancel: _closeSaveAs,
                 ),
         ),
-        ColoredBox(
-          color: EditorStyle.bar,
+        Material(
+          color: scheme.surfaceContainerHigh,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: _confirmPath != null
-                ? _question(_confirmPath!)
-                : Text(
-                    _message ??
-                        (browser != null
-                            ? widget.tr('browser-hint-save')
-                            : '$name${_ws.isDirty ? '*' : ''}'),
-                    key: const Key('status'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// "file exists. Overwrite? (y/n)" with Yes and No buttons, for touch
-  /// screens without y/n keys.
-  Widget _question(String path) {
-    Widget button(String label, bool yes) => GestureDetector(
-      key: Key(yes ? 'yes' : 'no'),
-      onTap: () => _answer(yes),
-      child: Container(
-        margin: const EdgeInsets.only(left: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-        color: EditorStyle.button,
-        child: Text(label),
-      ),
-    );
-    return Focus(
-      focusNode: _questionFocus,
-      autofocus: true,
-      onKeyEvent: _onQuestionKey,
-      child: Row(
-        children: [
-          Expanded(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Text(
-              widget.tr('confirm-overwrite', {'file': _shortName(path)}),
+              _message ??
+                  (browser != null
+                      ? widget.tr('browser-hint-save')
+                      : '$name${_ws.isDirty ? '*' : ''}'),
               key: const Key('status'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: scheme.onSurfaceVariant),
             ),
           ),
-          button(widget.tr('button-yes'), true),
-          button(widget.tr('button-no'), false),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -982,6 +941,8 @@ class EditorViewState extends State<EditorView>
                   ? null
                   : (math.min(mark, cursor), math.max(mark, cursor)),
               caret: _focus.hasFocus ? _caretRect : null,
+              colors: _colors,
+              textStyle: _style,
             ),
           ),
         ),
@@ -996,20 +957,21 @@ class _EditorPainter extends CustomPainter {
     required this.gutterWidth,
     required this.selection,
     required this.caret,
+    required this.colors,
+    required this.textStyle,
   });
 
+  final _Colors colors;
+  final TextStyle textStyle;
   final List<_Visible> lines;
   final double gutterWidth;
   final (int, int)? selection;
   final Rect? caret;
 
-  static const _selectionColor = EditorStyle.selection;
-  static const _caretColor = Color(0xFF1E1E1E);
-
   @override
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
-    final selected = Paint()..color = _selectionColor;
+    final selected = Paint()..color = colors.selection;
     for (final v in lines) {
       final origin = Offset(gutterWidth, v.y);
       final sel = selection;
@@ -1033,7 +995,7 @@ class _EditorPainter extends CustomPainter {
       final number = TextPainter(
         text: TextSpan(
           text: '${v.line + 1}',
-          style: EditorStyle.body.copyWith(color: EditorStyle.gutterText),
+          style: textStyle.copyWith(color: colors.gutter),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -1041,9 +1003,22 @@ class _EditorPainter extends CustomPainter {
       number.dispose();
     }
     final c = caret;
-    if (c != null) canvas.drawRect(c, Paint()..color = _caretColor);
+    if (c != null) canvas.drawRect(c, Paint()..color = colors.caret);
   }
 
   @override
   bool shouldRepaint(_EditorPainter old) => true;
+}
+
+/// The editor's colors, from the theme.
+class _Colors {
+  const _Colors({
+    required this.gutter,
+    required this.selection,
+    required this.caret,
+  });
+
+  final Color gutter;
+  final Color selection;
+  final Color caret;
 }

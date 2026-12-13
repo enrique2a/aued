@@ -1,4 +1,4 @@
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi.dart';
 import 'editor_view.dart';
@@ -18,18 +18,8 @@ String openErrorMessage(Translate tr, String path, AuedFileException e) {
   };
 }
 
-/// The colors and text style of the editor.
+/// The editor's text style. Colors come from the theme.
 class EditorStyle {
-  static const background = Color(0xFFFFFFFF);
-  static const text = Color(0xFF1E1E1E);
-  static const gutterText = Color(0xFF8A8A8A);
-  static const bar = Color(0xFFEDEDED);
-  static const error = Color(0xFFB00020);
-  static const selection = Color(0x553D7EFF);
-  static const selectedRow = Color(0xFFD6E4FF);
-  static const field = Color(0xFFF4F4F4);
-  static const button = Color(0xFFDADADA);
-
   /// Monospace, so columns line up; Chinese comes from the system's
   /// fallback fonts (Noto CJK on Linux and Android).
   static const TextStyle body = TextStyle(
@@ -41,35 +31,64 @@ class EditorStyle {
     ],
     fontSize: 15,
     height: 1.4,
-    color: text,
   );
+
+  /// The seed for the light and dark color schemes.
+  static const seed = Color(0xFF3D6FD6);
 }
 
-/// The whole app for now: the active tab's text, editable, and a status
-/// line.
+/// The Flutter locale for one of aued's language codes, so Material's own
+/// texts (tooltips, dialog labels) match aued's.
+Locale localeFor(String lang) => switch (lang) {
+  'es' => const Locale('es'),
+  'zh-CN' => const Locale('zh', 'CN'),
+  _ => const Locale('en'),
+};
+
+/// The app's theme: Material 3 from one seed color, light or dark.
+ThemeData editorTheme(Brightness brightness) => ThemeData(
+  colorScheme: ColorScheme.fromSeed(
+    seedColor: EditorStyle.seed,
+    brightness: brightness,
+  ),
+);
+
+/// The app: a Material shell, light or dark as the system is, around the
+/// editor.
 class EditorApp extends StatelessWidget {
   const EditorApp({
     super.key,
     required this.workspace,
     required this.tr,
+    this.lang = 'en',
     this.message,
     this.autofocus = true,
+    this.themeMode = ThemeMode.system,
   });
 
   final Workspace workspace;
   final Translate tr;
 
+  /// aued's language code, for Material's own texts.
+  final String lang;
+
   /// A message for the status line, such as an error from opening a file.
   final String? message;
   final bool autofocus;
+  final ThemeMode themeMode;
 
   @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: DefaultTextStyle(
-      style: EditorStyle.body,
-      child: ColoredBox(
-        color: EditorStyle.background,
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'aued',
+    debugShowCheckedModeBanner: false,
+    theme: editorTheme(Brightness.light),
+    darkTheme: editorTheme(Brightness.dark),
+    themeMode: themeMode,
+    locale: localeFor(lang),
+    supportedLocales: const [Locale('en'), Locale('es'), Locale('zh', 'CN')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    home: Scaffold(
+      body: SafeArea(
         child: EditorView(
           workspace: workspace,
           tr: tr,
@@ -89,16 +108,22 @@ class LibraryErrorApp extends StatelessWidget {
   final String error;
 
   @override
-  Widget build(BuildContext context) => Directionality(
-    textDirection: TextDirection.ltr,
-    child: ColoredBox(
-      color: EditorStyle.background,
-      child: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            'aued: $error',
-            style: EditorStyle.body.copyWith(color: EditorStyle.error),
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'aued',
+    debugShowCheckedModeBanner: false,
+    theme: editorTheme(Brightness.light),
+    darkTheme: editorTheme(Brightness.dark),
+    home: Scaffold(
+      body: Builder(
+        builder: (context) => Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              'aued: $error',
+              style: EditorStyle.body.copyWith(
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
           ),
         ),
       ),

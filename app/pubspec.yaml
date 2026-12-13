@@ -11,6 +11,12 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # Material widgets for the app's chrome (tabs, dialogs, panels), moved out
+  # of the framework in Flutter 3.47. BSD-3-Clause, by the Flutter team; it
+  # brings cupertino_ui, intl (both BSD-3-Clause) and flutter_localizations
+  # (part of the SDK), and includes Material's own texts (tooltips, dialog
+  # labels) in Spanish and Chinese.
+  material_ui: ^1.13.0
 
 dev_dependencies:
   flutter_test:
@@ -19,3 +25,6 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
+  # The Material Icons font (Apache-2.0), from the SDK; only the icons used
+  # are kept in release builds.
+  uses-material-design: true

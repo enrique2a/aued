@@ -1,8 +1,8 @@
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi.dart';
-import 'editor_app.dart' show EditorStyle, Translate;
+import 'editor_app.dart' show Translate;
 
 /// The file browser for Save as (and later Open), in place of the text:
 /// a title with the folder, the list, and a field at the bottom where
@@ -38,7 +38,7 @@ class BrowserPanel extends StatefulWidget {
 }
 
 class BrowserPanelState extends State<BrowserPanel> {
-  static const double rowHeight = 30;
+  static const double rowHeight = 40;
 
   final _controller = TextEditingController();
   final _scroll = ScrollController();
@@ -149,27 +149,63 @@ class BrowserPanelState extends State<BrowserPanel> {
     };
   }
 
+  static IconData _icon(RowKind kind) => switch (kind) {
+    RowKind.parent => Icons.arrow_upward,
+    RowKind.folder => Icons.folder_outlined,
+    RowKind.file => Icons.description_outlined,
+    RowKind.newFile => Icons.note_add_outlined,
+    RowKind.saveHere => Icons.save_outlined,
+    RowKind.goToFolder => Icons.drive_file_move_outlined,
+    RowKind.typedFile => Icons.insert_drive_file_outlined,
+  };
+
   @override
   Widget build(BuildContext context) {
     final rows = _b.rows;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Focus(
       onKeyEvent: _onKey,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-            child: Text(
-              widget.tr(
-                _b.mode == BrowserMode.save
-                    ? 'browser-title-save'
-                    : 'browser-title-open',
-                {'dir': _b.dir},
+          Material(
+            color: scheme.surfaceContainer,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              child: Row(
+                children: [
+                  IconButton(
+                    key: const Key('browser-up'),
+                    icon: const Icon(Icons.arrow_upward),
+                    tooltip: MaterialLocalizations.of(context)
+                        .backButtonTooltip,
+                    onPressed: () {
+                      widget.fieldFocus.requestFocus();
+                      _act(_b.goUp());
+                    },
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      widget.tr(
+                        _b.mode == BrowserMode.save
+                            ? 'browser-title-save'
+                            : 'browser-title-open',
+                        {'dir': _b.dir},
+                      ),
+                      key: const Key('browser-title'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium,
+                    ),
+                  ),
+                  CloseButton(
+                    key: const Key('browser-close'),
+                    onPressed: widget.onCancel,
+                  ),
+                ],
               ),
-              key: const Key('browser-title'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontWeight: FontWeight.bold),
             ),
           ),
           Expanded(
@@ -178,10 +214,10 @@ class BrowserPanelState extends State<BrowserPanel> {
                 _listHeight = constraints.maxHeight;
                 if (rows.isEmpty) {
                   return Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.all(16),
                     child: Text(
                       widget.tr('browser-empty'),
-                      style: const TextStyle(color: EditorStyle.gutterText),
+                      style: TextStyle(color: scheme.outline),
                     ),
                   );
                 }
@@ -189,52 +225,49 @@ class BrowserPanelState extends State<BrowserPanel> {
                   controller: _scroll,
                   itemCount: rows.length,
                   itemExtent: rowHeight,
-                  itemBuilder: (context, i) => GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => _tapRow(i),
-                    child: Container(
-                      key: Key('row-$i'),
-                      color: i == _b.selected
-                          ? EditorStyle.selectedRow
-                          : const Color(0x00000000),
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        _label(rows[i]),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                  itemBuilder: (context, i) => ListTile(
+                    key: Key('row-$i'),
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    selected: i == _b.selected,
+                    selectedTileColor: scheme.secondaryContainer,
+                    selectedColor: scheme.onSecondaryContainer,
+                    leading: Icon(_icon(rows[i].kind), size: 20),
+                    minLeadingWidth: 20,
+                    title: Text(
+                      _label(rows[i]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: i == _b.selected
+                            ? scheme.onSecondaryContainer
+                            : null,
                       ),
                     ),
+                    onTap: () => _tapRow(i),
                   ),
                 );
               },
             ),
           ),
-          Container(
-            color: EditorStyle.field,
-            padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
-            child: Row(
-              children: [
-                const Text('> '),
-                Expanded(
-                  child: EditableText(
-                    key: const Key('browser-field'),
-                    controller: _controller,
-                    focusNode: widget.fieldFocus,
-                    autofocus: true,
-                    style: EditorStyle.body,
-                    cursorColor: EditorStyle.text,
-                    backgroundCursorColor: EditorStyle.gutterText,
-                    selectionColor: EditorStyle.selection,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    onChanged: (text) {
-                      _b.setFilter(text);
-                      _sync();
-                    },
-                  ),
-                ),
-              ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: TextField(
+              key: const Key('browser-field'),
+              controller: _controller,
+              focusNode: widget.fieldFocus,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              decoration: const InputDecoration(
+                isDense: true,
+                border: OutlineInputBorder(),
+                prefixIcon: Icon(Icons.edit_outlined, size: 20),
+              ),
+              onChanged: (text) {
+                _b.setFilter(text);
+                _sync();
+              },
             ),
           ),
         ],

@@ -11,8 +11,10 @@ Ctrl+S, which asks where to save an untitled document, and Ctrl+Shift+S for
 Save as; click, drag and double-click; the wheel, and a finger drag
 scrolls). Save as uses the console's file browser (shared through the
 library): type a name, ↑/↓ and Enter to go into folders, Backspace to go up,
-and an existing file asks before it's replaced (Yes/No buttons for touch). Tabs and the other commands come next. Only
-Linux desktop is set up; Android comes later.
+and an existing file asks before it's replaced, in a dialog where y (s in
+Spanish) or Yes replaces and n, Esc, Enter or No goes back. The look is
+Material 3, light or dark as the system is set. Tabs and the other commands
+come next. Only Linux desktop is set up; Android comes later.
 
 ## Run (Linux)
 
@@ -38,6 +40,15 @@ To use another copy of the library, set `AUED_FFI_LIB` to its path.
 
 ## Dependencies
 
-Only the Flutter SDK, plus `flutter_lints` (BSD-3-Clause) for development.
-No packages are used for the Rust bridge or memory: the library exports its
-own `aued_buf_new` / `aued_buf_free`.
+- `material_ui` (BSD-3-Clause, by the Flutter team): the Material widgets,
+  which moved out of the framework in Flutter 3.47. It brings
+  `cupertino_ui` and `intl` (both BSD-3-Clause) and the SDK's
+  `flutter_localizations`, which translates Material's own texts
+  (tooltips such as "Close") into Spanish and Chinese.
+- The Material Icons font from the SDK (Apache-2.0), through
+  `uses-material-design`.
+- `flutter_lints` (BSD-3-Clause), for development.
+
+The editing area is the app's own widget over the Rust library, not a
+Material text field. No packages are used for the Rust bridge or memory:
+the library exports its own `aued_buf_new` / `aued_buf_free`.

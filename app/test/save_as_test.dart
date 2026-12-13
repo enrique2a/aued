@@ -73,6 +73,8 @@ void main() {
     await tester.pump();
   }
 
+  final question = find.byKey(const Key('question'));
+
   String status() =>
       statusText(find.byKey(const Key('status')).evaluate().single.widget);
 
@@ -119,19 +121,36 @@ void main() {
     await press(tester, LogicalKeyboardKey.arrowDown);
     await press(tester, LogicalKeyboardKey.arrowDown); // existe.txt
     await press(tester, LogicalKeyboardKey.enter);
-    expect(s.confirmPath, '${dir.path}/existe.txt');
-    expect(status(), 'existe.txt exists. Overwrite? (y/n)');
+    await tester.pumpAndSettle();
+    expect(question, findsOneWidget);
+    expect(find.text('existe.txt exists. Overwrite? (y/n)'), findsOneWidget);
 
     await press(tester, LogicalKeyboardKey.keyN);
-    expect(s.confirmPath, isNull);
+    await tester.pumpAndSettle();
+    expect(question, findsNothing);
     expect(s.saveBrowser, isNotNull, reason: 'back to picking');
     expect(File('${dir.path}/existe.txt').readAsStringSync(), 'vieja');
 
+    // No has the focus: Enter is no. Esc is no too.
+    for (final key in [LogicalKeyboardKey.enter, LogicalKeyboardKey.escape]) {
+      await press(tester, LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(question, findsOneWidget);
+      await press(tester, key);
+      await tester.pumpAndSettle();
+      expect(question, findsNothing);
+      expect(s.saveBrowser, isNotNull);
+      expect(File('${dir.path}/existe.txt').readAsStringSync(), 'vieja');
+    }
+
+    // The field has the keys again.
     await press(tester, LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('yes')));
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(File('${dir.path}/existe.txt').readAsStringSync(), 'base');
     expect(s.saveBrowser, isNull);
+    expect(status(), 'Saved as existe.txt');
   });
 
   testWidgets('in Spanish, s answers yes', (tester) async {
@@ -141,8 +160,14 @@ void main() {
     await typeName(tester, 'existe.txt');
     await press(tester, LogicalKeyboardKey.arrowDown); // the matching file
     await press(tester, LogicalKeyboardKey.enter);
-    expect(status(), 'existe.txt ya existe. ¿Reemplazarlo? (s/n)');
+    await tester.pumpAndSettle();
+    expect(
+      find.text('existe.txt ya existe. ¿Reemplazarlo? (s/n)'),
+      findsOneWidget,
+    );
+    expect(find.text('Sí'), findsOneWidget);
     await press(tester, LogicalKeyboardKey.keyS);
+    await tester.pumpAndSettle();
     expect(File('${dir.path}/existe.txt').readAsStringSync(), 'base');
     expect(s.saveBrowser, isNull);
     expect(status(), 'Guardado como existe.txt');
@@ -163,6 +188,19 @@ void main() {
     await press(tester, LogicalKeyboardKey.enter); // "Save here as: docs"
     expect(status(), 'docs is a folder');
     expect(s.saveBrowser, isNotNull);
+  });
+
+  testWidgets('the up and close buttons', (tester) async {
+    openBase();
+    final s = await show(tester);
+    await press(tester, LogicalKeyboardKey.keyS, ctrl: true, shift: true);
+    await tester.tap(find.byKey(const Key('browser-up')));
+    await tester.pump();
+    expect(s.saveBrowser!.dir, dir.parent.path);
+    await tester.tap(find.byKey(const Key('browser-close')));
+    await tester.pumpAndSettle();
+    expect(s.saveBrowser, isNull);
+    expect(status(), 'base.txt');
   });
 
   testWidgets('a tap selects a row and a second tap acts on it', (

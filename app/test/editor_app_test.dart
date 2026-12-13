@@ -1,7 +1,8 @@
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
-import 'package:flutter/widgets.dart';
+import 'package:aued/src/editor_view.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
 
@@ -51,5 +52,41 @@ void main() {
     await tester.pumpWidget(const LibraryErrorApp(error: "can't load it"));
     expect(find.text("aued: can't load it"), findsOneWidget);
     expect(find.byType(Text), findsOneWidget);
+  });
+
+  testWidgets('the text takes the theme\'s colors, light or dark', (
+    tester,
+  ) async {
+    for (final (mode, brightness) in [
+      (ThemeMode.light, Brightness.light),
+      (ThemeMode.dark, Brightness.dark),
+    ]) {
+      await tester.pumpWidget(
+        EditorApp(workspace: ws, tr: trIn('en'), themeMode: mode),
+      );
+      await tester.pumpAndSettle(); // the theme change is animated
+      final view = tester.state<EditorViewState>(find.byType(EditorView));
+      expect(
+        view.textStyle.color,
+        editorTheme(brightness).colorScheme.onSurface,
+      );
+    }
+  });
+
+  testWidgets('Material\'s own texts follow the app\'s language', (
+    tester,
+  ) async {
+    for (final (lang, close) in [
+      ('en', 'Close'),
+      ('es', 'Cerrar'),
+      ('zh-CN', '关闭'),
+    ]) {
+      await tester.pumpWidget(
+        EditorApp(workspace: ws, tr: trIn(lang), lang: lang),
+      );
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(EditorView));
+      expect(MaterialLocalizations.of(context).closeButtonTooltip, close);
+    }
   });
 }
