@@ -140,6 +140,7 @@ class _AuedAppState extends State<AuedApp> {
   WindowKeeper? _keeper;
   RecentFiles? _recent;
   Preferences? _preferences;
+  late final _remoteSession = widget.lib.remoteSession();
 
   @override
   void initState() {
@@ -205,6 +206,7 @@ class _AuedAppState extends State<AuedApp> {
     storage: widget.storage,
     recent: _recent,
     preferences: _preferences,
+    remoteSession: _remoteSession,
     languageChoice: LanguageChoice(
       languages: _languages,
       translate: widget.lib.translate,
@@ -229,10 +231,14 @@ class EditorApp extends StatelessWidget {
     this.storage,
     this.recent,
     this.preferences,
+    this.remoteSession = false,
   });
 
   /// The app's settings; null keeps them for this run only.
   final Preferences? preferences;
+
+  /// Running over remote desktop: the edit panel starts on.
+  final bool remoteSession;
 
   /// The recently used files, for the menu's Open recent.
   final RecentFiles? recent;
@@ -281,6 +287,7 @@ class EditorApp extends StatelessWidget {
           storage: storage,
           recent: recent,
           preferences: preferences,
+          remoteSession: remoteSession,
         ),
       ),
     ),

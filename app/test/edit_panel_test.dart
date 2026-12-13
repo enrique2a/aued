@@ -278,4 +278,26 @@ void main() {
     await open(tester);
     expect(find.byKey(const Key('panel-keyboard-space')), findsNothing);
   });
+
+  testWidgets('over remote desktop a desktop starts with the panel, unless '
+      'the menu turned it off', (tester) async {
+    Future<void> start() async {
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        EditorApp(
+          workspace: ws,
+          tr: tr,
+          preferences: Preferences.memory(saved),
+          remoteSession: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await start();
+    expect(find.byKey(const Key('panel-button')), findsOneWidget);
+    saved['edit_panel'] = 'off';
+    await start();
+    expect(find.byKey(const Key('panel-button')), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 }

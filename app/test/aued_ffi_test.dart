@@ -31,6 +31,10 @@ void main() {
     );
   });
 
+  test('only Windows tells a remote session', () {
+    if (!Platform.isWindows) expect(lib.remoteSession(), isFalse);
+  });
+
   test('text in and out keeps every character', () {
     ws.insert('hola ñandú\n你好 🙂 end');
     expect(ws.lineCount, 2);

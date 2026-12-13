@@ -313,6 +313,32 @@ pub unsafe extern "C" fn aued_settings_path() -> AuedStr {
     out_str(path.map(|p| p.display().to_string()).unwrap_or_default())
 }
 
+/// Whether the app runs in a remote desktop session (on Windows, as
+/// over RDP), where a phone's keyboard may cover the window: the app
+/// then starts with its edit panel. Always false elsewhere.
+#[no_mangle]
+pub extern "C" fn aued_remote_session() -> bool {
+    remote_session()
+}
+
+#[cfg(windows)]
+fn remote_session() -> bool {
+    // From user32, which every Windows app links.
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_REMOTESESSION: i32 = 0x1000;
+    // SAFETY: GetSystemMetrics takes a plain index and has no
+    // preconditions.
+    unsafe { GetSystemMetrics(SM_REMOTESESSION) != 0 }
+}
+
+#[cfg(not(windows))]
+fn remote_session() -> bool {
+    false
+}
+
 /// Saves `lang` (a code) as the language in the settings file at `path`,
 /// keeping its other lines. An unknown code is an invalid argument.
 #[no_mangle]
@@ -1880,5 +1906,11 @@ mod tests {
     #[test]
     fn api_version_is_exported() {
         assert_eq!(aued_api_version(), API_VERSION);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn only_windows_tells_a_remote_session() {
+        assert!(!aued_remote_session());
     }
 }

@@ -32,7 +32,8 @@ Work in progress. What works:
   its handle; whether it is open and where it was dragged are kept for
   next time (`edit_panel_open`, `edit_panel_at`). Edit panel in the ⋮
   menu turns it on or off (saved as `edit_panel`); it starts on for
-  phones and off for desktops. On a desktop its keyboard button turns
+  phones and for Windows over remote desktop (RDP), and off for other
+  desktops. On a desktop its keyboard button turns
   Keyboard space on and off, at the last size chosen (a third at first).
 - Keyboard space… in the ⋮ menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a

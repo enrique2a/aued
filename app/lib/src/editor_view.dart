@@ -45,11 +45,16 @@ class EditorView extends StatefulWidget {
     this.storage,
     this.recent,
     this.preferences,
+    this.remoteSession = false,
   });
 
   /// The app's settings, as whether the edit panel shows; null keeps
   /// them for this run only.
   final Preferences? preferences;
+
+  /// Running over remote desktop, perhaps from a phone: the edit panel
+  /// is on unless the menu turned it off.
+  final bool remoteSession;
 
   /// The recently used files: Open recent in the menu, and files opened
   /// or saved go first in it. Null for none.
@@ -125,8 +130,9 @@ class EditorViewState extends State<EditorView>
   // panel) or folded (its button), and how far it was dragged from the
   // bottom right corner.
   late bool _panelShown =
-      widget.preferences?.flag(_panelSetting, orElse: touchPlatform) ??
-      touchPlatform;
+      widget.preferences?.flag(_panelSetting, orElse: _panelByDefault) ??
+      _panelByDefault;
+  bool get _panelByDefault => touchPlatform || widget.remoteSession;
   late bool _panelOpen =
       widget.preferences?.flag(_panelOpenSetting, orElse: false) ?? false;
   int _panelSection = 0;

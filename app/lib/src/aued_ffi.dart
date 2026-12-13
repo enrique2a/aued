@@ -167,6 +167,8 @@ class AuedLib {
   late final _langList = _lib.lookupFunction<_Str Function(), _Str Function()>(
     'aued_lang_list',
   );
+  late final _remoteSession = _lib
+      .lookupFunction<Bool Function(), bool Function()>('aued_remote_session');
   late final _settingsPath = _lib
       .lookupFunction<_Str Function(), _Str Function()>('aued_settings_path');
   late final _langSave = _lib
@@ -590,6 +592,10 @@ class AuedLib {
 
   /// Where the settings file is, shared with the console; null if there
   /// is no folder for it.
+  /// Whether the app runs in a remote desktop session, as over RDP on
+  /// Windows; false elsewhere.
+  bool remoteSession() => _remoteSession();
+
   String? settingsPath() {
     final path = _take(_settingsPath());
     return path.isEmpty ? null : path;
