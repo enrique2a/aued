@@ -153,6 +153,7 @@ help-text-app =
     Ctrl+Home / End  文档开头 / 结尾
     Ctrl+← / →      上一个 / 下一个词（也可用 Alt+B / Alt+F）
     Alt+M           行的中间
+    Alt+Z           开启或关闭自动换行（关闭时长行可横向滚动：Shift+滚轮或用手指）
     F8 / Ctrl+K     标记起点 / 取消标记
     Ctrl+C          复制从标记（或选中内容）到光标的文本
     Ctrl+V          粘贴
@@ -199,6 +200,7 @@ menu-zoom-in = 放大
 menu-zoom-out = 缩小
 menu-zoom-reset = 重置缩放（{ $percent }%）
 zoom-level = 缩放 { $percent }%
+menu-word-wrap = 自动换行
 menu-edit-panel = 编辑面板
 menu-keyboard-space = 键盘空间…
 keyboard-space-title = 键盘空间

@@ -154,6 +154,7 @@ help-text-app =
     Ctrl+Inicio/Fin  Inicio / fin del documento
     Ctrl+← / →      Palabra anterior / siguiente (también Alt+B / Alt+F)
     Alt+M           Mitad de la línea
+    Alt+Z           Ajuste de línea sí o no (no: las líneas largas se desplazan de lado, con Mayús+rueda o el dedo)
     F8 / Ctrl+K     Marcar inicio / quitar la marca
     Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor
     Ctrl+V          Pegar
@@ -200,6 +201,7 @@ menu-zoom-in = Acercar
 menu-zoom-out = Alejar
 menu-zoom-reset = Restablecer zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
+menu-word-wrap = Ajuste de línea
 menu-edit-panel = Panel de edición
 menu-keyboard-space = Espacio para el teclado…
 keyboard-space-title = Espacio para el teclado

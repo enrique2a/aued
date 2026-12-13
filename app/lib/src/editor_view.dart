@@ -110,6 +110,22 @@ class EditorViewState extends State<EditorView>
   TextPainter? _preeditPainter;
 
   double _textWidth = 0;
+
+  // Word wrap: on, lines wrap at the view's width; off, each line is one
+  // row and the view scrolls sideways, `_scrollX` pixels. Saved.
+  late bool _wrap =
+      widget.preferences?.flag(_wrapSetting, orElse: true) ?? true;
+  double _scrollX = 0;
+  static const _wrapSetting = 'word_wrap';
+
+  /// With wrap off, how close to the view's edge the cursor may come.
+  static const _sideMargin = 32.0;
+
+  @visibleForTesting
+  bool get wordWrap => _wrap;
+
+  @visibleForTesting
+  double get scrollX => _scrollX;
   double _height = 0;
   double _gutterWidth = 0;
 
@@ -341,7 +357,7 @@ class EditorViewState extends State<EditorView>
       );
     }
     return TextPainter(text: span, textDirection: TextDirection.ltr)
-      ..layout(maxWidth: math.max(_textWidth, 1));
+      ..layout(maxWidth: _wrap ? math.max(_textWidth, 1) : double.infinity);
   }
 
   /// How many laid-out lines to keep before trimming, and how far above
@@ -487,7 +503,10 @@ class EditorViewState extends State<EditorView>
       }
     }
     final p = _painter(line);
-    final inside = Offset(point.dx - _gutterWidth, y.clamp(0, p.height - 1));
+    final inside = Offset(
+      point.dx - _gutterWidth + _scrollX,
+      y.clamp(0, p.height - 1),
+    );
     final offset = p.getPositionForOffset(inside).offset;
     return _ws.lineStart(line) + utf16ToChar(_text(line), offset);
   }
@@ -1185,6 +1204,60 @@ class EditorViewState extends State<EditorView>
     _saveZoom();
   }
 
+  // ------------------------------------------------------------ word wrap
+
+  /// Alt+Z and View ▸ Word wrap: on or off, saved.
+  void _toggleWrap() {
+    _wrap = !_wrap;
+    _scrollX = 0;
+    _clearLayout();
+    _revealCursor = true;
+    widget.preferences?.setFlag(_wrapSetting, _wrap);
+    setState(() {});
+  }
+
+  /// Scrolls sideways by `dx`, with wrap off; kept in range when laid out.
+  void _scrollSideways(double dx) {
+    if (_wrap || dx == 0) return;
+    setState(() => _scrollX = math.max(0, _scrollX + dx));
+  }
+
+  /// With wrap off: the widest line in view, for how far the view may
+  /// scroll sideways.
+  double _widestShown(List<_Visible> visible) {
+    var widest = 0.0;
+    for (final v in visible) {
+      widest = math.max(widest, v.painter.width);
+    }
+    return widest;
+  }
+
+  /// Keeps the sideways scroll in range, and the caret in view when it
+  /// was asked for.
+  void _fitSideways(List<_Visible> visible, {required bool reveal}) {
+    if (_wrap) {
+      _scrollX = 0;
+      return;
+    }
+    if (reveal) {
+      final (line, col) = _ws.cursorLineCol;
+      final x = _caretIn(line, col).dx;
+      final margin = math.min(_sideMargin, _textWidth / 3);
+      if (x < _scrollX + margin) {
+        _scrollX = math.max(0, x - margin);
+      } else if (x > _scrollX + _textWidth - margin) {
+        _scrollX = x - _textWidth + margin;
+      }
+    }
+    // Not past the widest line in view (and its margin), unless a caret
+    // was just revealed there.
+    final most = math.max(
+      0.0,
+      _widestShown(visible) - _textWidth + _sideMargin,
+    );
+    if (!reveal) _scrollX = _scrollX.clamp(0.0, most);
+  }
+
   bool _blocked() {
     if (!_readOnly) return false;
     _say(widget.tr('read-only-hint'));
@@ -1821,6 +1894,8 @@ class EditorViewState extends State<EditorView>
           move(Motion.wordRight);
         case LogicalKeyboardKey.keyM:
           move(Motion.lineMiddle);
+        case LogicalKeyboardKey.keyZ:
+          _toggleWrap();
         case LogicalKeyboardKey.keyW:
           _copyWord();
         case LogicalKeyboardKey.keyL:
@@ -2059,7 +2134,10 @@ class EditorViewState extends State<EditorView>
         _touchScrolling = true;
         _longPress?.cancel();
       }
-      if (_touchScrolling) setState(() => _scrollBy(-e.delta.dy));
+      if (_touchScrolling) {
+        setState(() => _scrollBy(-e.delta.dy));
+        _scrollSideways(-e.delta.dx);
+      }
       return;
     }
     final anchor = _anchor;
@@ -2114,7 +2192,13 @@ class EditorViewState extends State<EditorView>
       if (dy != 0) _zoomBy(dy < 0 ? 1 : -1);
       return;
     }
-    setState(() => _scrollBy(event.scrollDelta.dy));
+    final delta = event.scrollDelta;
+    // Shift+wheel, or a trackpad's sideways swipe, scrolls sideways.
+    if (!_wrap && (delta.dx != 0 || keys.isShiftPressed)) {
+      _scrollSideways(delta.dx != 0 ? delta.dx : delta.dy);
+      return;
+    }
+    setState(() => _scrollBy(delta.dy));
   }
 
   // ------------------------------------------------------------ input method
@@ -2714,6 +2798,12 @@ class EditorViewState extends State<EditorView>
           keys: ctrl(LogicalKeyboardKey.digit0, control: true),
         ),
         const MenuLine(),
+        item(
+          'menu-word-wrap',
+          _toggleWrap,
+          keys: ctrl(LogicalKeyboardKey.keyZ, alt: true),
+          checked: _wrap,
+        ),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         // Phones make room for their own keyboard.
         if (!touchPlatform)
@@ -2847,6 +2937,7 @@ class EditorViewState extends State<EditorView>
         _topLine = count - 1;
         _topOffset = 0;
       }
+      final reveal = _revealCursor;
       if (_revealCursor) {
         _revealCursor = false;
         _ensureCursorVisible();
@@ -2855,13 +2946,14 @@ class EditorViewState extends State<EditorView>
       _scrollBy(0);
       _trimLayout();
       final visible = _visible();
+      _fitSideways(visible, reveal: reveal);
       final (line, col) = _ws.cursorLineCol;
       _caretRect = null;
       for (final v in visible) {
         if (v.line == line) {
           final caret = _caretIn(line, col);
           _caretRect = Rect.fromLTWH(
-            _gutterWidth + caret.dx,
+            _gutterWidth + caret.dx - _scrollX,
             v.y + caret.dy,
             2,
             v.painter.preferredLineHeight,
@@ -2890,6 +2982,7 @@ class EditorViewState extends State<EditorView>
             painter: _EditorPainter(
               lines: visible,
               gutterWidth: _gutterWidth,
+              scrollX: _scrollX,
               selection: mark == null
                   ? null
                   : (math.min(mark, cursor), math.max(mark, cursor)),
@@ -2938,6 +3031,7 @@ class _EditorPainter extends CustomPainter {
     required this.caret,
     required this.colors,
     required this.textStyle,
+    this.scrollX = 0,
     this.matches = const [],
     this.current = -1,
   });
@@ -2951,6 +3045,9 @@ class _EditorPainter extends CustomPainter {
   final TextStyle textStyle;
   final List<_Visible> lines;
   final double gutterWidth;
+
+  /// How far the text is scrolled sideways (word wrap off).
+  final double scrollX;
   final (int, int)? selection;
   final Rect? caret;
 
@@ -2960,8 +3057,11 @@ class _EditorPainter extends CustomPainter {
     final selected = Paint()..color = colors.selection;
     final match = Paint()..color = colors.match;
     final currentMatch = Paint()..color = colors.currentMatch;
+    // The text, scrolled sideways, stays right of the line numbers; the
+    // caret at the first column is just left of it.
+    final text = Rect.fromLTRB(gutterWidth - 2, 0, size.width, size.height);
     for (final v in lines) {
-      final origin = Offset(gutterWidth, v.y);
+      final origin = Offset(gutterWidth - scrollX, v.y);
       final length = v.text.runes.length;
 
       /// Fills the part of document range [a, b) on this line.
@@ -2980,6 +3080,8 @@ class _EditorPainter extends CustomPainter {
         }
       }
 
+      canvas.save();
+      canvas.clipRect(text);
       // The first match that ends after the line starts, then on while
       // they start before it ends.
       var lo = 0, hi = matches.length;
@@ -2999,6 +3101,7 @@ class _EditorPainter extends CustomPainter {
       final sel = selection;
       if (sel != null) fill(sel.$1, sel.$2, selected);
       v.painter.paint(canvas, origin);
+      canvas.restore();
       final number = TextPainter(
         text: TextSpan(
           text: '${v.line + 1}',
@@ -3010,7 +3113,12 @@ class _EditorPainter extends CustomPainter {
       number.dispose();
     }
     final c = caret;
-    if (c != null) canvas.drawRect(c, Paint()..color = colors.caret);
+    if (c != null) {
+      canvas.save();
+      canvas.clipRect(text);
+      canvas.drawRect(c, Paint()..color = colors.caret);
+      canvas.restore();
+    }
   }
 
   @override

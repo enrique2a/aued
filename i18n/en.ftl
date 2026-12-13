@@ -153,6 +153,7 @@ help-text-app =
     Ctrl+Home / End  Start / end of document
     Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
     Alt+M           Middle of line
+    Alt+Z           Word wrap on or off (off: long lines scroll sideways, with Shift+wheel or a finger)
     F8 / Ctrl+K     Mark start / cancel mark
     Ctrl+C          Copy from the mark (or the selection) to the cursor
     Ctrl+V          Paste
@@ -199,6 +200,7 @@ menu-zoom-in = Zoom in
 menu-zoom-out = Zoom out
 menu-zoom-reset = Reset zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
+menu-word-wrap = Word wrap
 menu-edit-panel = Edit panel
 menu-keyboard-space = Keyboard space…
 keyboard-space-title = Keyboard space

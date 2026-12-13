@@ -66,6 +66,11 @@ Work in progress. What works:
   Tab switches fields, Enter replaces and goes on, Ctrl+A replaces all as
   one undo step. Each tab keeps its own search.
 - Ctrl+G goes to a line.
+- Word wrap: on at first, lines wrap at the window's width. Alt+Z or
+  View ▸ Word wrap turns it off: each line is then one row, and the view
+  scrolls sideways to follow the cursor, with Shift+wheel, a trackpad or
+  a finger. How far it scrolls comes from the widest line in view, so a
+  big file stays fast. Saved as `word_wrap`.
 - Zoom: Ctrl+= (or Ctrl++) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes
   back to 100%, Ctrl+wheel and a two-finger pinch (on touch screens,
