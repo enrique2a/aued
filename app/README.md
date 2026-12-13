@@ -37,6 +37,9 @@ Work in progress. What works:
   Alt+W copies the current or next word, Alt+L the line, Alt+↑/↓ the
   previous or next line; Ctrl+V pastes. Alt+M goes to the middle of the
   line, Alt+B/F by words.
+- Typing, Enter, Backspace, Delete or pasting replaces a selection made
+  with the mouse, Shift, a long press or the menu, as one undo step. The
+  F8 mark isn't a selection in this sense: it stays while editing.
 - Ctrl+X cuts the selection (or from the mark) and Ctrl+A selects all.
   A right-click, or a long press on a touch screen (which selects the
   word under the finger first), shows Undo, Redo, Cut, Copy, Paste,

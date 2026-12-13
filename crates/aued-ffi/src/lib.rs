@@ -870,6 +870,21 @@ pub unsafe extern "C" fn aued_doc_select_all(ws: *mut Workspace) {
     with_doc(ws, (), |doc| doc.select_all())
 }
 
+/// Replaces the text between the mark and the cursor with `text` (UTF-8;
+/// empty deletes it) as one undo step and clears the mark. False, changing
+/// nothing, if nothing is selected or `text` isn't UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_replace_selection(
+    ws: *mut Workspace,
+    text: *const u8,
+    text_len: usize,
+) -> bool {
+    let Some(text) = in_str(text, text_len) else {
+        return false;
+    };
+    with_doc(ws, false, |doc| doc.replace_selection(text))
+}
+
 /// Selects the word at the cursor. False on spaces or punctuation.
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_select_word(ws: *mut Workspace) -> bool {
@@ -1364,6 +1379,14 @@ mod tests {
             assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (4, 7));
             assert!(aued_doc_select_line(ws));
             assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (0, 7));
+            let two = "2";
+            assert!(aued_doc_replace_selection(ws, two.as_ptr(), two.len()));
+            assert_eq!(aued_doc_cursor(ws), 1);
+            assert!(!aued_doc_replace_selection(ws, ptr::null(), 0), "none");
+            aued_doc_select_all(ws);
+            assert!(aued_doc_replace_selection(ws, ptr::null(), 0));
+            assert_eq!(aued_doc_len_chars(ws), 0);
+            assert!(aued_doc_undo(ws));
             aued_doc_clear_mark(ws);
             aued_doc_set_cursor(ws, 0);
             aued_doc_delete_forward(ws, 3);

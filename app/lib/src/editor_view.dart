@@ -456,6 +456,18 @@ class EditorViewState extends State<EditorView>
     }
   }
 
+  /// Before an edit: a normal selection (a drag's, Shift's or the
+  /// menu's, not the F8 mark) is replaced by `text`, empty deleting it.
+  /// True if so; else, with an empty selection ended, the edit goes on as
+  /// usual.
+  bool _replaceSelection(String text) {
+    if (!_temporaryMark) return false;
+    _temporaryMark = false;
+    if (_ws.replaceSelection(text)) return true;
+    _ws.clearMark();
+    return false;
+  }
+
   void _say(String message) => setState(() => _message = message);
 
   /// The last part of a path, for messages.
@@ -645,9 +657,9 @@ class EditorViewState extends State<EditorView>
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text;
     if (!mounted || text == null || text.isEmpty || _blocked()) return;
-    _beforeMove(false);
     // Line breaks as the document keeps them.
-    _ws.insert(text.replaceAll('\r\n', '\n').replaceAll('\r', '\n'));
+    final lines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    if (!_replaceSelection(lines)) _ws.insert(lines);
     _edited();
   }
 
@@ -1244,16 +1256,16 @@ class EditorViewState extends State<EditorView>
         move(Motion.lineEnd);
       case LogicalKeyboardKey.backspace:
         if (_blocked()) break;
-        _ws.deleteBackward();
+        if (!_replaceSelection('')) _ws.deleteBackward();
         _edited();
       case LogicalKeyboardKey.delete:
         if (_blocked()) break;
-        _ws.deleteForward();
+        if (!_replaceSelection('')) _ws.deleteForward();
         _edited();
       case LogicalKeyboardKey.enter:
       case LogicalKeyboardKey.numpadEnter:
         if (_blocked()) break;
-        _ws.insert('\n');
+        if (!_replaceSelection('\n')) _ws.insert('\n');
         _edited();
       case LogicalKeyboardKey.f8:
         _toggleMark();
@@ -1470,7 +1482,9 @@ class EditorViewState extends State<EditorView>
           delta.deletedRange.end > _ime.text.length) {
         // Deleting text we didn't give the input method: it is in the
         // document before the cursor (Backspace on a phone keyboard).
-        _ws.deleteBackward(delta.deletedRange.end - _ime.text.length);
+        if (!_replaceSelection('')) {
+          _ws.deleteBackward(delta.deletedRange.end - _ime.text.length);
+        }
         edited = true;
         continue;
       }
@@ -1500,7 +1514,7 @@ class EditorViewState extends State<EditorView>
       preedit = '';
     }
     if (committed.isNotEmpty) {
-      _ws.insert(committed);
+      if (!_replaceSelection(committed)) _ws.insert(committed);
       edited = true;
       // Leave only the composing text with the input method.
       _ime = TextEditingValue(
@@ -1532,7 +1546,7 @@ class EditorViewState extends State<EditorView>
   void performAction(TextInputAction action) {
     if (action == TextInputAction.newline && _preedit.isEmpty) {
       if (_blocked()) return;
-      _ws.insert('\n');
+      if (!_replaceSelection('\n')) _ws.insert('\n');
       _edited();
     }
   }

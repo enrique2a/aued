@@ -533,11 +533,22 @@ impl Buffer {
     /// clears the mark and returns the text. `None`, changing nothing, if
     /// no mark is set or nothing is between them.
     pub fn cut(&mut self) -> Option<String> {
-        let (start, end) = self.selection_range().filter(|(s, e)| s < e)?;
-        let text = self.rope.slice(start..end).to_string();
-        self.replace_range(start, end, "");
-        self.mark = None;
+        let text = self.selected_text().filter(|t| !t.is_empty())?;
+        self.replace_selection("");
         Some(text)
+    }
+
+    /// Replaces the text between the mark and the cursor with `text` (empty
+    /// deletes it) as one undo step, clears the mark and leaves the cursor
+    /// after `text`. False, changing nothing, if no mark is set or nothing
+    /// is between them.
+    pub fn replace_selection(&mut self, text: &str) -> bool {
+        let Some((start, end)) = self.selection_range().filter(|(s, e)| s < e) else {
+            return false;
+        };
+        self.replace_range(start, end, text);
+        self.mark = None;
+        true
     }
 
     /// Moves to the start of the next word (Ctrl+Right), skipping the rest
@@ -1107,6 +1118,26 @@ mod tests {
         buf.select_all();
         assert_eq!(buf.selection_range(), Some((0, 10)));
         assert_eq!(buf.cut().as_deref(), Some("uno dos 你好"));
+        assert_eq!(buf.text(), "");
+    }
+
+    #[test]
+    fn replacing_the_selection() {
+        let mut buf = Buffer::new();
+        buf.insert("uno dos tres");
+        assert!(!buf.replace_selection("x"), "no mark");
+        buf.set_mark(4);
+        buf.set_cursor(4);
+        assert!(!buf.replace_selection("x"), "nothing between");
+        assert_eq!(buf.mark(), Some(4), "left as it was");
+        buf.set_cursor(8);
+        assert!(buf.replace_selection("2 "));
+        assert_eq!(buf.text(), "uno 2 tres");
+        assert_eq!((buf.cursor(), buf.mark()), (6, None));
+        assert!(buf.undo());
+        assert_eq!(buf.text(), "uno dos tres", "one undo step");
+        buf.select_all();
+        assert!(buf.replace_selection(""));
         assert_eq!(buf.text(), "");
     }
 

@@ -351,6 +351,11 @@ class AuedLib {
 
   // ------------------------------------------------------------ editing
 
+  late final _docReplaceSelection = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Pointer<Uint8>, Size),
+        bool Function(Pointer<_Workspace>, Pointer<Uint8>, int)
+      >('aued_doc_replace_selection');
   late final _docInsert = _lib
       .lookupFunction<
         Bool Function(Pointer<_Workspace>, Pointer<Uint8>, Size),
@@ -800,6 +805,11 @@ class Workspace {
 
   void insert(String text) =>
       _l._withText(text, (p, n) => _l._docInsert(_ws, p, n));
+
+  /// Replaces the selection with `text` (empty deletes it) as one undo
+  /// step and clears the mark; false if nothing is selected.
+  bool replaceSelection(String text) =>
+      _l._withText(text, (p, n) => _l._docReplaceSelection(_ws, p, n));
   void deleteBackward([int count = 1]) => _l._docDeleteBackward(_ws, count);
   void deleteForward([int count = 1]) => _l._docDeleteForward(_ws, count);
   bool undo() => _l._docUndo(_ws);

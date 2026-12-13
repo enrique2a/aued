@@ -363,4 +363,85 @@ void main() {
     expect(ws.text, 'tres');
     expect(clipboard, 'uno dos\n');
   });
+
+  group('a selection is replaced', () {
+    TextEditingDeltaInsertion typed(String text) => TextEditingDeltaInsertion(
+      oldText: '',
+      textInserted: text,
+      insertionOffset: 0,
+      selection: TextSelection.collapsed(offset: text.length),
+      composing: TextRange.empty,
+    );
+
+    testWidgets('Backspace and Delete delete it as one undo step', (
+      tester,
+    ) async {
+      await show(tester, 'uno dos');
+      await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+      await press(tester, LogicalKeyboardKey.backspace);
+      expect(ws.text, '');
+      expect(ws.mark, isNull);
+      await press(tester, LogicalKeyboardKey.keyZ, ctrl: true);
+      expect(ws.text, 'uno dos');
+
+      ws.cursor = 0;
+      await press(tester, LogicalKeyboardKey.arrowRight, shift: true);
+      await press(tester, LogicalKeyboardKey.arrowRight, shift: true);
+      await press(tester, LogicalKeyboardKey.delete);
+      expect(ws.text, 'o dos');
+      await press(tester, LogicalKeyboardKey.delete);
+      expect(ws.text, ' dos', reason: 'then one char at a time');
+    });
+
+    testWidgets('typing, Enter, a phone Backspace and pasting', (tester) async {
+      final s = await show(tester, 'uno dos');
+      await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+      s.updateEditingValueWithDeltas([typed('x')]);
+      await tester.pump();
+      expect(ws.text, 'x');
+
+      ws.insert(' tres');
+      await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(ws.text, '\n');
+
+      ws.insert('cuatro');
+      await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+      s.updateEditingValueWithDeltas([
+        const TextEditingDeltaDeletion(
+          oldText: '',
+          deletedRange: TextRange(start: 0, end: 1),
+          selection: TextSelection.collapsed(offset: 0),
+          composing: TextRange.empty,
+        ),
+      ]);
+      await tester.pump();
+      expect(ws.text, '', reason: 'the phone keyboard deletes it all');
+
+      ws.insert('cinco');
+      clipboard = 'seis';
+      await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+      await press(tester, LogicalKeyboardKey.keyV, ctrl: true);
+      expect(ws.text, 'seis');
+    });
+
+    testWidgets('but not from the F8 mark', (tester) async {
+      await show(tester, 'uno dos');
+      await press(tester, LogicalKeyboardKey.f8);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.backspace);
+      expect(ws.text, 'uo dos');
+      expect(ws.mark, 0, reason: 'still marked');
+    });
+
+    testWidgets('a locked tab keeps it', (tester) async {
+      await show(tester, 'uno dos');
+      await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
+      ws.setTabReadOnly(0, true);
+      await press(tester, LogicalKeyboardKey.backspace);
+      expect(ws.text, 'uno dos');
+      expect(ws.selectedText, 'uno dos');
+    });
+  });
 }
