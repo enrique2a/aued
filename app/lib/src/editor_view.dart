@@ -13,6 +13,8 @@ import 'editor_app.dart'
     show EditorStyle, LanguageChoice, Translate, openErrorMessage;
 import 'find_bar.dart';
 import 'help_dialog.dart';
+import 'open_files.dart';
+import 'paths.dart';
 import 'window.dart';
 import 'recent.dart';
 import 'scroll_bar.dart';
@@ -502,11 +504,6 @@ class EditorViewState extends State<EditorView>
 
   void _say(String message) => setState(() => _message = message);
 
-  /// The last part of a path, for messages.
-  static String _shortName(String path) => path
-      .split(RegExp(r'[/\\]'))
-      .lastWhere((part) => part.isNotEmpty, orElse: () => path);
-
   /// Ctrl+S: saves a file that has a name; an untitled one goes to Save
   /// as.
   void _save() {
@@ -545,7 +542,7 @@ class EditorViewState extends State<EditorView>
   /// why. Elsewhere, empty: the library then picks the current folder,
   /// else home.
   Future<(String, String?)> _startFolder() async {
-    final dir = _folderOf(_ws.tabPath(_ws.activeTab));
+    final dir = folderOf(_ws.tabPath(_ws.activeTab));
     final storage = widget.storage;
     if (dir.isNotEmpty || storage == null) return (dir, null);
     var access = await storage.hasAccess();
@@ -574,12 +571,6 @@ class EditorViewState extends State<EditorView>
     });
   }
 
-  /// The folder part of `path`; empty for none.
-  static String _folderOf(String? path) {
-    final cut = path == null ? -1 : path.lastIndexOf(RegExp(r'[/\\]'));
-    return cut > 0 ? path!.substring(0, cut) : '';
-  }
-
   void _closeBrowser() {
     _browser?.dispose();
     setState(() => _browser = null);
@@ -594,7 +585,7 @@ class EditorViewState extends State<EditorView>
         switch (_ws.lib.pathKind(path)) {
           // Stay in the browser so another name can be picked.
           case PathKind.folder:
-            _say(tr('is-folder', {'name': _shortName(path)}));
+            _say(tr('is-folder', {'name': shortName(path)}));
           case PathKind.file:
             _confirmOverwrite(path);
           case PathKind.missing:
@@ -616,7 +607,7 @@ class EditorViewState extends State<EditorView>
       _ws.saveAs(path);
       _remember(path);
       _closeBrowser();
-      _say(widget.tr('saved-as', {'file': _shortName(path)}));
+      _say(widget.tr('saved-as', {'file': shortName(path)}));
     } on AuedFileException catch (e) {
       // Stay in the browser to pick another place.
       _fieldFocus.requestFocus();
@@ -630,7 +621,7 @@ class EditorViewState extends State<EditorView>
     final yes = await askYesNo(
       context,
       widget.tr,
-      widget.tr('confirm-overwrite', {'file': _shortName(path)}),
+      widget.tr('confirm-overwrite', {'file': shortName(path)}),
     );
     if (!mounted || _browser == null) return;
     if (yes) {
@@ -1077,7 +1068,7 @@ class EditorViewState extends State<EditorView>
     }
     _closeBrowser();
     if (existed) _remember(path);
-    final name = _shortName(path);
+    final name = shortName(path);
     _say(widget.tr(existed ? 'opened' : 'new-file', {'file': name}));
   }
 
@@ -1105,8 +1096,8 @@ class EditorViewState extends State<EditorView>
           for (final (i, file) in files.indexed)
             ListTile(
               key: Key('recent-$i'),
-              title: Text(_shortName(file)),
-              subtitle: Text(_folderOf(file)),
+              title: Text(shortName(file)),
+              subtitle: Text(folderOf(file)),
               onTap: () => Navigator.pop(context, file),
             ),
         ],
@@ -1117,11 +1108,24 @@ class EditorViewState extends State<EditorView>
       _focusEditor();
     } else if (_ws.lib.pathKind(path) != PathKind.file) {
       recent.remove(path);
-      _say(tr('recent-missing', {'file': _shortName(path)}));
+      _say(tr('recent-missing', {'file': shortName(path)}));
       _focusEditor();
     } else {
       _openFile(path);
     }
+  }
+
+  /// The list of open files, from the strip's button or the menu.
+  Future<void> _openFiles() async {
+    await showOpenFiles(
+      context,
+      tr: widget.tr,
+      tabs: () => [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
+      active: () => _ws.activeTab,
+      onSelect: _switchTab,
+      onClose: _closeTab,
+    );
+    if (mounted) _focusEditor();
   }
 
   void _switchTab(int index) {
@@ -1147,7 +1151,7 @@ class EditorViewState extends State<EditorView>
       final path = _ws.tabPath(index);
       final name = path == null
           ? widget.tr('status-untitled')
-          : _shortName(path);
+          : shortName(path);
       final yes = await askYesNo(
         context,
         widget.tr,
@@ -1770,6 +1774,7 @@ class EditorViewState extends State<EditorView>
             onClose: _closeTab,
             onMove: _moveTab,
             onNew: _newTab,
+            onList: _openFiles,
             trailing: _menu(),
           ),
           Expanded(
@@ -1946,6 +1951,7 @@ class EditorViewState extends State<EditorView>
         item('menu-open', tr('menu-open'), 'Ctrl+O', _openOpen),
         if (widget.recent != null)
           item('menu-open-recent', tr('menu-open-recent'), '', _openRecent),
+        item('menu-open-files', tr('menu-open-files'), '', _openFiles),
         item('menu-save', tr('menu-save'), 'Ctrl+S', onText(_save)),
         item('menu-save-as', tr('menu-save-as'), 'Ctrl+Shift+S', _openSaveAs),
         item(
@@ -2009,7 +2015,7 @@ class EditorViewState extends State<EditorView>
     final path = _ws.tabPath(i);
     return TabInfo(
       id: _ws.tabId(i),
-      name: path == null ? widget.tr('status-untitled') : _shortName(path),
+      name: path == null ? widget.tr('status-untitled') : shortName(path),
       path: path,
       dirty: _ws.tabIsDirty(i),
       readOnly: _ws.tabReadOnly(i),

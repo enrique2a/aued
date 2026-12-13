@@ -39,6 +39,7 @@ class TabStrip extends StatefulWidget {
     required this.onClose,
     required this.onMove,
     required this.onNew,
+    this.onList,
     this.trailing,
   });
 
@@ -54,6 +55,9 @@ class TabStrip extends StatefulWidget {
   /// Moves the tab at the first index to the second.
   final void Function(int from, int to) onMove;
   final VoidCallback onNew;
+
+  /// Shows the list of open files; without it there is no list button.
+  final VoidCallback? onList;
 
   /// Taller on touch screens, for fingers.
   static double get height => touchPlatform ? 48 : 40;
@@ -164,6 +168,16 @@ class _TabStripState extends State<TabStrip> {
                 },
               ),
             ),
+            if (widget.onList case final onList?)
+              IconButton(
+                key: const Key('tab-list'),
+                icon: Badge.count(
+                  count: widget.tabs.length,
+                  child: const Icon(Icons.layers_outlined),
+                ),
+                tooltip: widget.tr('open-files-title'),
+                onPressed: onList,
+              ),
             IconButton(
               key: const Key('tab-new'),
               icon: const Icon(Icons.add),

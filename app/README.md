@@ -16,6 +16,11 @@ Work in progress. What works:
   file that is already open switches to its tab, and a file opened from an
   empty untitled tab takes its place. Closing the window asks first if
   anything is unsaved.
+- The list button beside + (with the number of tabs), or Open files… in
+  the ⋮ menu, lists every tab with its folder: tap one to switch, × to
+  close it. On phones it is a sheet from the bottom, and the strip, its
+  close buttons and the menus are sized for fingers (menus leave out the
+  shortcut keys, and the status line the help hint; Help is in ⋮).
 - Editing: typing, including Chinese through the system's input method;
   arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y; click, drag and
   double-click; the wheel, and a finger drag scrolls.
