@@ -21,7 +21,17 @@ class DocumentScrollBar extends StatefulWidget {
     required this.onPage,
     this.label,
     this.axis = Axis.vertical,
+    this.marks = const [],
+    this.currentMark,
+    this.cursorMark,
   });
+
+  /// Where search matches are, 0 to 1 along the track, drawn as ticks
+  /// (vertical bar only); `currentMark` is the current match's, drawn
+  /// stronger, and `cursorMark` the cursor's line, drawn across.
+  final List<double> marks;
+  final double? currentMark;
+  final double? cursorMark;
 
   final Axis axis;
 
@@ -207,6 +217,22 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
                     ),
                   ),
                 ),
+              if (vertical &&
+                  (widget.marks.isNotEmpty || widget.cursorMark != null))
+                Positioned.fill(
+                  child: CustomPaint(
+                    key: const Key('scroll-marks'),
+                    painter: _MarksPainter(
+                      marks: widget.marks,
+                      current: widget.currentMark,
+                      cursor: widget.cursorMark,
+                      match: scheme.tertiary,
+                      caret: scheme.primary,
+                      // On touch, along the bar's edge, under the thumb.
+                      width: touch ? 10 : DocumentScrollBar.width,
+                    ),
+                  ),
+                ),
               if (_scrolls)
                 Positioned(
                   top: vertical ? start : null,
@@ -267,6 +293,61 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
       },
     );
   }
+}
+
+/// The ticks on the track: search matches, the current one, the cursor.
+class _MarksPainter extends CustomPainter {
+  _MarksPainter({
+    required this.marks,
+    required this.current,
+    required this.cursor,
+    required this.match,
+    required this.caret,
+    required this.width,
+  });
+
+  final List<double> marks;
+  final double? current;
+  final double? cursor;
+  final Color match;
+  final Color caret;
+
+  /// How wide the ticks are, from the right edge.
+  final double width;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final left = size.width - width;
+    final paint = Paint()..color = match.withValues(alpha: 0.6);
+    for (final m in marks) {
+      canvas.drawRect(
+        Rect.fromLTWH(left, m * size.height - 1, width, 2),
+        paint,
+      );
+    }
+    final c = current;
+    if (c != null) {
+      canvas.drawRect(
+        Rect.fromLTWH(left, c * size.height - 2, width, 4),
+        Paint()..color = match,
+      );
+    }
+    final k = cursor;
+    if (k != null) {
+      canvas.drawRect(
+        Rect.fromLTWH(left, k * size.height - 1, width, 2),
+        Paint()..color = caret,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MarksPainter old) =>
+      !identical(marks, old.marks) ||
+      current != old.current ||
+      cursor != old.cursor ||
+      match != old.match ||
+      caret != old.caret;
 }
 
 /// The line shown beside the thumb while dragging.

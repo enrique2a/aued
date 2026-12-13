@@ -1259,6 +1259,65 @@ class EditorViewState extends State<EditorView>
     if (!reveal) _scrollX = _scrollX.clamp(0.0, most);
   }
 
+  // ------------------------------------------------------------ scroll marks
+
+  // The search matches' marks on the scroll bar, kept until the matches,
+  // the line count or the track's height change.
+  List<double> _marks = const [];
+  Object? _marksKey;
+
+  /// Where the lines with search matches are, 0 to 1, at most one mark
+  /// per pixel of a track `track` high: after a mark, the search goes on
+  /// from the first line of the next pixel, so a million matches cost
+  /// about as many steps as the track has pixels.
+  List<double> _searchMarks(double track) {
+    final search = _search;
+    if (search == null || _pendingSearch != null || search.matches.isEmpty) {
+      return const [];
+    }
+    final matches = search.matches;
+    final count = _ws.lineCount;
+    final rows = math.max(1, track.round());
+    final key = (matches, count, rows);
+    if (key == _marksKey) return _marks;
+    final marks = <double>[];
+    var i = 0;
+    while (i < matches.length) {
+      final line = _lineOf(matches[i].$1);
+      marks.add((line + 0.5) / count);
+      final row = line * rows ~/ count;
+      final next = ((row + 1) * count / rows).ceil();
+      if (next >= count) break;
+      final from = _ws.lineStart(math.max(next, line + 1));
+      // The first match at or after `from`.
+      var lo = i + 1, hi = matches.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (matches[mid].$1 < from) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      i = lo;
+    }
+    _marksKey = key;
+    return _marks = marks;
+  }
+
+  /// The current match's line, 0 to 1; null without one.
+  double? _currentMark() {
+    final search = _search;
+    if (search == null || _pendingSearch != null) return null;
+    final i = search.current;
+    if (i < 0 || i >= search.matches.length) return null;
+    return (_lineOf(search.matches[i].$1) + 0.5) / _ws.lineCount;
+  }
+
+  /// The search marks, for tests.
+  @visibleForTesting
+  List<double> get searchMarks => _marks;
+
   bool _blocked() {
     if (!_readOnly) return false;
     _say(widget.tr('read-only-hint'));
@@ -3052,6 +3111,9 @@ class EditorViewState extends State<EditorView>
                 () => _scrollBy(d * (_height - _rowHeight(_topLine))),
               ),
               label: (p) => _scrollLabel(p, shown),
+              marks: _searchMarks(_height),
+              currentMark: _currentMark(),
+              cursorMark: (line + 0.5) / _ws.lineCount,
             ),
           ),
           if (_panelShown) _panelLayer(constraints.biggest, barWidth),
