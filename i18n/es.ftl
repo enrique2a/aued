@@ -173,3 +173,8 @@ menu-full-screen = Pantalla completa (F11)
 menu-larger = Ventana más grande
 menu-smaller = Ventana más pequeña
 menu-fit-screen = Ajustar ventana a la pantalla
+
+## Android: archivos en el almacenamiento compartido
+
+storage-access-question = Para abrir y guardar archivos fuera de su propia carpeta, aued necesita "Acceso a todos los archivos". ¿Permitirlo en la siguiente pantalla?
+storage-app-folder-only = Sin "Acceso a todos los archivos", solo se muestra la carpeta propia de aued

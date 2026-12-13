@@ -53,8 +53,15 @@ Work in progress. What works:
   maximized if it was; both are saved in `settings` (`window = 1280x720`,
   `window-maximized = yes`).
 
+- On Android the back button closes the file browser or the search
+  first, and then quits, asking first if anything is unsaved. Open and
+  Save as start in the phone's shared storage (`/storage/emulated/0`)
+  after asking once for "All files access"; without it they use the
+  app's own folder, and say so. The settings live in the app's folder.
+
 The look is Material 3, light or dark as the system is set. Linux and
-Windows desktops are set up; Android comes later.
+Windows desktops and Android are set up; the touch layout for phones
+comes next.
 
 ## Run (Linux)
 
@@ -82,6 +89,32 @@ flutter build windows    # build\windows\x64\runner\Release\aued.exe
 The Windows build also runs cargo itself and puts `aued_ffi.dll` next to
 `aued.exe`. The window code is in `windows/runner/flutter_window.cpp`
 (`aued/window`), and in `linux/runner/my_application.cc` for Linux.
+
+## Run (Android)
+
+Needs the Android SDK and NDK (Android Studio installs both), the Rust
+Android targets and `cargo-ndk`:
+
+```sh
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk
+```
+
+Then, with a phone connected (USB debugging on) or an emulator running:
+
+```sh
+cd app
+flutter devices                      # the device id
+flutter run -d <device id>           # r reloads, R restarts, q quits
+flutter build apk --release          # build/app/outputs/flutter-apk/app-release.apk
+```
+
+The Gradle build runs `cargo ndk` itself for each ABI (only the device's
+one with `flutter run`) and packs `libaued_ffi.so` into the APK. Hot
+reload only applies Dart changes: after a change in Rust, the
+translations or the Kotlin code, quit and run again. The Android code
+is in `android/app/src/main/kotlin/com/aurlen/aued/MainActivity.kt`
+(`aued/storage`).
 
 ## Test
 

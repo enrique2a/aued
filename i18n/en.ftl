@@ -172,3 +172,8 @@ menu-full-screen = Full screen (F11)
 menu-larger = Larger window
 menu-smaller = Smaller window
 menu-fit-screen = Fit window to screen
+
+## Android: files in the shared storage
+
+storage-access-question = To open and save files outside its own folder, aued needs "All files access". Allow it in the next screen?
+storage-app-folder-only = Without "All files access", only aued's own folder is shown

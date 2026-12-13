@@ -1,0 +1,182 @@
+// Android only: the shared storage's access, and the back button. A fake
+// stands in for MainActivity.kt; folders are temporary ones.
+
+import 'dart:io';
+
+import 'package:aued/src/aued_ffi.dart';
+import 'package:aued/src/editor_app.dart';
+import 'package:aued/src/editor_view.dart';
+import 'package:aued/src/storage.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'aued_ffi_test.dart' show loadLib;
+
+/// Grants access when asked if `grant` is set, and counts the asks.
+class FakeStorage implements Storage {
+  FakeStorage(this.shared, this.app, {required this.grant});
+
+  final String shared;
+  final String app;
+  final bool grant;
+  bool access = false;
+  int requests = 0;
+
+  @override
+  Future<bool> hasAccess() async => access;
+
+  @override
+  Future<bool> requestAccess() async {
+    requests++;
+    access = grant;
+    return access;
+  }
+
+  @override
+  Future<String> sharedFolder() async => shared;
+
+  @override
+  Future<String> appFolder() async => app;
+}
+
+void main() {
+  late AuedLib lib;
+  late Workspace ws;
+  late Directory dir;
+  late String shared;
+  late String app;
+
+  setUpAll(() => lib = loadLib());
+  setUp(() {
+    ws = lib.newWorkspace();
+    dir = Directory(
+      Directory.systemTemp
+          .createTempSync('aued_android_')
+          .resolveSymbolicLinksSync(),
+    );
+    shared = '${dir.path}/shared';
+    app = '${dir.path}/app';
+    Directory('$shared/Documents').createSync(recursive: true);
+    Directory(app).createSync();
+  });
+  tearDown(() {
+    ws.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  String tr(String key, [Map<String, String> args = const {}]) =>
+      lib.translate('en', key, args);
+
+  Future<EditorViewState> show(WidgetTester tester, Storage storage) async {
+    await tester.pumpWidget(EditorApp(workspace: ws, tr: tr, storage: storage));
+    await tester.pump();
+    return tester.state<EditorViewState>(find.byType(EditorView));
+  }
+
+  Future<void> ctrlO(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyO);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+  }
+
+  final question = find.byKey(const Key('question'));
+
+  testWidgets('without access, Open asks once; granted, it starts in the '
+      'shared storage', (tester) async {
+    final storage = FakeStorage(shared, app, grant: true);
+    final s = await show(tester, storage);
+    await ctrlO(tester);
+    expect(find.text(tr('storage-access-question')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('yes')));
+    await tester.pumpAndSettle();
+    expect(storage.requests, 1);
+    expect(s.browser?.dir, shared);
+    expect(find.text('Documents/'), findsOneWidget);
+  });
+
+  testWidgets('refused, it starts in the app folder, says why, and does not '
+      'ask again', (tester) async {
+    final storage = FakeStorage(shared, app, grant: false);
+    final s = await show(tester, storage);
+    await ctrlO(tester);
+    await tester.tap(find.byKey(const Key('no')));
+    await tester.pumpAndSettle();
+    expect(storage.requests, 0);
+    expect(s.browser?.dir, app);
+    expect(find.text(tr('storage-app-folder-only')), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    await ctrlO(tester);
+    expect(question, findsNothing);
+    expect(s.browser?.dir, app);
+  });
+
+  testWidgets('with access, or a file open, nothing is asked', (tester) async {
+    final storage = FakeStorage(shared, app, grant: true)..access = true;
+    final s = await show(tester, storage);
+    await ctrlO(tester);
+    expect(question, findsNothing);
+    expect(s.browser?.dir, shared);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    storage.access = false;
+    File('$app/nota.txt').writeAsStringSync('hola');
+    ws.open('$app/nota.txt');
+    await ctrlO(tester);
+    expect(question, findsNothing, reason: "the file's folder is used");
+    expect(s.browser?.dir, app);
+  });
+
+  testWidgets('back closes the browser, then find, then quits, asking if '
+      'anything is unsaved', (tester) async {
+    final popped = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        popped.add(call.method);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final storage = FakeStorage(shared, app, grant: true)..access = true;
+    final s = await show(tester, storage);
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+
+    await ctrlO(tester);
+    expect(s.browser, isNotNull);
+    await back();
+    expect(s.browser, isNull);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(s.search, isNotNull);
+    await back();
+    expect(s.search, isNull);
+
+    ws.insert('x');
+    await back();
+    expect(question, findsOneWidget);
+    await tester.tap(find.byKey(const Key('no')));
+    await tester.pumpAndSettle();
+    expect(popped, isNot(contains('SystemNavigator.pop')));
+
+    await back();
+    await tester.tap(find.byKey(const Key('yes')));
+    await tester.pumpAndSettle();
+    expect(popped, contains('SystemNavigator.pop'));
+  });
+}

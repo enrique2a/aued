@@ -13,6 +13,7 @@ import 'editor_app.dart'
 import 'find_bar.dart';
 import 'help_dialog.dart';
 import 'window.dart';
+import 'storage.dart';
 import 'tab_strip.dart';
 
 /// The editing area and its status line. The editing logic is in the
@@ -33,10 +34,14 @@ class EditorView extends StatefulWidget {
     this.autofocus = true,
     this.languageChoice,
     this.window,
+    this.storage,
   });
 
   /// The desktop window, sized from the menu and F11; null on phones.
   final WindowControl? window;
+
+  /// On Android, access to the shared storage; null elsewhere.
+  final Storage? storage;
 
   final Workspace workspace;
   final Translate tr;
@@ -467,16 +472,43 @@ class EditorViewState extends State<EditorView>
 
   /// Opens the Save as browser in the current file's folder (else the
   /// current folder, else home).
-  void _openSaveAs() {
-    final dir = _folderOf(_ws.tabPath(_ws.activeTab));
-    _showBrowser(BrowserMode.save, dir);
-  }
+  Future<void> _openSaveAs() => _browseFrom(BrowserMode.save);
 
   /// Ctrl+O: the browser in Open mode, in the current file's folder.
-  void _openOpen() =>
-      _showBrowser(BrowserMode.open, _folderOf(_ws.tabPath(_ws.activeTab)));
+  Future<void> _openOpen() => _browseFrom(BrowserMode.open);
+
+  Future<void> _browseFrom(BrowserMode mode) async {
+    final (dir, note) = await _startFolder();
+    _showBrowser(mode, dir);
+    if (note != null && mounted && _browser != null) _say(note);
+  }
+
+  /// Whether the user was asked for storage access in this run already.
+  bool _askedAccess = false;
+
+  /// Where the browser starts: the current file's folder. Without one,
+  /// on Android the shared storage, asking for access the first time it
+  /// is missing; if refused, the app's own folder, with a note saying
+  /// why. Elsewhere, empty: the library then picks the current folder,
+  /// else home.
+  Future<(String, String?)> _startFolder() async {
+    final dir = _folderOf(_ws.tabPath(_ws.activeTab));
+    final storage = widget.storage;
+    if (dir.isNotEmpty || storage == null) return (dir, null);
+    var access = await storage.hasAccess();
+    if (!access && !_askedAccess && mounted) {
+      _askedAccess = true;
+      final tr = widget.tr;
+      if (await askYesNo(context, tr, tr('storage-access-question'))) {
+        access = await storage.requestAccess();
+      }
+    }
+    if (access) return (await storage.sharedFolder(), null);
+    return (await storage.appFolder(), widget.tr('storage-app-folder-only'));
+  }
 
   void _showBrowser(BrowserMode mode, String dir) {
+    if (!mounted) return;
     final (browser, error) = _ws.lib.openBrowser(mode, dir);
     if (browser == null) {
       _onBrowserAction(error);
@@ -1048,7 +1080,15 @@ class EditorViewState extends State<EditorView>
 
   void _onPointerDown(PointerDownEvent e) {
     if (_pointer != null) return;
-    _focus.requestFocus();
+    if (_focus.hasFocus) {
+      // Already focused, so the focus listener won't run: ask for the
+      // on-screen keyboard again (it may have been hidden, or Android may
+      // have ignored the request made at start).
+      _openInput();
+      _input?.show();
+    } else {
+      _focus.requestFocus();
+    }
     _pointer = e.pointer;
     _touch = e.kind == PointerDeviceKind.touch;
     _downAt = e.localPosition;
@@ -1302,6 +1342,28 @@ class EditorViewState extends State<EditorView>
     final browser = _browser;
     final scheme = Theme.of(context).colorScheme;
     _useColors(scheme);
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _onBack();
+      },
+      child: _body(name, browser, scheme),
+    );
+  }
+
+  /// Android's back: closes the browser or the find bar, else quits,
+  /// asking first if anything is unsaved.
+  Future<void> _onBack() async {
+    if (_browser != null) {
+      _closeBrowser();
+    } else if (_search != null) {
+      _closeFind();
+    } else if (await confirmQuit()) {
+      await SystemNavigator.pop();
+    }
+  }
+
+  Widget _body(String name, FileBrowser? browser, ColorScheme scheme) {
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,

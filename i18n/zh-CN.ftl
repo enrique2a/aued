@@ -172,3 +172,8 @@ menu-full-screen = 全屏 (F11)
 menu-larger = 放大窗口
 menu-smaller = 缩小窗口
 menu-fit-screen = 窗口适合屏幕
+
+## Android：共享存储中的文件
+
+storage-access-question = 要在自己的文件夹之外打开和保存文件，aued 需要"所有文件访问权限"。在下一个页面中允许吗？
+storage-app-folder-only = 没有"所有文件访问权限"，只显示 aued 自己的文件夹

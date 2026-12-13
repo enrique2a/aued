@@ -19,6 +19,7 @@ migration:
       create_revision: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
       base_revision: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
     - platform: windows
+    - platform: android
       create_revision: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
       base_revision: 7ba05ddf9b7af365a5d690bd7c42718d74a17a75
 

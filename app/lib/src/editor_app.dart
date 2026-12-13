@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'aued_ffi.dart';
 import 'editor_view.dart';
 import 'window.dart';
+import 'storage.dart';
 
 /// Looks up a translated text: `tr('opened', {'file': name})`.
 typedef Translate = String Function(String key, [Map<String, String> args]);
@@ -111,10 +112,14 @@ class AuedApp extends StatefulWidget {
     required this.lang,
     this.message,
     this.window,
+    this.storage,
   });
 
   /// The desktop window, to size from the menu; its size is saved.
   final WindowControl? window;
+
+  /// On Android, access to the shared storage.
+  final Storage? storage;
 
   final AuedLib lib;
   final Workspace workspace;
@@ -178,6 +183,7 @@ class _AuedAppState extends State<AuedApp> {
     lang: _lang,
     message: widget.message,
     window: widget.window,
+    storage: widget.storage,
     languageChoice: LanguageChoice(
       languages: _languages,
       translate: widget.lib.translate,
@@ -199,10 +205,14 @@ class EditorApp extends StatelessWidget {
     this.themeMode = ThemeMode.system,
     this.languageChoice,
     this.window,
+    this.storage,
   });
 
   /// The desktop window, for the menu's Window entries.
   final WindowControl? window;
+
+  /// On Android, access to the shared storage.
+  final Storage? storage;
 
   /// Lets the help screen change the language; without it, help only
   /// shows the keys.
@@ -239,6 +249,7 @@ class EditorApp extends StatelessWidget {
           autofocus: autofocus,
           languageChoice: languageChoice,
           window: window,
+          storage: storage,
         ),
       ),
     ),

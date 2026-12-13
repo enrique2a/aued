@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'src/aued_ffi.dart';
 import 'src/editor_app.dart';
 import 'src/window.dart';
+import 'src/storage.dart';
 
 /// `aued [-r|--read-only] [file...]`: opens each file in a tab (a missing
 /// one is created by the first save), or an empty untitled tab; `-r` locks
@@ -44,6 +45,7 @@ Future<void> main(List<String> args) async {
       lang: lang,
       message: message,
       window: window,
+      storage: Platform.isAndroid ? const Storage() : null,
     ),
   );
 }
