@@ -1,8 +1,8 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
 import 'editor_app.dart' show Translate;
+import 'touch.dart';
 
 /// What the strip shows for one tab.
 class TabInfo {
@@ -55,7 +55,8 @@ class TabStrip extends StatefulWidget {
   final void Function(int from, int to) onMove;
   final VoidCallback onNew;
 
-  static const double height = 40;
+  /// Taller on touch screens, for fingers.
+  static double get height => touchPlatform ? 48 : 40;
 
   @override
   State<TabStrip> createState() => _TabStripState();
@@ -115,12 +116,6 @@ class _TabStripState extends State<TabStrip> {
     }
   }
 
-  /// A mouse drags a tab at once; a finger needs a long press, so a
-  /// swipe still scrolls the strip.
-  static bool get _touchFirst =>
-      defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS;
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -157,7 +152,9 @@ class _TabStripState extends State<TabStrip> {
                   );
                   return KeyedSubtree(
                     key: ValueKey(tab.id),
-                    child: _touchFirst
+                    // A mouse drags a tab at once; a finger needs a long
+                    // press, so a swipe still scrolls the strip.
+                    child: touchPlatform
                         ? ReorderableDelayedDragStartListener(
                             index: i,
                             child: child,
@@ -227,7 +224,10 @@ class _Tab extends StatelessWidget {
         // The middle button closes, as in browsers.
         onTertiaryTapUp: (_) => onClose(),
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 96, maxWidth: 220),
+          constraints: BoxConstraints(
+            minWidth: touchPlatform ? 120 : 96,
+            maxWidth: 220,
+          ),
           child: Padding(
             padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
             child: Row(
@@ -245,7 +245,7 @@ class _Tab extends StatelessWidget {
                   ),
                 Flexible(
                   // On a phone a long press drags the tab, so no tooltip.
-                  child: info.path == null || _TabStripState._touchFirst
+                  child: info.path == null || touchPlatform
                       ? label
                       : Tooltip(
                           message: info.path,
@@ -263,7 +263,10 @@ class _Tab extends StatelessWidget {
                   key: Key('tab-close-$index'),
                   icon: const Icon(Icons.close, size: 16),
                   tooltip: tr('tab-close'),
-                  visualDensity: VisualDensity.compact,
+                  // A finger gets the full 48 px target.
+                  visualDensity: touchPlatform
+                      ? VisualDensity.standard
+                      : VisualDensity.compact,
                   onPressed: onClose,
                 ),
               ],

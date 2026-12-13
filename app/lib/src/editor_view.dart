@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +18,7 @@ import 'recent.dart';
 import 'scroll_bar.dart';
 import 'storage.dart';
 import 'tab_strip.dart';
+import 'touch.dart';
 
 /// The editing area and its status line. The editing logic is in the
 /// Rust library; this widget draws the visible lines, turns keys, taps,
@@ -865,7 +865,8 @@ class EditorViewState extends State<EditorView>
     _focusEditor();
   }
 
-  /// A menu entry: its label, and its keys at the right.
+  /// A menu entry: its label, and its keys at the right. Touch screens
+  /// leave the keys out: there is seldom a keyboard, and little width.
   PopupMenuItem<void Function()> _menuItem(
     String key,
     String label,
@@ -876,18 +877,20 @@ class EditorViewState extends State<EditorView>
     key: Key(key),
     value: action,
     enabled: enabled,
-    child: Row(
-      children: [
-        Expanded(child: Text(label)),
-        const SizedBox(width: 24),
-        Text(
-          keys,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+    child: touchPlatform || keys.isEmpty
+        ? Text(label)
+        : Row(
+            children: [
+              Expanded(child: Text(label)),
+              const SizedBox(width: 24),
+              Text(
+                keys,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ),
-        ),
-      ],
-    ),
   );
 
   // ------------------------------------------------------------ find
@@ -1813,12 +1816,14 @@ class EditorViewState extends State<EditorView>
                           ?.copyWith(color: scheme.onSurfaceVariant),
                     ),
                   ),
-                  Text(
-                    widget.tr('status-help-hint'),
-                    key: const Key('help-hint'),
-                    style: Theme.of(context).textTheme.bodySmall
-                        ?.copyWith(color: scheme.outline),
-                  ),
+                  // Phones have Help in the ⋮ menu, and need the width.
+                  if (!touchPlatform)
+                    Text(
+                      widget.tr('status-help-hint'),
+                      key: const Key('help-hint'),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: scheme.outline),
+                    ),
                 ],
               ),
             ),
@@ -2011,13 +2016,6 @@ class EditorViewState extends State<EditorView>
     );
   }
 
-  /// Touch screens get a scroll bar that fades, over the text; elsewhere
-  /// it is always there, beside it.
-  bool get _touchUi => switch (defaultTargetPlatform) {
-    TargetPlatform.android || TargetPlatform.iOS => true,
-    _ => false,
-  };
-
   /// The top of the view as a line number with a fraction.
   double get _topPosition {
     final h = _painter(_topLine).height;
@@ -2072,7 +2070,7 @@ class EditorViewState extends State<EditorView>
   Widget _area() => LayoutBuilder(
     builder: (context, constraints) {
       _measureGutter();
-      final touch = _touchUi;
+      final touch = touchPlatform;
       final barWidth = touch ? 0.0 : DocumentScrollBar.width;
       final width = math.max(
         constraints.maxWidth - _gutterWidth - 8 - barWidth,

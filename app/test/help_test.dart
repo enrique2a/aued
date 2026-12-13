@@ -4,6 +4,7 @@ import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
 import 'package:aued/src/help_dialog.dart';
+import 'package:aued/src/touch.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -94,7 +95,7 @@ void main() {
     // The text has the keys again.
     await press(tester, LogicalKeyboardKey.enter);
     expect(ws.text, '\n');
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('picking a language changes the whole app at once and keeps '
       'the tabs', (tester) async {
@@ -120,7 +121,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('帮助'), findsOneWidget);
     expect(find.text('新建标签页'), findsOneWidget);
-  });
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a language that could not be saved says so', (tester) async {
     await show(tester, saveError: 'no se pudo');
@@ -130,6 +131,27 @@ void main() {
     expect(find.text('no se pudo'), findsOneWidget);
     expect(find.text('Ayuda'), findsOneWidget, reason: 'changed anyway');
   });
+
+  testWidgets(
+    'phones show no help hint and no keys in the menu',
+    (tester) async {
+      await show(tester);
+      final touch = touchPlatform;
+      expect(
+        find.byKey(const Key('help-hint')),
+        touch ? findsNothing : findsOne,
+      );
+      await tester.tap(find.byKey(const Key('menu')));
+      await tester.pumpAndSettle();
+      expect(find.text('Help'), findsOneWidget);
+      expect(find.text('Ctrl+T'), touch ? findsNothing : findsOneWidget);
+      expect(find.text('F10'), touch ? findsNothing : findsOneWidget);
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    }),
+  );
 
   testWidgets('the ⋮ menu runs the commands', (tester) async {
     ws.insert('uno\ndos\ntres');
