@@ -163,8 +163,8 @@ help-text-app =
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
     Ctrl+Q          Quit (asks if there are unsaved changes)
-    F11             Full screen on or off; the ⋮ menu also maximizes, enlarges, shrinks or fits the window to the screen
-    ⋮ menu          Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
+    F11             Full screen on or off; the Window menu also maximizes, enlarges, shrinks or fits the window to the screen
+    View menu       Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
 context-undo = Undo
 context-redo = Redo
@@ -178,14 +178,19 @@ context-copy-line-number = Copy line number
 copied-line-number = Copied line number { $number }
 scroll-line = Line { $line } of { $total }
 cut-done = Cut
+menu-group-file = File
+menu-group-edit = Edit
+menu-group-search = Search
+menu-group-view = View
+menu-group-window = Window
+menu-group-help = Help
 menu-new-tab = New tab
 menu-open = Open…
-menu-open-recent = Open recent…
+menu-open-recent = Open recent
 menu-open-files = Open files…
 menu-save = Save
 menu-save-as = Save as…
 menu-close-tab = Close tab
-recent-title = Recent files
 recent-none = No recent files yet.
 recent-missing = { $file } is no longer there; taken out of the list.
 open-files-title = Open files

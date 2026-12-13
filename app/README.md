@@ -15,13 +15,13 @@ Work in progress. What works:
   dot marks unsaved tabs; the strip scrolls when there are many. Opening a
   file that is already open switches to its tab, and a file opened from an
   empty untitled tab takes its place. Closing the window, Ctrl+Q or Quit
-  in the ⋮ menu asks first if anything is unsaved (iOS has no Quit:
+  in the File menu asks first if anything is unsaved (iOS has no Quit:
   apps there don't close themselves).
 - The list button beside + (with the number of tabs), or Open files… in
-  the ⋮ menu, lists every tab with its folder: tap one to switch, × to
+  the File menu, lists every tab with its folder: tap one to switch, × to
   close it. On phones it is a sheet from the bottom, and the strip, its
   close buttons and the menus are sized for fingers (menus leave out the
-  shortcut keys, and the status line the help hint; Help is in ⋮).
+  shortcut keys, and the status line the help hint; Help is in the menus).
 - The edit panel, for fingers: a round button over the text opens, in its
   place, a panel of large buttons in three sections. Move: arrows, words,
   pages, line start, middle and end, document start and end, go to line.
@@ -33,17 +33,17 @@ Work in progress. What works:
   the top left, 5 lines down and 120 px (about 3 cm on a desktop screen)
   from the left, and a double tap on the grip ⠿ takes it back there.
   Whether it is open and where it is are kept for next time
-  (`edit_panel_open`, `edit_panel_pos`). Edit panel in the ⋮ menu turns it
-  on or off (saved as `edit_panel`); it starts on for phones and for
+  (`edit_panel_open`, `edit_panel_pos`). Edit panel in the View menu turns
+  it on or off (saved as `edit_panel`); it starts on for phones and for
   Windows over remote desktop (RDP), and off for other desktops. On a
   desktop its keyboard button turns Keyboard space on and off, at the last
   size chosen (a third at first).
-- Keyboard space… in the ⋮ menu (desktops only) leaves a band at the
+- Keyboard space in the View menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
-  phone's on-screen keyboard over remote desktop, which the app can't
-  see. The text, status line and panel stay above it. It shows while
-  typing in the text or the find bar, a tap on it hides it until a size
-  is chosen again, and the size is saved as `keyboard_space`.
+  phone's on-screen keyboard over remote desktop, which the app can't see.
+  The text, status line and panel stay above it. It shows while typing in
+  the text or the find bar, a tap on it hides it until a size is chosen
+  again, and the size is saved as `keyboard_space`.
 - Editing: typing, including Chinese through the system's input method;
   arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y; click, drag and
   double-click; the wheel, and a finger drag scrolls.
@@ -88,20 +88,25 @@ Work in progress. What works:
 - F10 or Ctrl+H shows help: every key, and the language (English,
   Español, 中文). A new language applies at once and is saved in the same
   `settings` file the console uses.
-- The ⋮ menu at the right of the tabs has New tab, Open, Open recent,
-  Save, Save as, Close tab, Find, Replace, Go to line, Read-only and
-  Help, for when the keys aren't known or at hand. Open recent lists the
-  last 10 files opened or saved (also from the command line), newest
-  first; they're kept in a `recent` file next to `settings`, one path a
-  line, and a file that is gone is taken out of the list.
-- On the desktop the ⋮ menu also sizes the window, for when its borders
-  can't be dragged (as over RDP): Maximized, Full screen (also F11; Esc
-  leaves it), Larger and Smaller window (a tenth of the screen at a time,
-  keeping it on the screen) and Fit window to screen. The window opens
-  at its last size, made to fit if the screen is smaller now, and
+- Menus, for when the keys aren't known or at hand: on a desktop a menu
+  bar (File, Edit, Search, View, Window, Help) above the tabs, with each
+  command's keys beside it; on a phone the same menus as submenus of the ⋮
+  button at the right of the tabs. File has New tab, Open, Open recent,
+  Open files, Save, Save as, Close tab and Quit; Edit has undo, the
+  clipboard, selecting, the mark, the copy commands and Read-only; Search
+  has Find, Replace and Go to line; View has Edit panel, Keyboard space
+  and Full screen; Window sizes the window and lists the tabs to switch
+  to. Open recent lists the last 10 files opened or saved (also from the
+  command line), newest first; they're kept in a `recent` file next to
+  `settings`, one path a line, and a file that is gone is taken out of the
+  list.
+- On the desktop the Window menu also sizes the window, for when its
+  borders can't be dragged (as over RDP): Maximized, Full screen (also
+  F11; Esc leaves it), Larger and Smaller window (a tenth of the screen at
+  a time, keeping it on the screen) and Fit window to screen. The window
+  opens at its last size, made to fit if the screen is smaller now, and
   maximized if it was; both are saved in `settings` (`window = 1280x720`,
   `window-maximized = yes`).
-
 - On Android the back button closes the file browser or the search
   first, and then quits, asking first if anything is unsaved. Open and
   Save as start in the phone's shared storage (`/storage/emulated/0`)

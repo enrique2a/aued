@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -176,10 +177,7 @@ void main() {
       final desktop = !touchPlatform;
       final button = find.byKey(const Key('panel-button'));
       expect(button, desktop ? findsNothing : findsOneWidget);
-      await tap(tester, 'menu');
-      await tester.ensureVisible(find.byKey(const Key('menu-edit-panel')));
-      await tester.pumpAndSettle();
-      await tap(tester, 'menu-edit-panel');
+      await pickMenu(tester, 'menu-group-view', 'menu-edit-panel');
       expect(button, desktop ? findsOneWidget : findsNothing);
       expect(saved['edit_panel'], desktop ? 'on' : 'off');
     },
@@ -256,11 +254,9 @@ void main() {
     expect(band, findsNothing);
 
     // A size from the menu is the one the button uses next.
-    await tap(tester, 'menu');
-    await tester.ensureVisible(find.byKey(const Key('menu-keyboard-space')));
-    await tester.pumpAndSettle();
-    await tap(tester, 'menu-keyboard-space');
-    await tap(tester, 'keyboard-space-50');
+    await pickMenu(tester, 'menu-group-view', 'keyboard-space-50', [
+      'menu-keyboard-space',
+    ]);
     await tap(tester, 'panel-keyboard-space');
     expect(band, findsNothing);
     await tap(tester, 'panel-keyboard-space');

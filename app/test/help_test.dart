@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -102,14 +103,18 @@ void main() {
     ws.insert('hola');
     ws.newTab();
     final (_, saved) = await show(tester);
+    // The dialog's title; the menu bar has a Help too.
+    Finder inHelp(String text) =>
+        find.descendant(of: help, matching: find.text(text));
     await press(tester, LogicalKeyboardKey.f10);
-    expect(find.text('Help'), findsOneWidget);
+    expect(inHelp('Help'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('lang-es')));
     await tester.pumpAndSettle();
     expect(saved, ['es']);
-    expect(find.text('Ayuda'), findsOneWidget);
+    expect(inHelp('Ayuda'), findsOneWidget);
     expect(find.text('Pestaña nueva'), findsOneWidget);
+    expect(find.text('Archivo'), findsOneWidget, reason: 'the menu bar');
     expect(find.text('Cerrar'), findsOneWidget, reason: "Material's own");
     await tester.tap(find.byKey(const Key('help-close')));
     await tester.pumpAndSettle();
@@ -119,7 +124,7 @@ void main() {
     await press(tester, LogicalKeyboardKey.f10);
     await tester.tap(find.byKey(const Key('lang-zh-CN')));
     await tester.pumpAndSettle();
-    expect(find.text('帮助'), findsOneWidget);
+    expect(inHelp('帮助'), findsOneWidget);
     expect(find.text('新建标签页'), findsOneWidget);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
@@ -141,10 +146,17 @@ void main() {
         find.byKey(const Key('help-hint')),
         touch ? findsNothing : findsOne,
       );
-      await tester.tap(find.byKey(const Key('menu')));
-      await tester.pumpAndSettle();
-      expect(find.text('Help'), findsOneWidget);
+      // A desktop has a menu bar; a phone, a ⋮ button.
+      expect(
+        find.byKey(const Key('menu-bar')),
+        touch ? findsNothing : findsOne,
+      );
+      expect(find.byKey(const Key('menu')), touch ? findsOne : findsNothing);
+      await openMenu(tester, 'menu-group-file');
+      expect(find.text('New tab'), findsOneWidget);
       expect(find.text('Ctrl+T'), touch ? findsNothing : findsOneWidget);
+      await closeMenus(tester);
+      await openMenu(tester, 'menu-group-help');
       expect(find.text('F10'), touch ? findsNothing : findsOneWidget);
     },
     variant: TargetPlatformVariant({
@@ -153,43 +165,66 @@ void main() {
     }),
   );
 
-  testWidgets('the ⋮ menu runs the commands', (tester) async {
+  testWidgets('the menus run the commands', (tester) async {
     ws.insert('uno\ndos\ntres');
     final (s, _) = await show(tester);
-    Future<void> pick(String key) async {
-      await tester.tap(find.byKey(const Key('menu')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(Key(key)));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(Key(key)));
-      await tester.pumpAndSettle();
-    }
 
-    await pick('menu-find');
+    await pickMenu(tester, 'menu-group-search', 'menu-find');
     expect(s.search, isNotNull);
     await press(tester, LogicalKeyboardKey.escape);
-    await pick('menu-replace');
+    await pickMenu(tester, 'menu-group-search', 'menu-replace');
     expect(find.byKey(const Key('replace-field')), findsOneWidget);
     await press(tester, LogicalKeyboardKey.escape);
 
-    await pick('menu-goto');
+    await pickMenu(tester, 'menu-group-search', 'menu-goto');
     expect(find.byKey(const Key('goto-dialog')), findsOneWidget);
     await press(tester, LogicalKeyboardKey.escape);
 
-    await pick('menu-read-only');
+    await pickMenu(tester, 'menu-group-edit', 'menu-read-only');
     expect(ws.tabReadOnly(0), isTrue);
-    await tester.tap(find.byKey(const Key('menu')));
-    await tester.pumpAndSettle();
-    final item = tester.widget<CheckedPopupMenuItem<void Function()>>(
-      find.byKey(const Key('menu-read-only')),
+    await openMenu(tester, 'menu-group-edit');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('menu-read-only')),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+      reason: 'checked',
     );
-    expect(item.checked, isTrue);
+    await tester.ensureVisible(find.byKey(const Key('menu-read-only')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('menu-read-only')));
     await tester.pumpAndSettle();
     expect(ws.tabReadOnly(0), isFalse);
 
-    await pick('menu-help');
+    // The editor keeps the keys after a menu command.
+    await pickMenu(tester, 'menu-group-edit', 'context-select-all');
+    await press(tester, LogicalKeyboardKey.backspace);
+    expect(ws.text, '');
+    await pickMenu(tester, 'menu-group-edit', 'context-undo');
+    expect(ws.text, 'uno\ndos\ntres');
+
+    await pickMenu(tester, 'menu-group-help', 'menu-help');
     expect(help, findsOneWidget);
+  });
+
+  testWidgets('Window lists the tabs, the active one checked', (tester) async {
+    ws.newTab();
+    ws.insert('x');
+    await show(tester);
+    expect(ws.activeTab, 1);
+    await openMenu(tester, 'menu-group-window');
+    expect(find.text('[Untitled] •'), findsOneWidget, reason: 'unsaved');
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('menu-tab-1')),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const Key('menu-tab-0')));
+    await tester.pumpAndSettle();
+    expect(ws.activeTab, 0);
   });
 
   testWidgets('a text command from the menu closes the file browser', (
@@ -198,10 +233,7 @@ void main() {
     final (s, _) = await show(tester);
     await press(tester, LogicalKeyboardKey.keyO, ctrl: true);
     expect(s.browser, isNotNull);
-    await tester.tap(find.byKey(const Key('menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('menu-find')));
-    await tester.pumpAndSettle();
+    await pickMenu(tester, 'menu-group-search', 'menu-find');
     expect(s.browser, isNull);
     expect(s.search, isNotNull);
   });

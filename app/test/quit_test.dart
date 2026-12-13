@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -57,12 +58,7 @@ void main() {
   }
 
   Future<void> menuQuit(WidgetTester tester) async {
-    await tester.tap(find.byKey(const Key('menu')));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(const Key('menu-quit')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('menu-quit')));
-    await tester.pumpAndSettle();
+    await pickMenu(tester, 'menu-group-file', 'menu-quit');
   }
 
   Future<void> ctrlQ(WidgetTester tester) async {
@@ -112,10 +108,9 @@ void main() {
     tester,
   ) async {
     await show(tester);
-    await tester.tap(find.byKey(const Key('menu')));
-    await tester.pumpAndSettle();
+    await openMenu(tester, 'menu-group-file');
     expect(find.byKey(const Key('menu-quit')), findsNothing);
-    await tester.tap(find.byKey(const Key('menu-help')), warnIfMissed: false);
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('menu-close-tab')), findsOneWidget);
+    await closeMenus(tester);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 }

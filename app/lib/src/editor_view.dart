@@ -14,6 +14,7 @@ import 'editor_app.dart'
 import 'find_bar.dart';
 import 'edit_panel.dart';
 import 'help_dialog.dart';
+import 'menus.dart';
 import 'open_files.dart';
 import 'paths.dart';
 import 'preferences.dart';
@@ -125,6 +126,9 @@ class EditorViewState extends State<EditorView>
   bool _temporaryMark = false;
 
   String? _message;
+
+  /// File ▸ Open recent: read when the File menu opens.
+  late List<String> _recentFiles = widget.recent?.list() ?? const [];
 
   // The edit panel: whether it is on (from the menu, saved), open (the
   // panel) or folded (its button), and how far it was dragged from the
@@ -1031,43 +1035,6 @@ class EditorViewState extends State<EditorView>
     return _keyboardSpaces.contains(value) ? value! : 0;
   }
 
-  /// The menu's Keyboard space: Off or a part of the window, saved.
-  Future<void> _chooseKeyboardSpace() async {
-    final tr = widget.tr;
-    final chosen = await showDialog<int>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        key: const Key('keyboard-space-dialog'),
-        title: Text(tr('keyboard-space-title')),
-        children: [
-          for (final percent in _keyboardSpaces)
-            SimpleDialogOption(
-              key: Key('keyboard-space-$percent'),
-              onPressed: () => Navigator.pop(context, percent),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 32,
-                    child: percent == _keyboardSpace
-                        ? const Icon(Icons.check, size: 20)
-                        : null,
-                  ),
-                  Text(
-                    percent == 0
-                        ? tr('keyboard-space-off')
-                        : tr('keyboard-space-percent', {'percent': '$percent'}),
-                  ),
-                ],
-              ),
-            ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (chosen != null) _setKeyboardSpace(chosen);
-    _focusEditor();
-  }
-
   void _setKeyboardSpace(int percent) {
     setState(() {
       _keyboardSpace = percent;
@@ -1552,41 +1519,17 @@ class EditorViewState extends State<EditorView>
     if (path != null) widget.recent?.add(path);
   }
 
-  /// The menu's Open recent: a list of the recent files to pick from. A
-  /// file that is gone is taken out of the list, with a message.
-  Future<void> _openRecent() async {
+  /// File ▸ Open recent ▸ a file. One that is gone is taken out of the
+  /// list, with a message.
+  void _openRecentFile(String path) {
     final recent = widget.recent;
     if (recent == null) return;
-    final tr = widget.tr;
-    final files = recent.list();
-    if (files.isEmpty) {
-      _say(tr('recent-none'));
-      return;
-    }
-    final path = await showDialog<String>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        key: const Key('recent-dialog'),
-        title: Text(tr('recent-title')),
-        children: [
-          for (final (i, file) in files.indexed)
-            ListTile(
-              key: Key('recent-$i'),
-              title: Text(shortName(file)),
-              subtitle: Text(folderOf(file)),
-              onTap: () => Navigator.pop(context, file),
-            ),
-        ],
-      ),
-    );
-    if (!mounted) return;
-    if (path == null) {
-      _focusEditor();
-    } else if (_ws.lib.pathKind(path) != PathKind.file) {
+    if (_ws.lib.pathKind(path) != PathKind.file) {
       recent.remove(path);
-      _say(tr('recent-missing', {'file': shortName(path)}));
+      _say(widget.tr('recent-missing', {'file': shortName(path)}));
       _focusEditor();
     } else {
+      if (_browser != null) _closeBrowser();
       _openFile(path);
     }
   }
@@ -2257,6 +2200,8 @@ class EditorViewState extends State<EditorView>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        // A phone has the menus behind ⋮ on the tab strip.
+        if (!touchPlatform) AppMenuBar(groups: _menuGroups()),
         TabStrip(
           tabs: [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
           active: _ws.activeTab,
@@ -2266,7 +2211,7 @@ class EditorViewState extends State<EditorView>
           onMove: _moveTab,
           onNew: _newTab,
           onList: _openFiles,
-          trailing: _menu(),
+          trailing: touchPlatform ? AppMenuButton(groups: _menuGroups()) : null,
         ),
         Expanded(
           child: browser == null
@@ -2422,99 +2367,234 @@ class EditorViewState extends State<EditorView>
   });
 
   /// The ⋮ menu, so the commands can be found without knowing the keys.
-  Widget _menu() {
+  /// The app's menus: File, Edit, Search, View, Window and Help. A
+  /// desktop shows them as a bar, a phone behind its ⋮ button.
+  List<MenuGroup> _menuGroups() {
     final tr = widget.tr;
-    final item = _menuItem;
+    final editable = !_readOnly;
+    final selected = _hasSelection;
+    final hasText = _ws.lengthChars > 0;
+    const ctrl = SingleActivator.new;
 
     /// A text command: over the file browser, close it first.
-    void Function() onText(void Function() action) => () {
+    VoidCallback onText(VoidCallback action) => () {
       if (_browser != null) _closeBrowser();
       action();
     };
 
-    return PopupMenuButton<void Function()>(
-      key: const Key('menu'),
-      icon: const Icon(Icons.more_vert),
-      tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-      onSelected: (action) => action(),
-      itemBuilder: (context) => [
-        item('menu-new-tab', tr('menu-new-tab'), 'Ctrl+T', _newTab),
-        item('menu-open', tr('menu-open'), 'Ctrl+O', _openOpen),
-        if (widget.recent != null)
-          item('menu-open-recent', tr('menu-open-recent'), '', _openRecent),
-        item('menu-open-files', tr('menu-open-files'), '', _openFiles),
-        item('menu-save', tr('menu-save'), 'Ctrl+S', onText(_save)),
-        item('menu-save-as', tr('menu-save-as'), 'Ctrl+Shift+S', _openSaveAs),
+    MenuCommand item(
+      String id,
+      VoidCallback? action, {
+      MenuSerializableShortcut? keys,
+      String? label,
+      bool? checked,
+    }) =>
+        MenuCommand(id, label ?? tr(id), action, keys: keys, checked: checked);
+
+    final recent = widget.recent;
+    final window = widget.window;
+    return [
+      MenuGroup(
+        'menu-group-file',
+        tr('menu-group-file'),
+        onOpen: () {
+          if (recent != null) setState(() => _recentFiles = recent.list());
+        },
+        [
+          item(
+            'menu-new-tab',
+            _newTab,
+            keys: ctrl(LogicalKeyboardKey.keyT, control: true),
+          ),
+          item(
+            'menu-open',
+            _openOpen,
+            keys: ctrl(LogicalKeyboardKey.keyO, control: true),
+          ),
+          if (recent != null)
+            MenuGroup('menu-open-recent', tr('menu-open-recent'), [
+              if (_recentFiles.isEmpty)
+                MenuCommand('recent-none', tr('recent-none'), null),
+              for (final (i, file) in _recentFiles.indexed)
+                MenuCommand(
+                  'recent-$i',
+                  '${shortName(file)} — ${folderOf(file)}',
+                  () => _openRecentFile(file),
+                ),
+            ]),
+          item('menu-open-files', _openFiles),
+          const MenuLine(),
+          item(
+            'menu-save',
+            onText(_save),
+            keys: ctrl(LogicalKeyboardKey.keyS, control: true),
+          ),
+          item(
+            'menu-save-as',
+            _openSaveAs,
+            keys: ctrl(LogicalKeyboardKey.keyS, control: true, shift: true),
+          ),
+          const MenuLine(),
+          item(
+            'menu-close-tab',
+            () => _closeTab(_ws.activeTab),
+            keys: ctrl(LogicalKeyboardKey.keyW, control: true),
+          ),
+          if (canQuit)
+            item(
+              'menu-quit',
+              _quit,
+              keys: ctrl(LogicalKeyboardKey.keyQ, control: true),
+            ),
+        ],
+      ),
+      MenuGroup('menu-group-edit', tr('menu-group-edit'), [
         item(
-          'menu-close-tab',
-          tr('menu-close-tab'),
-          'Ctrl+W',
-          () => _closeTab(_ws.activeTab),
+          'context-undo',
+          editable && _ws.canUndo ? _undo : null,
+          keys: ctrl(LogicalKeyboardKey.keyZ, control: true),
         ),
-        const PopupMenuDivider(),
+        item(
+          'context-redo',
+          editable && _ws.canRedo ? _redo : null,
+          keys: ctrl(LogicalKeyboardKey.keyY, control: true),
+        ),
+        const MenuLine(),
+        item(
+          'context-cut',
+          editable && selected ? _cut : null,
+          keys: ctrl(LogicalKeyboardKey.keyX, control: true),
+        ),
+        item(
+          'context-copy',
+          selected ? _copySelection : null,
+          keys: ctrl(LogicalKeyboardKey.keyC, control: true),
+        ),
+        item(
+          'context-paste',
+          editable ? _paste : null,
+          keys: ctrl(LogicalKeyboardKey.keyV, control: true),
+        ),
+        const MenuLine(),
+        item(
+          'context-select-all',
+          hasText ? _selectAll : null,
+          keys: ctrl(LogicalKeyboardKey.keyA, control: true),
+        ),
+        item(
+          'context-select-word',
+          _ws.wordRangeAt(_ws.cursor) == null
+              ? null
+              : () => _selectWith(_ws.selectWord),
+        ),
+        item(
+          'context-select-line',
+          hasText ? () => _selectWith(_ws.selectLine) : null,
+        ),
+        item(
+          'panel-mark',
+          _toggleMark,
+          keys: const SingleActivator(LogicalKeyboardKey.f8),
+          checked: _ws.mark != null && !_temporaryMark,
+        ),
+        const MenuLine(),
+        item(
+          'panel-copy-word',
+          _copyWord,
+          keys: ctrl(LogicalKeyboardKey.keyW, alt: true),
+        ),
+        item(
+          'panel-copy-line',
+          () => _copyLine(0),
+          keys: ctrl(LogicalKeyboardKey.keyL, alt: true),
+        ),
+        item(
+          'panel-copy-previous-line',
+          () => _copyLine(-1),
+          keys: ctrl(LogicalKeyboardKey.arrowUp, alt: true),
+        ),
+        item(
+          'panel-copy-next-line',
+          () => _copyLine(1),
+          keys: ctrl(LogicalKeyboardKey.arrowDown, alt: true),
+        ),
+        item('context-copy-line-number', _copyLineNumber),
+        const MenuLine(),
+        item(
+          'menu-read-only',
+          _toggleReadOnly,
+          keys: ctrl(LogicalKeyboardKey.keyL, control: true),
+          checked: _readOnly,
+        ),
+      ]),
+      MenuGroup('menu-group-search', tr('menu-group-search'), [
         item(
           'menu-find',
-          tr('menu-find'),
-          'Ctrl+F',
           onText(() => _openFind(replace: false)),
+          keys: ctrl(LogicalKeyboardKey.keyF, control: true),
         ),
         item(
           'menu-replace',
-          tr('menu-replace'),
-          'Ctrl+R',
-          onText(() {
-            if (!_blocked()) _openFind(replace: true);
-          }),
+          editable ? onText(() => _openFind(replace: true)) : null,
+          keys: ctrl(LogicalKeyboardKey.keyR, control: true),
         ),
-        item('menu-goto', tr('menu-goto'), 'Ctrl+G', onText(_goToLine)),
-        CheckedPopupMenuItem(
-          key: const Key('menu-read-only'),
-          value: _toggleReadOnly,
-          checked: _readOnly,
-          child: Text(tr('menu-read-only')),
+        item(
+          'menu-goto',
+          onText(_goToLine),
+          keys: ctrl(LogicalKeyboardKey.keyG, control: true),
         ),
-        CheckedPopupMenuItem(
-          key: const Key('menu-edit-panel'),
-          value: _toggleEditPanel,
-          checked: _panelShown,
-          child: Text(tr('menu-edit-panel')),
-        ),
+      ]),
+      MenuGroup('menu-group-view', tr('menu-group-view'), [
+        item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         // Phones make room for their own keyboard.
         if (!touchPlatform)
+          MenuGroup('menu-keyboard-space', tr('menu-keyboard-space'), [
+            for (final percent in _keyboardSpaces)
+              MenuCommand(
+                'keyboard-space-$percent',
+                percent == 0
+                    ? tr('keyboard-space-off')
+                    : tr('keyboard-space-percent', {'percent': '$percent'}),
+                () => _setKeyboardSpace(percent),
+                checked: percent == _keyboardSpace,
+              ),
+          ]),
+        if (window != null)
           item(
-            'menu-keyboard-space',
-            tr('menu-keyboard-space'),
-            '',
-            _chooseKeyboardSpace,
-          ),
-        if (widget.window != null) ...[
-          const PopupMenuDivider(),
-          CheckedPopupMenuItem(
-            key: const Key('menu-maximized'),
-            value: _toggleMaximized,
-            checked: _window?.maximized ?? false,
-            child: Text(tr('menu-maximized')),
-          ),
-          CheckedPopupMenuItem(
-            key: const Key('menu-full-screen'),
-            value: _toggleFullscreen,
+            'menu-full-screen',
+            _toggleFullscreen,
+            keys: const SingleActivator(LogicalKeyboardKey.f11),
             checked: _window?.fullscreen ?? false,
-            child: Text(tr('menu-full-screen')),
           ),
-          item('menu-larger', tr('menu-larger'), '', () => _resizeWindow(0.1)),
+      ]),
+      MenuGroup('menu-group-window', tr('menu-group-window'), [
+        if (window != null) ...[
           item(
-            'menu-smaller',
-            tr('menu-smaller'),
-            '',
-            () => _resizeWindow(-0.1),
+            'menu-maximized',
+            _toggleMaximized,
+            checked: _window?.maximized ?? false,
           ),
-          item('menu-fit-screen', tr('menu-fit-screen'), '', _fitWindow),
+          item('menu-larger', () => _resizeWindow(0.1)),
+          item('menu-smaller', () => _resizeWindow(-0.1)),
+          item('menu-fit-screen', _fitWindow),
+          const MenuLine(),
         ],
-        const PopupMenuDivider(),
-        item('menu-help', tr('menu-help'), 'F10', _showHelp),
-        if (canQuit) item('menu-quit', tr('menu-quit'), 'Ctrl+Q', _quit),
-      ],
-    );
+        for (var i = 0; i < _ws.tabCount; i++)
+          MenuCommand(
+            'menu-tab-$i',
+            _tabInfo(i).name + (_ws.tabIsDirty(i) ? ' •' : ''),
+            () => _switchTab(i),
+            checked: i == _ws.activeTab,
+          ),
+      ]),
+      MenuGroup('menu-group-help', tr('menu-group-help'), [
+        item(
+          'menu-help',
+          _showHelp,
+          keys: const SingleActivator(LogicalKeyboardKey.f10),
+        ),
+      ]),
+    ];
   }
 
   TabInfo _tabInfo(int i) {

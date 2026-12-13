@@ -163,8 +163,8 @@ help-text-app =
     Ctrl+L          为此标签页开启或关闭只读
     F10 / Ctrl+H    本帮助
     Ctrl+Q          退出（有未保存的更改时会询问）
-    F11             开启或关闭全屏；⋮ 菜单还可以最大化、放大、缩小窗口或使其适合屏幕
-    ⋮ 菜单          编辑面板：用手指移动、选择和编辑的按钮；键盘空间：通过远程桌面使用手机键盘时在底部留出空间
+    F11             开启或关闭全屏；“窗口”菜单还可以最大化、放大、缩小窗口或使其适合屏幕
+    “视图”菜单      编辑面板：用手指移动、选择和编辑的按钮；键盘空间：通过远程桌面使用手机键盘时在底部留出空间
     鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页；右键单击（触摸屏上长按）显示撤销、剪切、复制、粘贴…
 context-undo = 撤销
 context-redo = 重做
@@ -178,14 +178,19 @@ context-copy-line-number = 复制行号
 copied-line-number = 已复制行号 { $number }
 scroll-line = 第 { $line } 行，共 { $total } 行
 cut-done = 已剪切
+menu-group-file = 文件
+menu-group-edit = 编辑
+menu-group-search = 搜索
+menu-group-view = 视图
+menu-group-window = 窗口
+menu-group-help = 帮助
 menu-new-tab = 新建标签页
 menu-open = 打开…
-menu-open-recent = 打开最近的文件…
+menu-open-recent = 打开最近的文件
 menu-open-files = 打开的文件…
 menu-save = 保存
 menu-save-as = 另存为…
 menu-close-tab = 关闭标签页
-recent-title = 最近的文件
 recent-none = 还没有最近的文件。
 recent-missing = { $file } 已不存在，已从列表中移除。
 open-files-title = 打开的文件

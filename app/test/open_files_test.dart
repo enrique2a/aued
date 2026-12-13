@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -115,10 +116,7 @@ void main() {
 
   testWidgets('the ⋮ menu opens the list too', (tester) async {
     await show(tester);
-    await tap(tester, 'menu');
-    await tester.ensureVisible(find.byKey(const Key('menu-open-files')));
-    await tester.pumpAndSettle();
-    await tap(tester, 'menu-open-files');
+    await pickMenu(tester, 'menu-group-file', 'menu-open-files');
     expect(list, findsOneWidget);
     expect(row(2), findsOneWidget);
   });

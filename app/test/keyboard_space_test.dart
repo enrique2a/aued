@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -38,18 +39,10 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> tap(WidgetTester tester, String key) async {
-    await tester.tap(find.byKey(Key(key)));
-    await tester.pumpAndSettle();
-  }
-
   Future<void> choose(WidgetTester tester, int percent) async {
-    await tap(tester, 'menu');
-    await tester.ensureVisible(find.byKey(const Key('menu-keyboard-space')));
-    await tester.pumpAndSettle();
-    await tap(tester, 'menu-keyboard-space');
-    expect(find.text('Keyboard space'), findsOneWidget);
-    await tap(tester, 'keyboard-space-$percent');
+    await pickMenu(tester, 'menu-group-view', 'keyboard-space-$percent', [
+      'menu-keyboard-space',
+    ]);
   }
 
   testWidgets('a size from the menu leaves that much of the window at the '
@@ -128,7 +121,7 @@ void main() {
     saved['keyboard_space'] = '33';
     await show(tester);
     expect(band, findsNothing);
-    await tap(tester, 'menu');
+    await openMenu(tester, 'menu-group-view');
     expect(find.byKey(const Key('menu-keyboard-space')), findsNothing);
   });
 }

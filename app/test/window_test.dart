@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 /// A window on a 1920x1040 work area below a 40 px panel.
 class FakeWindow implements WindowControl {
@@ -156,14 +157,8 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    Future<void> pick(WidgetTester tester, String key) async {
-      await tester.tap(find.byKey(const Key('menu')));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.byKey(Key(key)));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(Key(key)));
-      await tester.pumpAndSettle();
-    }
+    Future<void> pick(WidgetTester tester, String key) =>
+        pickMenu(tester, 'menu-group-window', key);
 
     testWidgets('the menu maximizes, resizes and fits the window', (
       tester,
@@ -173,15 +168,13 @@ void main() {
 
       await pick(tester, 'menu-maximized');
       expect(window.maximized, isTrue);
-      await tester.tap(find.byKey(const Key('menu')));
-      await tester.pumpAndSettle();
+      await openMenu(tester, 'menu-group-window');
       expect(
-        tester
-            .widget<CheckedPopupMenuItem<void Function()>>(
-              find.byKey(const Key('menu-maximized')),
-            )
-            .checked,
-        isTrue,
+        find.descendant(
+          of: find.byKey(const Key('menu-maximized')),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
       );
       await tester.ensureVisible(find.byKey(const Key('menu-maximized')));
       await tester.pumpAndSettle();
@@ -215,7 +208,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(window.fullscreen, isFalse);
 
-      await pick(tester, 'menu-full-screen');
+      await pickMenu(tester, 'menu-group-view', 'menu-full-screen');
       expect(window.fullscreen, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
@@ -226,10 +219,9 @@ void main() {
       tester,
     ) async {
       await show(tester, null);
-      await tester.tap(find.byKey(const Key('menu')));
-      await tester.pumpAndSettle();
+      await openMenu(tester, 'menu-group-window');
       expect(find.byKey(const Key('menu-maximized')), findsNothing);
-      expect(find.byKey(const Key('menu-help')), findsOneWidget);
+      expect(find.byKey(const Key('menu-tab-0')), findsOneWidget);
     });
   });
 }

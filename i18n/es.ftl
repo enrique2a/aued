@@ -164,8 +164,8 @@ help-text-app =
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
     Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
-    F11             Pantalla completa sí o no; el menú ⋮ también maximiza, agranda, achica o ajusta la ventana a la pantalla
-    Menú ⋮          Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
+    F11             Pantalla completa sí o no; el menú Ventana también maximiza, agranda, achica o ajusta la ventana a la pantalla
+    Menú Ver        Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
 context-undo = Deshacer
 context-redo = Rehacer
@@ -179,14 +179,19 @@ context-copy-line-number = Copiar número de línea
 copied-line-number = Número de línea copiado: { $number }
 scroll-line = Línea { $line } de { $total }
 cut-done = Cortado
+menu-group-file = Archivo
+menu-group-edit = Editar
+menu-group-search = Buscar
+menu-group-view = Ver
+menu-group-window = Ventana
+menu-group-help = Ayuda
 menu-new-tab = Pestaña nueva
 menu-open = Abrir…
-menu-open-recent = Abrir reciente…
+menu-open-recent = Abrir reciente
 menu-open-files = Archivos abiertos…
 menu-save = Guardar
 menu-save-as = Guardar como…
 menu-close-tab = Cerrar pestaña
-recent-title = Archivos recientes
 recent-none = Todavía no hay archivos recientes.
 recent-missing = { $file } ya no existe; se quitó de la lista.
 open-files-title = Archivos abiertos

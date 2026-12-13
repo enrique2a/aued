@@ -12,6 +12,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -49,14 +50,11 @@ void main() {
     return tester.state<EditorViewState>(find.byType(EditorView));
   }
 
-  Future<void> pick(WidgetTester tester, String key) async {
-    await tester.tap(find.byKey(const Key('menu')));
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.byKey(Key(key)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(Key(key)));
-    await tester.pumpAndSettle();
-  }
+  Future<void> pick(WidgetTester tester, String key) =>
+      pickMenu(tester, 'menu-group-file', key);
+
+  Future<void> pickRecent(WidgetTester tester, int i) =>
+      pickMenu(tester, 'menu-group-file', 'recent-$i', ['menu-open-recent']);
 
   test('the list is kept next to the settings, newest first', () {
     expect(recent.list(), isEmpty);
@@ -75,11 +73,11 @@ void main() {
     recent.add(a);
     recent.add(b);
     await show(tester);
-    await pick(tester, 'menu-open-recent');
-    expect(find.byKey(const Key('recent-dialog')), findsOneWidget);
-    expect(find.text('b.txt'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('recent-1')));
-    await tester.pumpAndSettle();
+    await openMenu(tester, 'menu-group-file', ['menu-open-recent']);
+    expect(find.text('b.txt — ${dir.path}'), findsOneWidget);
+    await closeMenus(tester);
+    await closeMenus(tester);
+    await pickRecent(tester, 1);
     expect(ws.tabPath(ws.activeTab), a);
     expect(ws.text, 'uno');
     expect(recent.list(), [a, b], reason: 'opened, so newest');
@@ -92,9 +90,7 @@ void main() {
     recent.add(a);
     File(a).deleteSync();
     await show(tester);
-    await pick(tester, 'menu-open-recent');
-    await tester.tap(find.byKey(const Key('recent-0')));
-    await tester.pumpAndSettle();
+    await pickRecent(tester, 0);
     expect(find.text(tr('recent-missing', {'file': 'a.txt'})), findsOneWidget);
     expect(recent.list(), isEmpty);
     expect(ws.tabPath(ws.activeTab), isNull);
@@ -102,8 +98,7 @@ void main() {
 
   testWidgets('with no recent files it says so', (tester) async {
     await show(tester);
-    await pick(tester, 'menu-open-recent');
-    expect(find.byKey(const Key('recent-dialog')), findsNothing);
+    await openMenu(tester, 'menu-group-file', ['menu-open-recent']);
     expect(find.text(tr('recent-none')), findsOneWidget);
   });
 
@@ -118,6 +113,9 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pumpAndSettle();
     expect(recent.list(), [a, b]);
+    // The menu reads the list as File opens.
+    await openMenu(tester, 'menu-group-file', ['menu-open-recent']);
+    expect(find.text('a.txt — ${dir.path}'), findsOneWidget);
   });
 
   testWidgets('the file entries of the menu', (tester) async {
@@ -141,8 +139,7 @@ void main() {
   testWidgets('without a recent list there is no Open recent', (tester) async {
     await tester.pumpWidget(EditorApp(workspace: ws, tr: tr));
     await tester.pump();
-    await tester.tap(find.byKey(const Key('menu')));
-    await tester.pumpAndSettle();
+    await openMenu(tester, 'menu-group-file');
     expect(find.byKey(const Key('menu-open-recent')), findsNothing);
     expect(find.byKey(const Key('menu-open')), findsOneWidget);
   });
