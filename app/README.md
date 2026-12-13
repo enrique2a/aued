@@ -26,9 +26,15 @@ Work in progress. What works:
   created by the first save. An existing file asks before it's replaced,
   in a dialog where y (s in Spanish) or Yes replaces and n, Esc, Enter or
   No goes back.
+- Ctrl+F finds, highlighting every match while typing and ignoring case
+  and accents, with a counter; Enter and Shift+Enter (or the arrows) go to
+  the next and previous match, Esc closes. Ctrl+R adds a replace field:
+  Tab switches fields, Enter replaces and goes on, Ctrl+A replaces all as
+  one undo step. Each tab keeps its own search.
+- Ctrl+G goes to a line.
 
-The look is Material 3, light or dark as the system is set. The other
-commands come next. Only Linux desktop is set up; Android comes later.
+The look is Material 3, light or dark as the system is set. Mark and copy,
+read-only, help and a menu come next. Only Linux desktop is set up; Android comes later.
 
 ## Run (Linux)
 

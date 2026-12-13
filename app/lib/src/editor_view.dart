@@ -9,6 +9,7 @@ import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
 import 'editor_app.dart' show EditorStyle, Translate, openErrorMessage;
+import 'find_bar.dart';
 import 'tab_strip.dart';
 
 /// The editing area and its status line. The editing logic is in the
@@ -86,6 +87,13 @@ class EditorViewState extends State<EditorView>
   FileBrowser? _browser;
   final FocusNode _fieldFocus = FocusNode(debugLabel: 'browser field');
 
+  /// The find bar's search, while it is open.
+  _Search? _search;
+  final _query = TextEditingController();
+  final _replacement = TextEditingController();
+  final FocusNode _queryFocus = FocusNode(debugLabel: 'find');
+  final FocusNode _replacementFocus = FocusNode(debugLabel: 'replace');
+
   /// What each tab not on screen was showing, by tab id.
   final Map<int, _TabView> _tabViews = {};
 
@@ -119,6 +127,12 @@ class EditorViewState extends State<EditorView>
   @visibleForTesting
   FileBrowser? get browser => _browser;
 
+  /// The search matches and the current one; null while the find bar is
+  /// closed.
+  @visibleForTesting
+  (List<(int, int)>, int)? get search =>
+      _search == null ? null : (_search!.matches, _search!.current);
+
   /// The text style the lines are laid out with, colored by the theme.
   @visibleForTesting
   TextStyle get textStyle => _style;
@@ -139,6 +153,10 @@ class EditorViewState extends State<EditorView>
     _focus.removeListener(_focusChanged);
     _focus.dispose();
     _fieldFocus.dispose();
+    _query.dispose();
+    _replacement.dispose();
+    _queryFocus.dispose();
+    _replacementFocus.dispose();
     _browser?.dispose();
     _input?.close();
     _clearLayout();
@@ -163,6 +181,8 @@ class EditorViewState extends State<EditorView>
     gutter: Color(0xFF8A8A8A),
     selection: Color(0x553D7EFF),
     caret: Color(0xFF1E1E1E),
+    match: Color(0x40FFC107),
+    currentMatch: Color(0xA0FF9800),
   );
 
   /// Takes the theme's colors; a change (light to dark) lays the lines
@@ -177,6 +197,8 @@ class EditorViewState extends State<EditorView>
       gutter: scheme.outline,
       selection: scheme.primary.withValues(alpha: 0.28),
       caret: scheme.primary,
+      match: scheme.tertiaryContainer.withValues(alpha: 0.6),
+      currentMatch: scheme.tertiary.withValues(alpha: 0.45),
     );
   }
 
@@ -374,6 +396,7 @@ class EditorViewState extends State<EditorView>
 
   /// After an edit: the layout is stale and the status line may change.
   void _edited() {
+    _search?.refresh(_ws, _query.text);
     _clearLayout();
     _goalX = null;
     _message = null;
@@ -513,6 +536,134 @@ class EditorViewState extends State<EditorView>
     }
   }
 
+  // ------------------------------------------------------------ find
+
+  /// Ctrl+F (find) and Ctrl+R (find and replace): opens the bar, or
+  /// switches it to replace, with the find field's text selected.
+  void _openFind({required bool replace}) {
+    final search = _search;
+    if (search == null) {
+      _search = _Search(replace: replace)..refresh(_ws, _query.text);
+      if (_search!.matches.isNotEmpty) {
+        _search!.current = _search!.firstFrom(_ws.cursor);
+      }
+    } else if (replace) {
+      search.replace = true;
+    }
+    _query.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _query.text.length,
+    );
+    _message = null;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _queryFocus.requestFocus();
+    });
+  }
+
+  void _restoreSearch(_SavedSearch? saved) {
+    if (saved == null) {
+      _search = null;
+      return;
+    }
+    _query.text = saved.query;
+    _replacement.text = saved.replacement;
+    _search = _Search(replace: saved.replace)
+      ..current = saved.current
+      ..refresh(_ws, saved.query);
+  }
+
+  void _closeFind() {
+    _search = null;
+    setState(() {});
+    _focus.requestFocus();
+  }
+
+  /// After typing in the find field: the first match from the cursor.
+  void _queryChanged() {
+    final search = _search!;
+    search.current = -1;
+    search.refresh(_ws, _query.text);
+    if (search.matches.isNotEmpty) {
+      search.current = search.firstFrom(_ws.cursor);
+      _showMatch();
+    } else {
+      setState(() {});
+    }
+  }
+
+  /// Puts the cursor at the current match and scrolls to it.
+  void _showMatch() {
+    final search = _search!;
+    if (search.current >= 0) {
+      _ws.clearMark();
+      _temporaryMark = false;
+      _ws.cursor = search.matches[search.current].$1;
+    }
+    _moved();
+  }
+
+  void _step(int delta) {
+    final search = _search!;
+    final n = search.matches.length;
+    if (n == 0) {
+      _say(widget.tr('find-no-matches'));
+      return;
+    }
+    search.current = (search.current + delta) % n;
+    _showMatch();
+  }
+
+  /// Replaces the current match and goes on to the next one.
+  void _replaceOne() {
+    final search = _search!;
+    if (search.current < 0) {
+      _say(widget.tr('replace-none'));
+      return;
+    }
+    final (start, end) = search.matches[search.current];
+    _ws.replaceRange(start, end, _replacement.text);
+    _edited();
+    // The next match now has the replaced one's index.
+    _showMatch();
+  }
+
+  void _replaceAll() {
+    final count = _ws.replaceAll(_query.text, _replacement.text);
+    _edited();
+    _say(
+      count == 0
+          ? widget.tr('replace-none')
+          : widget.tr('replaced-count', {'count': '$count'}),
+    );
+  }
+
+  String _counter() {
+    final search = _search!;
+    if (_query.text.isEmpty) return '';
+    if (search.matches.isEmpty) return widget.tr('find-no-matches');
+    return '${search.current + 1}/${search.matches.length}';
+  }
+
+  /// Ctrl+G: asks for a line number and goes there.
+  Future<void> _goToLine() async {
+    final line = await showDialog<int>(
+      context: context,
+      builder: (context) => _GoToLineDialog(
+        tr: widget.tr,
+        current: _ws.cursorLineCol.$1 + 1,
+        last: _ws.lineCount,
+      ),
+    );
+    if (!mounted) return;
+    if (line != null) {
+      _beforeMove(false);
+      _ws.gotoLine(line - 1);
+      _moved();
+    }
+    _focus.requestFocus();
+  }
+
   // ------------------------------------------------------------ tabs
 
   /// Opens `path` in a tab (a missing one is created by the first save),
@@ -581,7 +732,12 @@ class EditorViewState extends State<EditorView>
   void _changeTabs(void Function() change) {
     if (_preedit.isNotEmpty) _commitIme();
     final before = _ws.tabId(_ws.activeTab);
-    _tabViews[before] = _TabView(_topLine, _topOffset, _temporaryMark);
+    _tabViews[before] = _TabView(
+      _topLine,
+      _topOffset,
+      _temporaryMark,
+      _search?.saved(_query.text, _replacement.text),
+    );
     try {
       change();
     } finally {
@@ -589,6 +745,7 @@ class EditorViewState extends State<EditorView>
       _topLine = view?.topLine ?? 0;
       _topOffset = view?.topOffset ?? 0;
       _temporaryMark = view?.temporaryMark ?? false;
+      _restoreSearch(view?.search);
       _revealCursor = view == null;
       _goalX = null;
       _message = null;
@@ -622,7 +779,8 @@ class EditorViewState extends State<EditorView>
     return yes;
   }
 
-  /// Keys for tabs, wherever the focus is (the text or the browser).
+  /// Keys for tabs, find and go to line, wherever the focus is (the
+  /// text, the find bar or the browser).
   KeyEventResult _onTabKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent || _preedit.isNotEmpty) {
       return KeyEventResult.ignored;
@@ -640,6 +798,13 @@ class EditorViewState extends State<EditorView>
         _closeTab(_ws.activeTab);
       case LogicalKeyboardKey.tab:
         _cycleTab(keys.isShiftPressed ? -1 : 1);
+      // Not over the file browser, which has the text's place.
+      case LogicalKeyboardKey.keyF when _browser == null:
+        _openFind(replace: false);
+      case LogicalKeyboardKey.keyR when _browser == null:
+        _openFind(replace: true);
+      case LogicalKeyboardKey.keyG when _browser == null:
+        _goToLine();
       default:
         return KeyEventResult.ignored;
     }
@@ -1032,19 +1197,28 @@ class EditorViewState extends State<EditorView>
                     onCancel: _closeBrowser,
                   ),
           ),
+          if (_search != null && browser == null)
+            FindBar(
+              tr: widget.tr,
+              query: _query,
+              replacement: _replacement,
+              queryFocus: _queryFocus,
+              replacementFocus: _replacementFocus,
+              replace: _search!.replace,
+              counter: _counter(),
+              onQueryChanged: _queryChanged,
+              onNext: () => _step(1),
+              onPrevious: () => _step(-1),
+              onReplace: _replaceOne,
+              onReplaceAll: _replaceAll,
+              onClose: _closeFind,
+            ),
           Material(
             color: scheme.surfaceContainerHigh,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
               child: Text(
-                _message ??
-                    (browser != null
-                        ? widget.tr(
-                            browser.mode == BrowserMode.save
-                                ? 'browser-hint-save'
-                                : 'browser-hint-open',
-                          )
-                        : '$name${_ws.isDirty ? '*' : ''}'),
+                _message ?? _statusText(name),
                 key: const Key('status'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1056,6 +1230,27 @@ class EditorViewState extends State<EditorView>
         ],
       ),
     );
+  }
+
+  /// The status line when no message is showing: the open panel's
+  /// keys, or the file's name.
+  String _statusText(String name) {
+    final browser = _browser;
+    if (browser != null) {
+      return widget.tr(
+        browser.mode == BrowserMode.save
+            ? 'browser-hint-save'
+            : 'browser-hint-open',
+      );
+    }
+    final search = _search;
+    if (search != null) {
+      // The console's hint, without its brackets.
+      return widget
+          .tr(search.replace ? 'replace-hint' : 'find-hint')
+          .replaceAll(RegExp(r'^\[|\]$'), '');
+    }
+    return '$name${_ws.isDirty ? '*' : ''}';
   }
 
   TabInfo _tabInfo(int i) {
@@ -1128,6 +1323,8 @@ class EditorViewState extends State<EditorView>
               caret: _focus.hasFocus ? _caretRect : null,
               colors: _colors,
               textStyle: _style,
+              matches: _search?.matches ?? const [],
+              current: _search?.current ?? -1,
             ),
           ),
         ),
@@ -1144,7 +1341,14 @@ class _EditorPainter extends CustomPainter {
     required this.caret,
     required this.colors,
     required this.textStyle,
+    this.matches = const [],
+    this.current = -1,
   });
+
+  /// Search matches to highlight, in document order, and which one is
+  /// the current match.
+  final List<(int, int)> matches;
+  final int current;
 
   final _Colors colors;
   final TextStyle textStyle;
@@ -1157,25 +1361,46 @@ class _EditorPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.clipRect(Offset.zero & size);
     final selected = Paint()..color = colors.selection;
+    final match = Paint()..color = colors.match;
+    final currentMatch = Paint()..color = colors.currentMatch;
     for (final v in lines) {
       final origin = Offset(gutterWidth, v.y);
-      final sel = selection;
-      if (sel != null) {
-        final length = v.text.runes.length;
-        final start = math.max(sel.$1, v.start) - v.start;
-        final end = math.min(sel.$2, v.start + length) - v.start;
-        if (start < end) {
-          final boxes = v.painter.getBoxesForSelection(
-            TextSelection(
-              baseOffset: charToUtf16(v.text, start),
-              extentOffset: charToUtf16(v.text, end),
-            ),
-          );
-          for (final box in boxes) {
-            canvas.drawRect(box.toRect().shift(origin), selected);
-          }
+      final length = v.text.runes.length;
+
+      /// Fills the part of document range [a, b) on this line.
+      void fill(int a, int b, Paint paint) {
+        final start = math.max(a, v.start) - v.start;
+        final end = math.min(b, v.start + length) - v.start;
+        if (start >= end) return;
+        final boxes = v.painter.getBoxesForSelection(
+          TextSelection(
+            baseOffset: charToUtf16(v.text, start),
+            extentOffset: charToUtf16(v.text, end),
+          ),
+        );
+        for (final box in boxes) {
+          canvas.drawRect(box.toRect().shift(origin), paint);
         }
       }
+
+      // The first match that ends after the line starts, then on while
+      // they start before it ends.
+      var lo = 0, hi = matches.length;
+      while (lo < hi) {
+        final mid = (lo + hi) >> 1;
+        if (matches[mid].$2 <= v.start) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      for (var i = lo; i < matches.length; i++) {
+        final (a, b) = matches[i];
+        if (a > v.start + length) break;
+        fill(a, b, i == current ? currentMatch : match);
+      }
+      final sel = selection;
+      if (sel != null) fill(sel.$1, sel.$2, selected);
       v.painter.paint(canvas, origin);
       final number = TextPainter(
         text: TextSpan(
@@ -1201,8 +1426,12 @@ class _Colors {
     required this.gutter,
     required this.selection,
     required this.caret,
+    required this.match,
+    required this.currentMatch,
   });
 
+  final Color match;
+  final Color currentMatch;
   final Color gutter;
   final Color selection;
   final Color caret;
@@ -1210,9 +1439,131 @@ class _Colors {
 
 /// What a tab showed while another one is on screen.
 class _TabView {
-  const _TabView(this.topLine, this.topOffset, this.temporaryMark);
+  const _TabView(this.topLine, this.topOffset, this.temporaryMark, this.search);
 
   final int topLine;
   final double topOffset;
   final bool temporaryMark;
+
+  /// The tab's open find bar, if it had one.
+  final _SavedSearch? search;
+}
+
+/// The find bar's state while it is open.
+class _Search {
+  _Search({required this.replace});
+
+  bool replace;
+  List<(int, int)> matches = const [];
+
+  /// The index of the current match, or -1 if there is none.
+  int current = -1;
+
+  /// Finds `query` again after it or the text changed, keeping the
+  /// current match's index where possible.
+  void refresh(Workspace ws, String query) {
+    matches = query.isEmpty ? const [] : ws.findAll(query);
+    if (matches.isEmpty) {
+      current = -1;
+    } else if (current < 0 || current >= matches.length) {
+      current = 0;
+    }
+  }
+
+  /// The first match at or after `pos`, round to the first.
+  int firstFrom(int pos) {
+    final i = matches.indexWhere((m) => m.$1 >= pos);
+    return i < 0 ? 0 : i;
+  }
+
+  _SavedSearch saved(String query, String replacement) =>
+      _SavedSearch(query, replacement, replace, current);
+}
+
+/// A tab's find bar while another tab is on screen.
+class _SavedSearch {
+  const _SavedSearch(this.query, this.replacement, this.replace, this.current);
+
+  final String query;
+  final String replacement;
+  final bool replace;
+  final int current;
+}
+
+/// Asks for a line number, starting with the current one selected.
+/// Returns it, clamped to the document, or null if cancelled.
+class _GoToLineDialog extends StatefulWidget {
+  const _GoToLineDialog({
+    required this.tr,
+    required this.current,
+    required this.last,
+  });
+
+  final Translate tr;
+  final int current;
+  final int last;
+
+  @override
+  State<_GoToLineDialog> createState() => _GoToLineDialogState();
+}
+
+class _GoToLineDialogState extends State<_GoToLineDialog> {
+  late final _controller = TextEditingController(text: '${widget.current}')
+    ..selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: '${widget.current}'.length,
+    );
+  var _done = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// Enter arrives as a key, or from the input method as "submit":
+  /// whichever comes first closes the dialog, once.
+  void _submit() {
+    final n = int.tryParse(_controller.text);
+    if (n == null || _done) return;
+    _done = true;
+    Navigator.of(context).pop(n.clamp(1, widget.last));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final labels = MaterialLocalizations.of(context);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.enter): _submit,
+        const SingleActivator(LogicalKeyboardKey.numpadEnter): _submit,
+      },
+      child: AlertDialog(
+        key: const Key('goto-dialog'),
+        title: Text(widget.tr('goto-prompt')),
+        content: TextField(
+          key: const Key('goto-field'),
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: InputDecoration(
+            helperText: widget.tr('goto-range', {'last': '${widget.last}'}),
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(labels.cancelButtonLabel),
+          ),
+          FilledButton(
+            key: const Key('goto-ok'),
+            onPressed: _submit,
+            child: Text(labels.okButtonLabel),
+          ),
+        ],
+      ),
+    );
+  }
 }

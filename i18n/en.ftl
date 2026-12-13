@@ -68,6 +68,11 @@ find-hint = [Enter next, Esc cancel]
 replace-hint = [Tab switch, Enter replace+next, Ctrl+A all, Esc cancel]
 replace-none = No matches to replace
 replaced-count = Replaced: { $count }
+find-previous = Previous match (Shift+Enter)
+find-next = Next match (Enter)
+replace-one = Replace
+replace-all = Replace all (Ctrl+A)
+goto-range = Line 1 to { $last }
 
 ## Files
 

@@ -69,6 +69,11 @@ find-hint = [Enter siguiente, Esc cancelar]
 replace-hint = [Tab cambiar, Enter reemplazar+siguiente, Ctrl+A todo, Esc cancelar]
 replace-none = No hay coincidencias para reemplazar
 replaced-count = Reemplazos: { $count }
+find-previous = Coincidencia anterior (Mayús+Enter)
+find-next = Coincidencia siguiente (Enter)
+replace-one = Reemplazar
+replace-all = Reemplazar todo (Ctrl+A)
+goto-range = Línea 1 a { $last }
 
 ## Archivos
 

@@ -68,6 +68,11 @@ find-hint = [Enter 下一个，Esc 取消]
 replace-hint = [Tab 切换，Enter 替换并下一个，Ctrl+A 全部，Esc 取消]
 replace-none = 没有可替换的匹配项
 replaced-count = 已替换：{ $count }
+find-previous = 上一个匹配 (Shift+Enter)
+find-next = 下一个匹配 (Enter)
+replace-one = 替换
+replace-all = 全部替换 (Ctrl+A)
+goto-range = 第 1 到 { $last } 行
 
 ## 文件
 
