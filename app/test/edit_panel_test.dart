@@ -193,4 +193,89 @@ void main() {
     await show(tester, 'uno');
     expect(find.byKey(const Key('panel-button')), findsNothing);
   });
+
+  testWidgets('the panel stays open and where it was dragged, next time '
+      'too', (tester) async {
+    await show(tester, 'uno');
+    await open(tester);
+    expect(saved['edit_panel_open'], 'on');
+    await tester.drag(
+      find.byKey(const Key('panel-handle')),
+      const Offset(-100, -80),
+    );
+    await tester.pumpAndSettle();
+    final at = tester.getTopLeft(find.byKey(const Key('edit-panel')));
+    expect(saved['edit_panel_at'], isNotNull);
+
+    // A new start, with the same settings.
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      EditorApp(workspace: ws, tr: tr, preferences: Preferences.memory(saved)),
+    );
+    await tester.pumpAndSettle();
+    final panel = find.byKey(const Key('edit-panel'));
+    expect(panel, findsOneWidget);
+    expect(tester.getTopLeft(panel).dx, closeTo(at.dx, 1));
+    expect(tester.getTopLeft(panel).dy, closeTo(at.dy, 1));
+
+    await tap(tester, 'panel-close');
+    expect(saved['edit_panel_open'], 'off');
+  });
+
+  testWidgets('a bad saved place is the corner', (tester) async {
+    saved['edit_panel_open'] = 'on';
+    saved['edit_panel_at'] = 'here';
+    await show(tester, 'uno');
+    expect(find.byKey(const Key('edit-panel')), findsOneWidget);
+  });
+
+  testWidgets('on a desktop the panel turns Keyboard space on and off, at '
+      'the last size chosen', (tester) async {
+    saved['edit_panel'] = 'on';
+    await show(tester, 'uno');
+    await tap(tester, 'panel-button');
+    final band = find.byKey(const Key('keyboard-space'));
+    final height = tester.getSize(find.byType(Scaffold)).height;
+    expect(band, findsNothing);
+
+    await tap(tester, 'panel-keyboard-space');
+    expect(saved['keyboard_space'], '33', reason: 'a third at first');
+    expect(tester.getSize(band).height, closeTo(height * 0.33, 0.5));
+    expect(
+      find.byKey(const Key('edit-panel')),
+      findsOneWidget,
+      reason: 'the panel stays, above the band',
+    );
+    expect(
+      tester.getBottomLeft(find.byKey(const Key('edit-panel'))).dy,
+      lessThan(height * 0.67),
+    );
+    await tap(tester, 'panel-keyboard-space');
+    expect(saved['keyboard_space'], '0');
+    expect(band, findsNothing);
+
+    // A size from the menu is the one the button uses next.
+    await tap(tester, 'menu');
+    await tester.ensureVisible(find.byKey(const Key('menu-keyboard-space')));
+    await tester.pumpAndSettle();
+    await tap(tester, 'menu-keyboard-space');
+    await tap(tester, 'keyboard-space-50');
+    await tap(tester, 'panel-keyboard-space');
+    expect(band, findsNothing);
+    await tap(tester, 'panel-keyboard-space');
+    expect(saved['keyboard_space'], '50');
+
+    // A tap on the band hides it; the button brings it back.
+    await tester.tap(band);
+    await tester.pumpAndSettle();
+    expect(band, findsNothing);
+    await tap(tester, 'panel-keyboard-space');
+    expect(band, findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('phones have no Keyboard space button', (tester) async {
+    await show(tester, 'uno');
+    await open(tester);
+    expect(find.byKey(const Key('panel-keyboard-space')), findsNothing);
+  });
 }

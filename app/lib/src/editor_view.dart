@@ -127,16 +127,23 @@ class EditorViewState extends State<EditorView>
   late bool _panelShown =
       widget.preferences?.flag(_panelSetting, orElse: touchPlatform) ??
       touchPlatform;
-  bool _panelOpen = false;
+  late bool _panelOpen =
+      widget.preferences?.flag(_panelOpenSetting, orElse: false) ?? false;
   int _panelSection = 0;
-  Offset _panelInset = Offset.zero;
+  late Offset _panelInset = _savedPanelInset();
   static const _panelSetting = 'edit_panel';
+  static const _panelOpenSetting = 'edit_panel_open';
+  static const _panelAtSetting = 'edit_panel_at';
 
   // Keyboard space: a band at the bottom, a percentage of the window's
   // height, for a phone's keyboard over remote desktop; saved. A tap on
   // the band hides it until a size is chosen again.
   late int _keyboardSpace = _savedKeyboardSpace();
   bool _keyboardSpaceHidden = false;
+
+  /// The size the panel's button turns the band on with: the last one
+  /// chosen, else a third.
+  late int _keyboardSpaceSize = _keyboardSpace > 0 ? _keyboardSpace : 33;
   static const _keyboardSpaceSetting = 'keyboard_space';
   static const _keyboardSpaces = [0, 25, 33, 40, 50];
 
@@ -731,7 +738,28 @@ class EditorViewState extends State<EditorView>
       _panelOpen = false;
     });
     widget.preferences?.setFlag(_panelSetting, _panelShown);
+    widget.preferences?.setFlag(_panelOpenSetting, false);
   }
+
+  /// Opens or folds the panel, kept for the next start.
+  void _setPanelOpen(bool open) {
+    setState(() => _panelOpen = open);
+    widget.preferences?.setFlag(_panelOpenSetting, open);
+  }
+
+  /// Where the panel was dragged to, saved as `right,bottom` from the
+  /// corner; it is kept inside the window when shown.
+  Offset _savedPanelInset() {
+    final parts = (widget.preferences?[_panelAtSetting] ?? '').split(',');
+    if (parts.length != 2) return Offset.zero;
+    final x = double.tryParse(parts[0]);
+    final y = double.tryParse(parts[1]);
+    if (x == null || y == null || x < 0 || y < 0) return Offset.zero;
+    return Offset(x, y);
+  }
+
+  void _savePanelInset() => widget.preferences?[_panelAtSetting] =
+      '${_panelInset.dx.round()},${_panelInset.dy.round()}';
 
   /// The panel's buttons, as the keys and the context menu do it.
   List<PanelSection> _panelSections() {
@@ -926,7 +954,7 @@ class EditorViewState extends State<EditorView>
             key: const Key('panel-button'),
             heroTag: null,
             tooltip: widget.tr('menu-edit-panel'),
-            onPressed: () => setState(() => _panelOpen = true),
+            onPressed: () => _setPanelOpen(true),
             child: const Icon(Icons.touch_app_outlined),
           ),
         ),
@@ -942,14 +970,21 @@ class EditorViewState extends State<EditorView>
     );
     return Positioned(
       right: math.min(right + 8 + inset.dx, maxRight),
-      bottom: math.min(8 + inset.dy, maxBottom),
+      // Too tall for the area (a small window, or a big keyboard space):
+      // its header stays in view at the top.
+      top: area.height < height ? 0 : null,
+      bottom: area.height < height ? null : math.min(8 + inset.dy, maxBottom),
       child: EditPanel(
         tr: widget.tr,
         sections: _panelSections(),
         section: _panelSection,
         onSection: (i) => setState(() => _panelSection = i),
         onDrag: (delta) => setState(() => _panelInset = inset - delta),
-        onClose: () => setState(() => _panelOpen = false),
+        onDragEnd: _savePanelInset,
+        onClose: () => _setPanelOpen(false),
+        // Phones make room for their own keyboard.
+        keyboardSpace: touchPlatform ? null : _keyboardBandOn,
+        onKeyboardSpace: _toggleKeyboardSpace,
       ),
     );
   }
@@ -998,15 +1033,25 @@ class EditorViewState extends State<EditorView>
       ),
     );
     if (!mounted) return;
-    if (chosen != null) {
-      setState(() {
-        _keyboardSpace = chosen;
-        _keyboardSpaceHidden = false;
-      });
-      widget.preferences?[_keyboardSpaceSetting] = '$chosen';
-    }
+    if (chosen != null) _setKeyboardSpace(chosen);
     _focusEditor();
   }
+
+  void _setKeyboardSpace(int percent) {
+    setState(() {
+      _keyboardSpace = percent;
+      if (percent > 0) _keyboardSpaceSize = percent;
+      _keyboardSpaceHidden = false;
+    });
+    widget.preferences?[_keyboardSpaceSetting] = '$percent';
+  }
+
+  /// Whether the band is on, whether or not it shows right now.
+  bool get _keyboardBandOn => _keyboardSpace > 0 && !_keyboardSpaceHidden;
+
+  /// The panel's keyboard button: the band off, or on at the last size.
+  void _toggleKeyboardSpace() =>
+      _setKeyboardSpace(_keyboardBandOn ? 0 : _keyboardSpaceSize);
 
   /// The band's height in a window `height` tall: none unless it is on,
   /// not hidden, and the text or the find bar is being typed in.

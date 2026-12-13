@@ -29,8 +29,11 @@ Work in progress. What works:
   above or below, line number. Edit: undo, redo, cut, copy, paste, delete
   ahead, find, replace, read-only. Arrows and delete repeat while held;
   the panel never takes the focus, so the keyboard stays up. Drag it by
-  its handle. Edit panel in the ⋮ menu turns it on or off (saved as
-  `edit_panel`); it starts on for phones and off for desktops.
+  its handle; whether it is open and where it was dragged are kept for
+  next time (`edit_panel_open`, `edit_panel_at`). Edit panel in the ⋮
+  menu turns it on or off (saved as `edit_panel`); it starts on for
+  phones and off for desktops. On a desktop its keyboard button turns
+  Keyboard space on and off, at the last size chosen (a third at first).
 - Keyboard space… in the ⋮ menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
   phone's on-screen keyboard over remote desktop, which the app can't

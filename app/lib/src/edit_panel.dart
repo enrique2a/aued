@@ -44,6 +44,9 @@ class EditPanel extends StatelessWidget {
     required this.onSection,
     required this.onDrag,
     required this.onClose,
+    this.onDragEnd,
+    this.keyboardSpace,
+    this.onKeyboardSpace,
   });
 
   final Translate tr;
@@ -53,7 +56,15 @@ class EditPanel extends StatelessWidget {
   final ValueChanged<Offset> onDrag;
   final VoidCallback onClose;
 
-  static const double tileWidth = 76;
+  /// When a drag ends, as to save where the panel is.
+  final VoidCallback? onDragEnd;
+
+  /// Whether the keyboard space band is on; with [onKeyboardSpace], the
+  /// header has a button that turns it on and off. Null for none.
+  final bool? keyboardSpace;
+  final VoidCallback? onKeyboardSpace;
+
+  static const double tileWidth = 80;
   static const double tileHeight = 60;
   static const int columns = 4;
   static const double width = tileWidth * columns + 16;
@@ -80,6 +91,7 @@ class EditPanel extends StatelessWidget {
                 key: const Key('panel-handle'),
                 behavior: HitTestBehavior.opaque,
                 onPanUpdate: (d) => onDrag(d.delta),
+                onPanEnd: (_) => onDragEnd?.call(),
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(8, 4, 0, 0),
                   child: Row(
@@ -95,8 +107,20 @@ class EditPanel extends StatelessWidget {
                             onTap: () => onSection(i),
                           ),
                         ),
+                      if (keyboardSpace case final on?)
+                        IconButton(
+                          key: const Key('panel-keyboard-space'),
+                          icon: Icon(
+                            on ? Icons.keyboard_hide_outlined : Icons.keyboard,
+                          ),
+                          isSelected: on,
+                          tooltip: tr('keyboard-space-title'),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: onKeyboardSpace,
+                        ),
                       IconButton(
                         key: const Key('panel-close'),
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.close),
                         tooltip: MaterialLocalizations.of(context)
                             .closeButtonTooltip,
@@ -159,7 +183,7 @@ class _SectionTab extends StatelessWidget {
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelLarge?.copyWith(
+          style: theme.textTheme.labelMedium?.copyWith(
             color: selected ? scheme.primary : scheme.onSurfaceVariant,
           ),
         ),
