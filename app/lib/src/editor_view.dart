@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
-import 'editor_app.dart' show EditorStyle, Translate, openErrorMessage;
+import 'editor_app.dart'
+    show EditorStyle, LanguageChoice, Translate, openErrorMessage;
 import 'find_bar.dart';
+import 'help_dialog.dart';
 import 'tab_strip.dart';
 
 /// The editing area and its status line. The editing logic is in the
@@ -25,12 +27,20 @@ class EditorView extends StatefulWidget {
     super.key,
     required this.workspace,
     required this.tr,
+    this.lang = 'en',
     this.message,
     this.autofocus = true,
+    this.languageChoice,
   });
 
   final Workspace workspace;
   final Translate tr;
+
+  /// The language code `tr` translates into.
+  final String lang;
+
+  /// Lets help change the language.
+  final LanguageChoice? languageChoice;
 
   /// A first message for the status line, such as an error from opening.
   final String? message;
@@ -843,6 +853,10 @@ class EditorViewState extends State<EditorView>
       return KeyEventResult.ignored;
     }
     final keys = HardwareKeyboard.instance;
+    if (event.logicalKey == LogicalKeyboardKey.f10) {
+      _showHelp();
+      return KeyEventResult.handled;
+    }
     if (!(keys.isControlPressed || keys.isMetaPressed) || keys.isAltPressed) {
       return KeyEventResult.ignored;
     }
@@ -863,6 +877,8 @@ class EditorViewState extends State<EditorView>
         if (!_blocked()) _openFind(replace: true);
       case LogicalKeyboardKey.keyG when _browser == null:
         _goToLine();
+      case LogicalKeyboardKey.keyH:
+        _showHelp();
       default:
         return KeyEventResult.ignored;
     }
@@ -1288,6 +1304,7 @@ class EditorViewState extends State<EditorView>
             onClose: _closeTab,
             onMove: _moveTab,
             onNew: _newTab,
+            trailing: _menu(),
           ),
           Expanded(
             child: browser == null
@@ -1321,13 +1338,25 @@ class EditorViewState extends State<EditorView>
             color: scheme.surfaceContainerHigh,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              child: Text(
-                _message ?? _statusText(name),
-                key: const Key('status'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodyMedium
-                    ?.copyWith(color: scheme.onSurfaceVariant),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _message ?? _statusText(name),
+                      key: const Key('status'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                  ),
+                  Text(
+                    widget.tr('status-help-hint'),
+                    key: const Key('help-hint'),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: scheme.outline),
+                  ),
+                ],
               ),
             ),
           ),
@@ -1359,6 +1388,81 @@ class EditorViewState extends State<EditorView>
       return '$tag$name${_ws.isDirty ? '*' : ''}  ${widget.tr('status-mark')}';
     }
     return '$tag$name${_ws.isDirty ? '*' : ''}';
+  }
+
+  /// F10 / Ctrl+H: help, where the language can be changed too.
+  Future<void> _showHelp() async {
+    await showHelp(
+      context,
+      tr: widget.tr,
+      lang: widget.lang,
+      languageChoice: widget.languageChoice,
+    );
+    if (mounted) _focusEditor();
+  }
+
+  /// The ⋮ menu, so the commands can be found without knowing the keys.
+  Widget _menu() {
+    final tr = widget.tr;
+    PopupMenuItem<void Function()> item(
+      String key,
+      String label,
+      String keys,
+      void Function() action,
+    ) => PopupMenuItem(
+      key: Key(key),
+      value: action,
+      child: Row(
+        children: [
+          Expanded(child: Text(label)),
+          const SizedBox(width: 24),
+          Text(
+            keys,
+            style: TextStyle(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+
+    /// A text command: over the file browser, close it first.
+    void Function() onText(void Function() action) => () {
+      if (_browser != null) _closeBrowser();
+      action();
+    };
+
+    return PopupMenuButton<void Function()>(
+      key: const Key('menu'),
+      icon: const Icon(Icons.more_vert),
+      tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+      onSelected: (action) => action(),
+      itemBuilder: (context) => [
+        item(
+          'menu-find',
+          tr('menu-find'),
+          'Ctrl+F',
+          onText(() => _openFind(replace: false)),
+        ),
+        item(
+          'menu-replace',
+          tr('menu-replace'),
+          'Ctrl+R',
+          onText(() {
+            if (!_blocked()) _openFind(replace: true);
+          }),
+        ),
+        item('menu-goto', tr('menu-goto'), 'Ctrl+G', onText(_goToLine)),
+        CheckedPopupMenuItem(
+          key: const Key('menu-read-only'),
+          value: _toggleReadOnly,
+          checked: _readOnly,
+          child: Text(tr('menu-read-only')),
+        ),
+        const PopupMenuDivider(),
+        item('menu-help', tr('menu-help'), 'F10', _showHelp),
+      ],
+    );
   }
 
   TabInfo _tabInfo(int i) {

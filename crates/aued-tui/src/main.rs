@@ -665,15 +665,10 @@ fn switch_language(settings_path: Option<&Path>) -> Option<String> {
     tr::set_lang(lang);
     let error = match settings_path {
         None => t("settings-no-folder"),
-        Some(path) => {
-            // Re-read the file so other settings in it are kept.
-            let mut settings = Settings::load(path);
-            settings.set("lang", lang.code());
-            match settings.save(path) {
-                Ok(()) => return None,
-                Err(e) => e.to_string(),
-            }
-        }
+        Some(path) => match Settings::update(path, "lang", lang.code()) {
+            Ok(()) => return None,
+            Err(e) => e.to_string(),
+        },
     };
     Some(tf("language-save-failed", &[("error", &error)]))
 }

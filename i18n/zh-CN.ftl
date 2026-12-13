@@ -128,3 +128,41 @@ no-such-folder = 文件夹不存在：{ $path }
 
 cli-unknown-lang = 未知语言 "{ $lang }"（请使用 en、es 或 zh-CN）
 cli-missing-lang = --lang 需要指定语言：en、es 或 zh-CN
+
+## 应用：帮助 (F10 / Ctrl+H) 和菜单。help-text-app 中每行是一个条目：
+## 按键，两个或更多空格，然后是说明。
+
+help-title = 帮助
+help-language-label = 语言
+help-text-app =
+    Ctrl+T          新建标签页
+    Ctrl+O          在标签页中打开文件：输入文字筛选，Enter 打开，Backspace 返回上级
+    Ctrl+W          关闭标签页（有未保存的更改时会询问）
+    Ctrl+Tab        下一个标签页（Ctrl+Shift+Tab：上一个）；拖动标签页可移动它
+    Ctrl+S          保存（未命名：选择文件夹并输入名称）
+    Ctrl+Shift+S    另存为
+    Ctrl+Z          撤销（输入时一次撤销一个词）
+    Ctrl+Y          重做
+    Ctrl+G          跳转到行
+    Ctrl+F          查找（高亮匹配项，忽略大小写和重音）
+    Ctrl+R          查找和替换（Tab 切换输入框，Enter 替换并继续，Ctrl+A 全部替换）
+    方向键          移动光标（↑/↓ 保持列位置）
+    PgUp / PgDn     向上 / 向下移动一屏
+    Home / End      行首 / 行尾
+    Ctrl+Home / End  文档开头 / 结尾
+    Ctrl+← / →      上一个 / 下一个词（也可用 Alt+B / Alt+F）
+    Alt+M           行的中间
+    F8 / Ctrl+K     标记起点 / 取消标记
+    Ctrl+C          复制从标记（或选中内容）到光标的文本
+    Ctrl+V          粘贴
+    Alt+W           复制当前或下一个词
+    Alt+L           复制当前行
+    Alt+↑ / ↓       复制上一行 / 下一行
+    Ctrl+L          为此标签页开启或关闭只读
+    F10 / Ctrl+H    本帮助
+    鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页
+menu-find = 查找
+menu-replace = 替换
+menu-goto = 跳转到行
+menu-read-only = 只读
+menu-help = 帮助

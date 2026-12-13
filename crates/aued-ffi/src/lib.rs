@@ -288,6 +288,58 @@ pub unsafe extern "C" fn aued_lang_startup(locale: *const u8, len: usize) -> Aue
     out_str(lang.code().to_string())
 }
 
+/// The languages, as `code\0name\0code\0name…`, each name in its own
+/// language ("Español"), for a language picker.
+#[no_mangle]
+pub unsafe extern "C" fn aued_lang_list() -> AuedStr {
+    let list: Vec<&str> = Lang::ALL
+        .iter()
+        .flat_map(|l| [l.code(), l.native_name()])
+        .collect();
+    out_str(list.join("\0"))
+}
+
+/// Where the settings file is (shared with the console); empty if there
+/// is no folder for it, such as without HOME.
+#[no_mangle]
+pub unsafe extern "C" fn aued_settings_path() -> AuedStr {
+    let path = catch_unwind(|| {
+        let env = |name: &str| std::env::var(name).ok();
+        settings::settings_path(env, std::env::consts::OS)
+    })
+    .ok()
+    .flatten();
+    out_str(path.map(|p| p.display().to_string()).unwrap_or_default())
+}
+
+/// Saves `lang` (a code) as the language in the settings file at `path`,
+/// keeping its other lines. An unknown code is an invalid argument.
+#[no_mangle]
+pub unsafe extern "C" fn aued_lang_save(
+    lang: *const u8,
+    lang_len: usize,
+    path: *const u8,
+    path_len: usize,
+) -> AuedStatus {
+    let Some(lang) = in_str(lang, lang_len).and_then(Lang::from_code) else {
+        return invalid("unknown language");
+    };
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    match catch_unwind(|| Settings::update(&path, "lang", lang.code())) {
+        Ok(Ok(())) => AuedStatus::Ok,
+        Ok(Err(e)) => {
+            set_error(e.to_string());
+            status_of(&e)
+        }
+        Err(_) => {
+            set_error("internal error".to_string());
+            AuedStatus::Other
+        }
+    }
+}
+
 /// The text for `key` in language `lang` (a code; unknown means English),
 /// with its variables filled from `args`: names and values separated by
 /// NUL bytes, `name\0value\0name\0value`. File names can't contain NUL,
@@ -1309,6 +1361,29 @@ mod tests {
             assert!(aued_tab_read_only(ws, 1) && !aued_tab_read_only(ws, 0));
             assert!(!aued_tab_set_read_only(ws, 9, true));
             aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn languages_listed_and_saved() {
+        let dir = temp_dir("lang_save");
+        let path = dir.join("aued").join("settings").display().to_string();
+        unsafe {
+            assert_eq!(
+                take(aued_lang_list()),
+                "en\0English\0es\0Español\0zh-CN\0中文"
+            );
+            let save =
+                |lang: &str| aued_lang_save(lang.as_ptr(), lang.len(), path.as_ptr(), path.len());
+            assert_eq!(save("es"), AuedStatus::Ok);
+            assert_eq!(fs::read_to_string(&path).unwrap(), "lang = es\n");
+            assert_eq!(save("xx"), AuedStatus::InvalidArgument);
+            // A folder where the file should be.
+            fs::remove_file(&path).unwrap();
+            fs::create_dir(&path).unwrap();
+            assert_ne!(save("en"), AuedStatus::Ok);
+            assert!(!take(aued_last_error()).is_empty());
         }
         let _ = fs::remove_dir_all(&dir);
     }

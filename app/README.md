@@ -40,9 +40,14 @@ Work in progress. What works:
 - Ctrl+L locks the tab against edits (a lock on the tab, [READ-ONLY] in
   the status line); moving, finding, copying and saving still work.
   `-r` / `--read-only` on the command line locks the files it opens.
+- F10 or Ctrl+H shows help: every key, and the language (English,
+  Español, 中文). A new language applies at once and is saved in the same
+  `settings` file the console uses.
+- The ⋮ menu at the right of the tabs has Find, Replace, Go to line,
+  Read-only and Help, for when the keys aren't known or at hand.
 
-The look is Material 3, light or dark as the system is set. Help and a menu
-come next. Only Linux desktop is set up; Android comes later.
+The look is Material 3, light or dark as the system is set. Only Linux
+desktop is set up; Android comes later.
 
 ## Run (Linux)
 

@@ -17,10 +17,12 @@ void main(List<String> args) {
     return;
   }
   final lang = lib.startupLanguage(Platform.localeName);
+  // For the command line's messages; the app then follows the language
+  // chosen in help.
   String tr(String key, [Map<String, String> args = const {}]) =>
       lib.translate(lang, key, args);
 
   final workspace = lib.newWorkspace();
   final message = openFiles(workspace, tr, args);
-  runApp(EditorApp(workspace: workspace, tr: tr, lang: lang, message: message));
+  runApp(AuedApp(lib: lib, workspace: workspace, lang: lang, message: message));
 }

@@ -129,3 +129,41 @@ no-such-folder = No existe la carpeta: { $path }
 
 cli-unknown-lang = idioma desconocido "{ $lang }" (usa en, es o zh-CN)
 cli-missing-lang = --lang necesita un idioma: en, es o zh-CN
+
+## App: ayuda (F10 / Ctrl+H) y menú. En help-text-app, cada línea es una
+## entrada: las teclas, dos o más espacios y lo que hacen.
+
+help-title = Ayuda
+help-language-label = Idioma
+help-text-app =
+    Ctrl+T          Pestaña nueva
+    Ctrl+O          Abrir un archivo en una pestaña: escribir filtra, Enter abre, Retroceso sube
+    Ctrl+W          Cerrar la pestaña (pregunta si tiene cambios sin guardar)
+    Ctrl+Tab        Pestaña siguiente (Ctrl+Mayús+Tab: anterior); arrastra una pestaña para moverla
+    Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
+    Ctrl+Mayús+S    Guardar como
+    Ctrl+Z          Deshacer (una palabra a la vez al escribir)
+    Ctrl+Y          Rehacer
+    Ctrl+G          Ir a la línea
+    Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
+    Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza y avanza, Ctrl+A reemplaza todo)
+    Flechas         Mover el cursor (↑/↓ mantienen la columna)
+    RePág / AvPág   Subir / bajar una pantalla
+    Inicio / Fin    Inicio / fin de la línea
+    Ctrl+Inicio/Fin  Inicio / fin del documento
+    Ctrl+← / →      Palabra anterior / siguiente (también Alt+B / Alt+F)
+    Alt+M           Mitad de la línea
+    F8 / Ctrl+K     Marcar inicio / quitar la marca
+    Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor
+    Ctrl+V          Pegar
+    Alt+W           Copiar la palabra actual o la siguiente
+    Alt+L           Copiar la línea actual
+    Alt+↑ / ↓       Copiar la línea anterior / siguiente
+    Ctrl+L          Activar o quitar solo lectura en esta pestaña
+    F10 / Ctrl+H    Esta ayuda
+    Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña
+menu-find = Buscar
+menu-replace = Reemplazar
+menu-goto = Ir a la línea
+menu-read-only = Solo lectura
+menu-help = Ayuda

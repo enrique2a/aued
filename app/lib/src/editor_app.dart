@@ -80,6 +80,86 @@ ThemeData editorTheme(Brightness brightness) => ThemeData(
   ),
 );
 
+/// What the help screen needs to let the user change the language.
+class LanguageChoice {
+  const LanguageChoice({
+    required this.languages,
+    required this.translate,
+    required this.choose,
+  });
+
+  /// (code, name), each name in its own language.
+  final List<(String, String)> languages;
+
+  /// The text for `key` in language `lang`.
+  final String Function(String lang, String key, Map<String, String> args)
+  translate;
+
+  /// Switches the app to `lang` and saves it; returns a message if it
+  /// couldn't be saved.
+  final String? Function(String lang) choose;
+}
+
+/// The app as `main` runs it: holds the language, so choosing another
+/// one in the help screen rebuilds everything in it, keeping the tabs.
+class AuedApp extends StatefulWidget {
+  const AuedApp({
+    super.key,
+    required this.lib,
+    required this.workspace,
+    required this.lang,
+    this.message,
+  });
+
+  final AuedLib lib;
+  final Workspace workspace;
+
+  /// The language to start with.
+  final String lang;
+  final String? message;
+
+  @override
+  State<AuedApp> createState() => _AuedAppState();
+}
+
+class _AuedAppState extends State<AuedApp> {
+  late String _lang = widget.lang;
+  late final _languages = widget.lib.languages();
+
+  String _tr(String key, [Map<String, String> args = const {}]) =>
+      widget.lib.translate(_lang, key, args);
+
+  String? _choose(String lang) {
+    setState(() => _lang = lang);
+    final path = widget.lib.settingsPath();
+    final String error;
+    if (path == null) {
+      error = _tr('settings-no-folder');
+    } else {
+      try {
+        widget.lib.saveLanguage(lang, path);
+        return null;
+      } on AuedFileException catch (e) {
+        error = e.message;
+      }
+    }
+    return _tr('language-save-failed', {'error': error});
+  }
+
+  @override
+  Widget build(BuildContext context) => EditorApp(
+    workspace: widget.workspace,
+    tr: _tr,
+    lang: _lang,
+    message: widget.message,
+    languageChoice: LanguageChoice(
+      languages: _languages,
+      translate: widget.lib.translate,
+      choose: _choose,
+    ),
+  );
+}
+
 /// The app: a Material shell, light or dark as the system is, around the
 /// editor.
 class EditorApp extends StatelessWidget {
@@ -91,7 +171,12 @@ class EditorApp extends StatelessWidget {
     this.message,
     this.autofocus = true,
     this.themeMode = ThemeMode.system,
+    this.languageChoice,
   });
+
+  /// Lets the help screen change the language; without it, help only
+  /// shows the keys.
+  final LanguageChoice? languageChoice;
 
   final Workspace workspace;
   final Translate tr;
@@ -119,8 +204,10 @@ class EditorApp extends StatelessWidget {
         child: EditorView(
           workspace: workspace,
           tr: tr,
+          lang: lang,
           message: message,
           autofocus: autofocus,
+          languageChoice: languageChoice,
         ),
       ),
     ),

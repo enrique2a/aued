@@ -128,3 +128,41 @@ no-such-folder = No such folder: { $path }
 
 cli-unknown-lang = unknown language "{ $lang }" (use en, es or zh-CN)
 cli-missing-lang = --lang needs a language: en, es or zh-CN
+
+## App: help (F10 / Ctrl+H) and menu. In help-text-app, each line is one
+## entry: the keys, two or more spaces, then what they do.
+
+help-title = Help
+help-language-label = Language
+help-text-app =
+    Ctrl+T          New tab
+    Ctrl+O          Open a file in a tab: type to filter, Enter opens, Backspace goes up
+    Ctrl+W          Close the tab (asks if it has unsaved changes)
+    Ctrl+Tab        Next tab (Ctrl+Shift+Tab: previous); drag a tab to move it
+    Ctrl+S          Save (untitled: pick a folder and type a name)
+    Ctrl+Shift+S    Save as
+    Ctrl+Z          Undo (a word at a time when typing)
+    Ctrl+Y          Redo
+    Ctrl+G          Go to line
+    Ctrl+F          Find (highlights matches, ignores case and accents)
+    Ctrl+R          Find and replace (Tab switches field, Enter replaces and goes on, Ctrl+A replaces all)
+    Arrows          Move the cursor (↑/↓ keep the column)
+    PgUp / PgDn     Move a screen up / down
+    Home / End      Start / end of line
+    Ctrl+Home / End  Start / end of document
+    Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
+    Alt+M           Middle of line
+    F8 / Ctrl+K     Mark start / cancel mark
+    Ctrl+C          Copy from the mark (or the selection) to the cursor
+    Ctrl+V          Paste
+    Alt+W           Copy the current or next word
+    Alt+L           Copy the current line
+    Alt+↑ / ↓       Copy the previous / next line
+    Ctrl+L          Read-only on or off for this tab
+    F10 / Ctrl+H    This help
+    Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab
+menu-find = Find
+menu-replace = Replace
+menu-goto = Go to line
+menu-read-only = Read-only
+menu-help = Help

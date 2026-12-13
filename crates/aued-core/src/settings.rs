@@ -50,6 +50,14 @@ impl Settings {
         fs::write(path, self.to_text())
     }
 
+    /// Sets one setting in the file at `path`, read again first so the
+    /// other lines in it, perhaps written by another aued, are kept.
+    pub fn update(path: &Path, key: &str, value: &str) -> io::Result<()> {
+        let mut settings = Self::load(path);
+        settings.set(key, value);
+        settings.save(path)
+    }
+
     pub fn to_text(&self) -> String {
         let mut text = self.lines.join("\n");
         text.push('\n');
@@ -103,6 +111,21 @@ mod tests {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| v.to_string())
         }
+    }
+
+    #[test]
+    fn update_keeps_the_other_lines_of_the_file() {
+        let dir = std::env::temp_dir().join(format!("aued_settings_update_{}", std::process::id()));
+        let path = dir.join("aued").join("settings");
+        Settings::update(&path, "lang", "es").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "lang = es\n");
+        fs::write(&path, "# mine\ntheme = dark\nlang = es\n").unwrap();
+        Settings::update(&path, "lang", "zh-CN").unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "# mine\ntheme = dark\nlang = zh-CN\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -39,7 +39,11 @@ class TabStrip extends StatefulWidget {
     required this.onClose,
     required this.onMove,
     required this.onNew,
+    this.trailing,
   });
+
+  /// After the + button, such as the menu.
+  final Widget? trailing;
 
   final List<TabInfo> tabs;
   final int active;
@@ -167,6 +171,7 @@ class _TabStripState extends State<TabStrip> {
               tooltip: widget.tr('tab-new'),
               onPressed: widget.onNew,
             ),
+            ?widget.trailing,
           ],
         ),
       ),

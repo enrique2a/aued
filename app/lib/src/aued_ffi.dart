@@ -164,6 +164,16 @@ class AuedLib {
         _Str Function(Pointer<Uint8>, Size),
         _Str Function(Pointer<Uint8>, int)
       >('aued_lang_startup');
+  late final _langList = _lib.lookupFunction<_Str Function(), _Str Function()>(
+    'aued_lang_list',
+  );
+  late final _settingsPath = _lib
+      .lookupFunction<_Str Function(), _Str Function()>('aued_settings_path');
+  late final _langSave = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+        int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
+      >('aued_lang_save');
   late final _translate = _lib
       .lookupFunction<
         _Str Function(
@@ -524,6 +534,33 @@ class AuedLib {
   /// as a code: `en`, `es` or `zh-CN`.
   String startupLanguage(String locale) =>
       _withText(locale, (p, n) => _take(_langStartup(p, n)));
+
+  /// The languages, as (code, name), each name in its own language.
+  List<(String, String)> languages() {
+    final parts = _take(_langList()).split('\u0000');
+    return [
+      for (var i = 0; i + 1 < parts.length; i += 2) (parts[i], parts[i + 1]),
+    ];
+  }
+
+  /// Where the settings file is, shared with the console; null if there
+  /// is no folder for it.
+  String? settingsPath() {
+    final path = _take(_settingsPath());
+    return path.isEmpty ? null : path;
+  }
+
+  /// Saves `lang` as the language in the settings file at `path`, keeping
+  /// its other lines. Throws [AuedFileException].
+  void saveLanguage(String lang, String path) {
+    final status = _withText(
+      lang,
+      (l, ln) => _withText(path, (p, pn) => _langSave(l, ln, p, pn)),
+    );
+    if (status != 0) {
+      throw AuedFileException(AuedStatus.fromCode(status), _take(_lastError()));
+    }
+  }
 
   /// The text for `key` in `lang`, with `{ $name }` variables filled.
   String translate(
