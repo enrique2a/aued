@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,6 +16,7 @@ import 'find_bar.dart';
 import 'help_dialog.dart';
 import 'window.dart';
 import 'recent.dart';
+import 'scroll_bar.dart';
 import 'storage.dart';
 import 'tab_strip.dart';
 
@@ -2009,10 +2011,73 @@ class EditorViewState extends State<EditorView>
     );
   }
 
+  /// Touch screens get a scroll bar that fades, over the text; elsewhere
+  /// it is always there, beside it.
+  bool get _touchUi => switch (defaultTargetPlatform) {
+    TargetPlatform.android || TargetPlatform.iOS => true,
+    _ => false,
+  };
+
+  /// The top of the view as a line number with a fraction.
+  double get _topPosition {
+    final h = _painter(_topLine).height;
+    return _topLine + (h > 0 ? _topOffset / h : 0);
+  }
+
+  /// The scroll bar's position and thumb size, from the lines on screen:
+  /// by lines, not pixels, since measuring every line of a long document
+  /// would be slow. Exact at the start and at the end.
+  (double, double) _scrollFractions(List<_Visible> visible) {
+    final count = _ws.lineCount;
+    final last = visible.isEmpty ? null : visible.last;
+    final fits =
+        _topLine == 0 &&
+        _topOffset == 0 &&
+        last != null &&
+        last.line == count - 1 &&
+        last.y + last.painter.height <= _height;
+    if (fits) return (0, 1);
+    final maxTop = math.max(count - visible.length, 1);
+    return (
+      (_topPosition / maxTop).clamp(0.0, 1.0),
+      (visible.length / count).clamp(0.0, 1.0),
+    );
+  }
+
+  /// The scroll bar's drag: the view at `position` (0 to 1), the cursor
+  /// staying where it is.
+  void _scrollTo(double position, int visibleCount) {
+    final count = _ws.lineCount;
+    final top = position * math.max(count - visibleCount, 0);
+    final line = top.floor().clamp(0, count - 1);
+    setState(() {
+      _topLine = line;
+      _topOffset = (top - line) * _painter(line).height;
+      _scrollBy(0);
+    });
+  }
+
+  /// The line the scroll bar's `position` shows at the top, as "Line 12
+  /// of 345".
+  String _scrollLabel(double position, int visibleCount) {
+    final count = _ws.lineCount;
+    final line = (position * math.max(count - visibleCount, 0)).floor() + 1;
+    final format = MaterialLocalizations.of(context).formatDecimal;
+    return widget.tr('scroll-line', {
+      'line': format(math.min(line, count)),
+      'total': format(count),
+    });
+  }
+
   Widget _area() => LayoutBuilder(
     builder: (context, constraints) {
       _measureGutter();
-      final width = math.max(constraints.maxWidth - _gutterWidth - 8, 1.0);
+      final touch = _touchUi;
+      final barWidth = touch ? 0.0 : DocumentScrollBar.width;
+      final width = math.max(
+        constraints.maxWidth - _gutterWidth - 8 - barWidth,
+        1.0,
+      );
       if (width != _textWidth) {
         _textWidth = width;
         _clearLayout();
@@ -2047,7 +2112,9 @@ class EditorViewState extends State<EditorView>
       WidgetsBinding.instance.addPostFrameCallback((_) => _placeInputMethod());
       final mark = _ws.mark;
       final cursor = _ws.cursor;
-      return Focus(
+      final (position, extent) = _scrollFractions(visible);
+      final shown = visible.length;
+      final text = Focus(
         focusNode: _focus,
         autofocus: widget.autofocus,
         onKeyEvent: _onKey,
@@ -2077,6 +2144,27 @@ class EditorViewState extends State<EditorView>
             ),
           ),
         ),
+      );
+      return Stack(
+        children: [
+          Positioned.fill(right: barWidth, child: text),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            child: DocumentScrollBar(
+              key: const Key('scroll-bar'),
+              position: position,
+              extent: extent,
+              touch: touch,
+              onJump: (p) => _scrollTo(p, shown),
+              onPage: (d) => setState(
+                () => _scrollBy(d * (_height - _rowHeight(_topLine))),
+              ),
+              label: (p) => _scrollLabel(p, shown),
+            ),
+          ),
+        ],
       );
     },
   );

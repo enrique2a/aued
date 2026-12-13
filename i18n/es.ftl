@@ -175,6 +175,7 @@ context-select-word = Seleccionar palabra
 context-select-line = Seleccionar línea
 context-copy-line-number = Copiar número de línea
 copied-line-number = Número de línea copiado: { $number }
+scroll-line = Línea { $line } de { $total }
 cut-done = Cortado
 menu-new-tab = Pestaña nueva
 menu-open = Abrir…

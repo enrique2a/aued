@@ -174,6 +174,7 @@ context-select-word = Select word
 context-select-line = Select line
 context-copy-line-number = Copy line number
 copied-line-number = Copied line number { $number }
+scroll-line = Line { $line } of { $total }
 cut-done = Cut
 menu-new-tab = New tab
 menu-open = Open…

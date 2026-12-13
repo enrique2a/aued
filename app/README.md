@@ -26,6 +26,12 @@ Work in progress. What works:
   created by the first save. An existing file asks before it's replaced,
   in a dialog where y (s in Spanish) or Yes replaces and n, Esc, Enter or
   No goes back.
+- A scroll bar at the right: dragging its thumb scrolls (showing the
+  line it reaches, as "Line 550,000 of 1,117,000"), and pressing the
+  track moves a screen, repeating while held; the cursor stays where it
+  is. With a mouse it is always there; on touch screens it shows while
+  scrolling and fades, with a finger-sized thumb. It counts lines, not
+  pixels, so a big file needs no measuring.
 - Ctrl+F finds, highlighting every match while typing and ignoring case
   and accents, with a counter; Enter and Shift+Enter (or the arrows) go to
   the next and previous match, Esc closes. Ctrl+R adds a replace field:

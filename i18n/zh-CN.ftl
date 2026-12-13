@@ -174,6 +174,7 @@ context-select-word = 选择词
 context-select-line = 选择行
 context-copy-line-number = 复制行号
 copied-line-number = 已复制行号 { $number }
+scroll-line = 第 { $line } 行，共 { $total } 行
 cut-done = 已剪切
 menu-new-tab = 新建标签页
 menu-open = 打开…
