@@ -160,9 +160,15 @@ help-text-app =
     Alt+↑ / ↓       Copy the previous / next line
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
+    F11             Full screen on or off; the ⋮ menu also maximizes, enlarges, shrinks or fits the window to the screen
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab
 menu-find = Find
 menu-replace = Replace
 menu-goto = Go to line
 menu-read-only = Read-only
 menu-help = Help
+menu-maximized = Maximized
+menu-full-screen = Full screen (F11)
+menu-larger = Larger window
+menu-smaller = Smaller window
+menu-fit-screen = Fit window to screen

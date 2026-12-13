@@ -340,6 +340,61 @@ pub unsafe extern "C" fn aued_lang_save(
     }
 }
 
+/// The value of `key` in the settings file at `path`; empty when the file
+/// or the key is missing.
+#[no_mangle]
+pub unsafe extern "C" fn aued_setting_get(
+    path: *const u8,
+    path_len: usize,
+    key: *const u8,
+    key_len: usize,
+) -> AuedStr {
+    let (Some(path), Some(key)) = (in_path(path, path_len), in_str(key, key_len)) else {
+        return out_str(String::new());
+    };
+    let value = catch_unwind(|| Settings::load(&path).get(key).map(str::to_string));
+    out_str(value.ok().flatten().unwrap_or_default())
+}
+
+/// Sets `key` to `value` in the settings file at `path`, keeping its
+/// other lines. A key must be a plain name (letters, digits, `-`, `_`)
+/// and a value one line.
+#[no_mangle]
+pub unsafe extern "C" fn aued_setting_set(
+    path: *const u8,
+    path_len: usize,
+    key: *const u8,
+    key_len: usize,
+    value: *const u8,
+    value_len: usize,
+) -> AuedStatus {
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    let plain = |k: &str| {
+        !k.is_empty()
+            && k.chars()
+                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+    };
+    let Some(key) = in_str(key, key_len).filter(|k| plain(k)) else {
+        return invalid("the key is not a plain name");
+    };
+    let Some(value) = in_str(value, value_len).filter(|v| !v.contains(['\n', '\r'])) else {
+        return invalid("the value is not one line of UTF-8");
+    };
+    match catch_unwind(|| Settings::update(&path, key, value)) {
+        Ok(Ok(())) => AuedStatus::Ok,
+        Ok(Err(e)) => {
+            set_error(e.to_string());
+            status_of(&e)
+        }
+        Err(_) => {
+            set_error("internal error".to_string());
+            AuedStatus::Other
+        }
+    }
+}
+
 /// The text for `key` in language `lang` (a code; unknown means English),
 /// with its variables filled from `args`: names and values separated by
 /// NUL bytes, `name\0value\0name\0value`. File names can't contain NUL,
@@ -1361,6 +1416,46 @@ mod tests {
             assert!(aued_tab_read_only(ws, 1) && !aued_tab_read_only(ws, 0));
             assert!(!aued_tab_set_read_only(ws, 9, true));
             aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_set_and_got() {
+        let dir = temp_dir("setting");
+        let path = dir.join("aued").join("settings").display().to_string();
+        unsafe {
+            let get = |key: &str| {
+                take(aued_setting_get(
+                    path.as_ptr(),
+                    path.len(),
+                    key.as_ptr(),
+                    key.len(),
+                ))
+            };
+            let set = |key: &str, value: &str| {
+                aued_setting_set(
+                    path.as_ptr(),
+                    path.len(),
+                    key.as_ptr(),
+                    key.len(),
+                    value.as_ptr(),
+                    value.len(),
+                )
+            };
+            assert_eq!(get("window"), "", "no file yet");
+            assert_eq!(set("window", "1280x720"), AuedStatus::Ok);
+            assert_eq!(set("window-maximized", "yes"), AuedStatus::Ok);
+            assert_eq!(set("window", "900x600"), AuedStatus::Ok);
+            assert_eq!(get("window"), "900x600");
+            assert_eq!(get("window-maximized"), "yes");
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                "window = 900x600\nwindow-maximized = yes\n"
+            );
+            assert_eq!(set("a = b", "x"), AuedStatus::InvalidArgument);
+            assert_eq!(set("", "x"), AuedStatus::InvalidArgument);
+            assert_eq!(set("window", "1\n2"), AuedStatus::InvalidArgument);
         }
         let _ = fs::remove_dir_all(&dir);
     }

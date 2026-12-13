@@ -161,9 +161,15 @@ help-text-app =
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
+    F11             Pantalla completa sí o no; el menú ⋮ también maximiza, agranda, achica o ajusta la ventana a la pantalla
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña
 menu-find = Buscar
 menu-replace = Reemplazar
 menu-goto = Ir a la línea
 menu-read-only = Solo lectura
 menu-help = Ayuda
+menu-maximized = Maximizada
+menu-full-screen = Pantalla completa (F11)
+menu-larger = Ventana más grande
+menu-smaller = Ventana más pequeña
+menu-fit-screen = Ajustar ventana a la pantalla

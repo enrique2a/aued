@@ -174,6 +174,30 @@ class AuedLib {
         Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
         int Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
       >('aued_lang_save');
+  late final _settingGet = _lib
+      .lookupFunction<
+        _Str Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+        _Str Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
+      >('aued_setting_get');
+  late final _settingSet = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        int Function(
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_setting_set');
   late final _translate = _lib
       .lookupFunction<
         _Str Function(
@@ -556,6 +580,28 @@ class AuedLib {
     final status = _withText(
       lang,
       (l, ln) => _withText(path, (p, pn) => _langSave(l, ln, p, pn)),
+    );
+    if (status != 0) {
+      throw AuedFileException(AuedStatus.fromCode(status), _take(_lastError()));
+    }
+  }
+
+  /// The value of `key` in the settings file at `path`; empty if missing.
+  String setting(String path, String key) => _withText(
+    path,
+    (p, pn) => _withText(key, (k, kn) => _take(_settingGet(p, pn, k, kn))),
+  );
+
+  /// Sets `key` to `value` in the settings file at `path`, keeping its
+  /// other lines. Throws [AuedFileException].
+  void setSetting(String path, String key, String value) {
+    final status = _withText(
+      path,
+      (p, pn) => _withText(
+        key,
+        (k, kn) =>
+            _withText(value, (v, vn) => _settingSet(p, pn, k, kn, v, vn)),
+      ),
     );
     if (status != 0) {
       throw AuedFileException(AuedStatus.fromCode(status), _take(_lastError()));

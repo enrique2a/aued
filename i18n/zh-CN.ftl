@@ -160,9 +160,15 @@ help-text-app =
     Alt+↑ / ↓       复制上一行 / 下一行
     Ctrl+L          为此标签页开启或关闭只读
     F10 / Ctrl+H    本帮助
+    F11             开启或关闭全屏；⋮ 菜单还可以最大化、放大、缩小窗口或使其适合屏幕
     鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页
 menu-find = 查找
 menu-replace = 替换
 menu-goto = 跳转到行
 menu-read-only = 只读
 menu-help = 帮助
+menu-maximized = 最大化
+menu-full-screen = 全屏 (F11)
+menu-larger = 放大窗口
+menu-smaller = 缩小窗口
+menu-fit-screen = 窗口适合屏幕

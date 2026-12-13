@@ -45,9 +45,16 @@ Work in progress. What works:
   `settings` file the console uses.
 - The ⋮ menu at the right of the tabs has Find, Replace, Go to line,
   Read-only and Help, for when the keys aren't known or at hand.
+- On the desktop the ⋮ menu also sizes the window, for when its borders
+  can't be dragged (as over RDP): Maximized, Full screen (also F11; Esc
+  leaves it), Larger and Smaller window (a tenth of the screen at a time,
+  keeping it on the screen) and Fit window to screen. The window opens
+  at its last size, made to fit if the screen is smaller now, and
+  maximized if it was; both are saved in `settings` (`window = 1280x720`,
+  `window-maximized = yes`).
 
-The look is Material 3, light or dark as the system is set. Only Linux
-desktop is set up; Android comes later.
+The look is Material 3, light or dark as the system is set. Linux and
+Windows desktops are set up; Android comes later.
 
 ## Run (Linux)
 
@@ -60,6 +67,21 @@ flutter run -d linux -a -r -a a.txt    # locked against edits
 
 The Linux build runs `cargo build -p aued-ffi` itself (debug or release,
 matching the app) and puts `libaued_ffi.so` in the bundle's `lib/` folder.
+
+## Run (Windows)
+
+Needs Visual Studio with "Desktop development with C++", and Rust with
+its default MSVC target.
+
+```sh
+cd app
+flutter run -d windows
+flutter build windows    # build\windows\x64\runner\Release\aued.exe
+```
+
+The Windows build also runs cargo itself and puts `aued_ffi.dll` next to
+`aued.exe`. The window code is in `windows/runner/flutter_window.cpp`
+(`aued/window`), and in `linux/runner/my_application.cc` for Linux.
 
 ## Test
 

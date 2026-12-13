@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi.dart';
 import 'editor_view.dart';
+import 'window.dart';
 
 /// Looks up a translated text: `tr('opened', {'file': name})`.
 typedef Translate = String Function(String key, [Map<String, String> args]);
@@ -109,7 +110,11 @@ class AuedApp extends StatefulWidget {
     required this.workspace,
     required this.lang,
     this.message,
+    this.window,
   });
+
+  /// The desktop window, to size from the menu; its size is saved.
+  final WindowControl? window;
 
   final AuedLib lib;
   final Workspace workspace;
@@ -125,6 +130,26 @@ class AuedApp extends StatefulWidget {
 class _AuedAppState extends State<AuedApp> {
   late String _lang = widget.lang;
   late final _languages = widget.lib.languages();
+  WindowKeeper? _keeper;
+
+  @override
+  void initState() {
+    super.initState();
+    final window = widget.window;
+    final path = widget.lib.settingsPath();
+    if (window != null && path != null) {
+      _keeper = WindowKeeper(
+        window,
+        (key, value) => widget.lib.setSetting(path, key, value),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _keeper?.dispose();
+    super.dispose();
+  }
 
   String _tr(String key, [Map<String, String> args = const {}]) =>
       widget.lib.translate(_lang, key, args);
@@ -152,6 +177,7 @@ class _AuedAppState extends State<AuedApp> {
     tr: _tr,
     lang: _lang,
     message: widget.message,
+    window: widget.window,
     languageChoice: LanguageChoice(
       languages: _languages,
       translate: widget.lib.translate,
@@ -172,7 +198,11 @@ class EditorApp extends StatelessWidget {
     this.autofocus = true,
     this.themeMode = ThemeMode.system,
     this.languageChoice,
+    this.window,
   });
+
+  /// The desktop window, for the menu's Window entries.
+  final WindowControl? window;
 
   /// Lets the help screen change the language; without it, help only
   /// shows the keys.
@@ -208,6 +238,7 @@ class EditorApp extends StatelessWidget {
           message: message,
           autofocus: autofocus,
           languageChoice: languageChoice,
+          window: window,
         ),
       ),
     ),

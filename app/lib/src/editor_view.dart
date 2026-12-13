@@ -12,6 +12,7 @@ import 'editor_app.dart'
     show EditorStyle, LanguageChoice, Translate, openErrorMessage;
 import 'find_bar.dart';
 import 'help_dialog.dart';
+import 'window.dart';
 import 'tab_strip.dart';
 
 /// The editing area and its status line. The editing logic is in the
@@ -31,7 +32,11 @@ class EditorView extends StatefulWidget {
     this.message,
     this.autofocus = true,
     this.languageChoice,
+    this.window,
   });
+
+  /// The desktop window, sized from the menu and F11; null on phones.
+  final WindowControl? window;
 
   final Workspace workspace;
   final Translate tr;
@@ -64,7 +69,7 @@ class _Visible {
 }
 
 class EditorViewState extends State<EditorView>
-    with TextInputClient, DeltaTextInputClient {
+    with TextInputClient, DeltaTextInputClient, WidgetsBindingObserver {
   Workspace get _ws => widget.workspace;
 
   final FocusNode _focus = FocusNode(debugLabel: 'editor');
@@ -155,10 +160,13 @@ class EditorViewState extends State<EditorView>
     _message = widget.message;
     _focus.addListener(_focusChanged);
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    WidgetsBinding.instance.addObserver(this);
+    _readWindow();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _focus.removeListener(_focusChanged);
     _focus.dispose();
@@ -857,6 +865,10 @@ class EditorViewState extends State<EditorView>
       _showHelp();
       return KeyEventResult.handled;
     }
+    if (widget.window != null && event.logicalKey == LogicalKeyboardKey.f11) {
+      _toggleFullscreen();
+      return KeyEventResult.handled;
+    }
     if (!(keys.isControlPressed || keys.isMetaPressed) || keys.isAltPressed) {
       return KeyEventResult.ignored;
     }
@@ -1004,6 +1016,7 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.escape:
         _beforeMove(false);
         _moved();
+        if (_window?.fullscreen ?? false) _toggleFullscreen();
       // Tab inserts nothing, as in the console, and keeps the focus here.
       case LogicalKeyboardKey.tab:
         break;
@@ -1401,6 +1414,62 @@ class EditorViewState extends State<EditorView>
     if (mounted) _focusEditor();
   }
 
+  // ------------------------------------------------------------ window
+
+  /// How the window was last seen, for the menu's checks.
+  WindowState? _window;
+
+  @override
+  void didChangeMetrics() => _readWindow();
+
+  Future<void> _readWindow() async {
+    final window = widget.window;
+    if (window == null) return;
+    try {
+      final state = await window.state();
+      if (mounted) setState(() => _window = state);
+    } on Object {
+      // A runner without the channel: the entries do nothing.
+    }
+  }
+
+  /// Runs `action` on the window, then reads it again.
+  Future<void> _onWindow(
+    Future<void> Function(WindowControl w, WindowState s) action,
+  ) async {
+    final window = widget.window;
+    if (window == null) return;
+    try {
+      await action(window, await window.state());
+    } on Object {
+      return;
+    }
+    await _readWindow();
+    if (mounted) _focusEditor();
+  }
+
+  void _toggleMaximized() => _onWindow(
+    (w, s) => s.maximized || s.fullscreen ? w.restore() : w.maximize(),
+  );
+
+  void _toggleFullscreen() =>
+      _onWindow((w, s) => w.setFullscreen(!s.fullscreen));
+
+  /// Larger (`step` > 0) or smaller; from maximized or full screen, the
+  /// window is first restored.
+  void _resizeWindow(double step) => _onWindow((w, s) async {
+    if (s.maximized || s.fullscreen) {
+      await w.restore();
+      s = await w.state();
+    }
+    await w.setBounds(resized(s.frame, s.work, step));
+  });
+
+  void _fitWindow() => _onWindow((w, s) async {
+    if (s.maximized || s.fullscreen) await w.restore();
+    await w.setBounds(s.work);
+  });
+
   /// The ⋮ menu, so the commands can be found without knowing the keys.
   Widget _menu() {
     final tr = widget.tr;
@@ -1459,6 +1528,29 @@ class EditorViewState extends State<EditorView>
           checked: _readOnly,
           child: Text(tr('menu-read-only')),
         ),
+        if (widget.window != null) ...[
+          const PopupMenuDivider(),
+          CheckedPopupMenuItem(
+            key: const Key('menu-maximized'),
+            value: _toggleMaximized,
+            checked: _window?.maximized ?? false,
+            child: Text(tr('menu-maximized')),
+          ),
+          CheckedPopupMenuItem(
+            key: const Key('menu-full-screen'),
+            value: _toggleFullscreen,
+            checked: _window?.fullscreen ?? false,
+            child: Text(tr('menu-full-screen')),
+          ),
+          item('menu-larger', tr('menu-larger'), '', () => _resizeWindow(0.1)),
+          item(
+            'menu-smaller',
+            tr('menu-smaller'),
+            '',
+            () => _resizeWindow(-0.1),
+          ),
+          item('menu-fit-screen', tr('menu-fit-screen'), '', _fitWindow),
+        ],
         const PopupMenuDivider(),
         item('menu-help', tr('menu-help'), 'F10', _showHelp),
       ],

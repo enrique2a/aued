@@ -4,11 +4,12 @@ import 'package:flutter/widgets.dart';
 
 import 'src/aued_ffi.dart';
 import 'src/editor_app.dart';
+import 'src/window.dart';
 
 /// `aued [-r|--read-only] [file...]`: opens each file in a tab (a missing
 /// one is created by the first save), or an empty untitled tab; `-r` locks
 /// them against edits.
-void main(List<String> args) {
+Future<void> main(List<String> args) async {
   final AuedLib lib;
   try {
     lib = AuedLib.load();
@@ -24,5 +25,25 @@ void main(List<String> args) {
 
   final workspace = lib.newWorkspace();
   final message = openFiles(workspace, tr, args);
-  runApp(AuedApp(lib: lib, workspace: workspace, lang: lang, message: message));
+
+  // On Linux and Windows the window opens as it was last time; the
+  // runner shows it with the first frame, so after this.
+  WindowControl? window;
+  final settings = lib.settingsPath();
+  if (Platform.isLinux || Platform.isWindows) {
+    WidgetsFlutterBinding.ensureInitialized();
+    window = const NativeWindow();
+    if (settings != null) {
+      await restoreWindow(window, (key) => lib.setting(settings, key));
+    }
+  }
+  runApp(
+    AuedApp(
+      lib: lib,
+      workspace: workspace,
+      lang: lang,
+      message: message,
+      window: window,
+    ),
+  );
 }
