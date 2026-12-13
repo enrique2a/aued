@@ -198,6 +198,16 @@ class AuedLib {
           int,
         )
       >('aued_setting_set');
+  late final _recentList = _lib
+      .lookupFunction<
+        _Str Function(Pointer<Uint8>, Size),
+        _Str Function(Pointer<Uint8>, int)
+      >('aued_recent_list');
+  late final _recentChange = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Bool),
+        int Function(Pointer<Uint8>, int, Pointer<Uint8>, int, bool)
+      >('aued_recent_change');
   late final _translate = _lib
       .lookupFunction<
         _Str Function(
@@ -602,6 +612,25 @@ class AuedLib {
         (k, kn) =>
             _withText(value, (v, vn) => _settingSet(p, pn, k, kn, v, vn)),
       ),
+    );
+    if (status != 0) {
+      throw AuedFileException(AuedStatus.fromCode(status), _take(_lastError()));
+    }
+  }
+
+  /// The recently used files, newest first, kept next to the settings
+  /// file at `settings`.
+  List<String> recentFiles(String settings) {
+    final text = _withText(settings, (p, n) => _take(_recentList(p, n)));
+    return text.isEmpty ? [] : text.split('\u0000');
+  }
+
+  /// Puts `file` first in the recent files (or, if not `add`, takes it
+  /// out). Throws [AuedFileException].
+  void changeRecent(String settings, String file, {required bool add}) {
+    final status = _withText(
+      settings,
+      (p, pn) => _withText(file, (f, fn) => _recentChange(p, pn, f, fn, add)),
     );
     if (status != 0) {
       throw AuedFileException(AuedStatus.fromCode(status), _take(_lastError()));

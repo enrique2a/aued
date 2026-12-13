@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'aued_ffi.dart';
 import 'editor_view.dart';
 import 'window.dart';
+import 'recent.dart';
 import 'storage.dart';
 
 /// Looks up a translated text: `tr('opened', {'file': name})`.
@@ -136,12 +137,24 @@ class _AuedAppState extends State<AuedApp> {
   late String _lang = widget.lang;
   late final _languages = widget.lib.languages();
   WindowKeeper? _keeper;
+  RecentFiles? _recent;
 
   @override
   void initState() {
     super.initState();
     final window = widget.window;
     final path = widget.lib.settingsPath();
+    if (path != null) {
+      final recent = _recent = RecentFiles(widget.lib, path);
+      // The files from the command line, the first one newest.
+      final ws = widget.workspace;
+      for (var i = ws.tabCount - 1; i >= 0; i--) {
+        final file = ws.tabPath(i);
+        if (file != null && widget.lib.pathKind(file) == PathKind.file) {
+          recent.add(file);
+        }
+      }
+    }
     if (window != null && path != null) {
       _keeper = WindowKeeper(
         window,
@@ -184,6 +197,7 @@ class _AuedAppState extends State<AuedApp> {
     message: widget.message,
     window: widget.window,
     storage: widget.storage,
+    recent: _recent,
     languageChoice: LanguageChoice(
       languages: _languages,
       translate: widget.lib.translate,
@@ -206,7 +220,11 @@ class EditorApp extends StatelessWidget {
     this.languageChoice,
     this.window,
     this.storage,
+    this.recent,
   });
+
+  /// The recently used files, for the menu's Open recent.
+  final RecentFiles? recent;
 
   /// The desktop window, for the menu's Window entries.
   final WindowControl? window;
@@ -250,6 +268,7 @@ class EditorApp extends StatelessWidget {
           languageChoice: languageChoice,
           window: window,
           storage: storage,
+          recent: recent,
         ),
       ),
     ),

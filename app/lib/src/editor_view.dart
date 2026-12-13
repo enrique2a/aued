@@ -13,6 +13,7 @@ import 'editor_app.dart'
 import 'find_bar.dart';
 import 'help_dialog.dart';
 import 'window.dart';
+import 'recent.dart';
 import 'storage.dart';
 import 'tab_strip.dart';
 
@@ -35,7 +36,12 @@ class EditorView extends StatefulWidget {
     this.languageChoice,
     this.window,
     this.storage,
+    this.recent,
   });
+
+  /// The recently used files: Open recent in the menu, and files opened
+  /// or saved go first in it. Null for none.
+  final RecentFiles? recent;
 
   /// The desktop window, sized from the menu and F11; null on phones.
   final WindowControl? window;
@@ -464,6 +470,7 @@ class EditorViewState extends State<EditorView>
     }
     try {
       _ws.save();
+      _remember(_ws.tabPath(_ws.activeTab));
       _say(widget.tr('saved'));
     } on AuedFileException catch (e) {
       _say(widget.tr('save-failed', {'error': e.message}));
@@ -561,6 +568,7 @@ class EditorViewState extends State<EditorView>
   void _saveTo(String path) {
     try {
       _ws.saveAs(path);
+      _remember(path);
       _closeBrowser();
       _say(widget.tr('saved-as', {'file': _shortName(path)}));
     } on AuedFileException catch (e) {
@@ -785,8 +793,52 @@ class EditorViewState extends State<EditorView>
       return;
     }
     _closeBrowser();
+    if (existed) _remember(path);
     final name = _shortName(path);
     _say(widget.tr(existed ? 'opened' : 'new-file', {'file': name}));
+  }
+
+  void _remember(String? path) {
+    if (path != null) widget.recent?.add(path);
+  }
+
+  /// The menu's Open recent: a list of the recent files to pick from. A
+  /// file that is gone is taken out of the list, with a message.
+  Future<void> _openRecent() async {
+    final recent = widget.recent;
+    if (recent == null) return;
+    final tr = widget.tr;
+    final files = recent.list();
+    if (files.isEmpty) {
+      _say(tr('recent-none'));
+      return;
+    }
+    final path = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        key: const Key('recent-dialog'),
+        title: Text(tr('recent-title')),
+        children: [
+          for (final (i, file) in files.indexed)
+            ListTile(
+              key: Key('recent-$i'),
+              title: Text(_shortName(file)),
+              subtitle: Text(_folderOf(file)),
+              onTap: () => Navigator.pop(context, file),
+            ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (path == null) {
+      _focusEditor();
+    } else if (_ws.lib.pathKind(path) != PathKind.file) {
+      recent.remove(path);
+      _say(tr('recent-missing', {'file': _shortName(path)}));
+      _focusEditor();
+    } else {
+      _openFile(path);
+    }
   }
 
   void _switchTab(int index) {
@@ -1569,6 +1621,19 @@ class EditorViewState extends State<EditorView>
       tooltip: MaterialLocalizations.of(context).showMenuTooltip,
       onSelected: (action) => action(),
       itemBuilder: (context) => [
+        item('menu-new-tab', tr('menu-new-tab'), 'Ctrl+T', _newTab),
+        item('menu-open', tr('menu-open'), 'Ctrl+O', _openOpen),
+        if (widget.recent != null)
+          item('menu-open-recent', tr('menu-open-recent'), '', _openRecent),
+        item('menu-save', tr('menu-save'), 'Ctrl+S', onText(_save)),
+        item('menu-save-as', tr('menu-save-as'), 'Ctrl+Shift+S', _openSaveAs),
+        item(
+          'menu-close-tab',
+          tr('menu-close-tab'),
+          'Ctrl+W',
+          () => _closeTab(_ws.activeTab),
+        ),
+        const PopupMenuDivider(),
         item(
           'menu-find',
           tr('menu-find'),

@@ -50,6 +50,7 @@ use std::ptr;
 use aued_core::browser::{self, Browser, BrowserError, Row};
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
+use aued_core::recent;
 use aued_core::settings::{self, Settings};
 use aued_core::{Buffer, Workspace};
 
@@ -383,6 +384,55 @@ pub unsafe extern "C" fn aued_setting_set(
         return invalid("the value is not one line of UTF-8");
     };
     match catch_unwind(|| Settings::update(&path, key, value)) {
+        Ok(Ok(())) => AuedStatus::Ok,
+        Ok(Err(e)) => {
+            set_error(e.to_string());
+            status_of(&e)
+        }
+        Err(_) => {
+            set_error("internal error".to_string());
+            AuedStatus::Other
+        }
+    }
+}
+
+/// The recently used files, newest first, from the `recent` file next to
+/// the settings file at `settings`: paths separated by NUL bytes, empty
+/// if there are none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_recent_list(settings: *const u8, settings_len: usize) -> AuedStr {
+    let Some(settings) = in_path(settings, settings_len) else {
+        return out_str(String::new());
+    };
+    let list = catch_unwind(|| recent::load(&recent::recent_path(&settings)));
+    out_str(list.unwrap_or_default().join("\0"))
+}
+
+/// Puts `file` first in the recent files next to the settings file at
+/// `settings`, if `add`; else takes it out of them.
+#[no_mangle]
+pub unsafe extern "C" fn aued_recent_change(
+    settings: *const u8,
+    settings_len: usize,
+    file: *const u8,
+    file_len: usize,
+    add: bool,
+) -> AuedStatus {
+    let Some(settings) = in_path(settings, settings_len) else {
+        return invalid("the settings path is empty or not UTF-8");
+    };
+    let Some(file) = in_str(file, file_len).filter(|f| !f.contains(['\n', '\r', '\0'])) else {
+        return invalid("the file is not one line of UTF-8");
+    };
+    let path = recent::recent_path(&settings);
+    let result = catch_unwind(|| {
+        if add {
+            recent::add(&path, file)
+        } else {
+            recent::remove(&path, file)
+        }
+    });
+    match result {
         Ok(Ok(())) => AuedStatus::Ok,
         Ok(Err(e)) => {
             set_error(e.to_string());
@@ -1456,6 +1506,37 @@ mod tests {
             assert_eq!(set("a = b", "x"), AuedStatus::InvalidArgument);
             assert_eq!(set("", "x"), AuedStatus::InvalidArgument);
             assert_eq!(set("window", "1\n2"), AuedStatus::InvalidArgument);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recent_files_added_listed_and_removed() {
+        let dir = temp_dir("recent");
+        let settings = dir.join("aued").join("settings").display().to_string();
+        unsafe {
+            let list = || take(aued_recent_list(settings.as_ptr(), settings.len()));
+            let change = |file: &str, add: bool| {
+                aued_recent_change(
+                    settings.as_ptr(),
+                    settings.len(),
+                    file.as_ptr(),
+                    file.len(),
+                    add,
+                )
+            };
+            assert_eq!(list(), "", "no file yet");
+            assert_eq!(change("/a.txt", true), AuedStatus::Ok);
+            assert_eq!(change("/b.txt", true), AuedStatus::Ok);
+            assert_eq!(list(), "/b.txt\0/a.txt");
+            assert_eq!(change("/b.txt", false), AuedStatus::Ok);
+            assert_eq!(list(), "/a.txt");
+            assert!(dir.join("aued").join("recent").exists());
+            assert_eq!(change("/x\ny", true), AuedStatus::InvalidArgument);
+            assert_eq!(
+                aued_recent_change(ptr::null(), 0, ptr::null(), 0, true),
+                AuedStatus::InvalidArgument
+            );
         }
         let _ = fs::remove_dir_all(&dir);
     }

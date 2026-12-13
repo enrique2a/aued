@@ -43,8 +43,12 @@ Work in progress. What works:
 - F10 or Ctrl+H shows help: every key, and the language (English,
   Español, 中文). A new language applies at once and is saved in the same
   `settings` file the console uses.
-- The ⋮ menu at the right of the tabs has Find, Replace, Go to line,
-  Read-only and Help, for when the keys aren't known or at hand.
+- The ⋮ menu at the right of the tabs has New tab, Open, Open recent,
+  Save, Save as, Close tab, Find, Replace, Go to line, Read-only and
+  Help, for when the keys aren't known or at hand. Open recent lists the
+  last 10 files opened or saved (also from the command line), newest
+  first; they're kept in a `recent` file next to `settings`, one path a
+  line, and a file that is gone is taken out of the list.
 - On the desktop the ⋮ menu also sizes the window, for when its borders
   can't be dragged (as over RDP): Maximized, Full screen (also F11; Esc
   leaves it), Larger and Smaller window (a tenth of the screen at a time,

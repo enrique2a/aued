@@ -163,6 +163,15 @@ help-text-app =
     F10 / Ctrl+H    Esta ayuda
     F11             Pantalla completa sí o no; el menú ⋮ también maximiza, agranda, achica o ajusta la ventana a la pantalla
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña
+menu-new-tab = Pestaña nueva
+menu-open = Abrir…
+menu-open-recent = Abrir reciente…
+menu-save = Guardar
+menu-save-as = Guardar como…
+menu-close-tab = Cerrar pestaña
+recent-title = Archivos recientes
+recent-none = Todavía no hay archivos recientes.
+recent-missing = { $file } ya no existe; se quitó de la lista.
 menu-find = Buscar
 menu-replace = Reemplazar
 menu-goto = Ir a la línea

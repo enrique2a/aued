@@ -162,6 +162,15 @@ help-text-app =
     F10 / Ctrl+H    本帮助
     F11             开启或关闭全屏；⋮ 菜单还可以最大化、放大、缩小窗口或使其适合屏幕
     鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页
+menu-new-tab = 新建标签页
+menu-open = 打开…
+menu-open-recent = 打开最近的文件…
+menu-save = 保存
+menu-save-as = 另存为…
+menu-close-tab = 关闭标签页
+recent-title = 最近的文件
+recent-none = 还没有最近的文件。
+recent-missing = { $file } 已不存在，已从列表中移除。
 menu-find = 查找
 menu-replace = 替换
 menu-goto = 跳转到行

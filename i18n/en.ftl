@@ -162,6 +162,15 @@ help-text-app =
     F10 / Ctrl+H    This help
     F11             Full screen on or off; the ⋮ menu also maximizes, enlarges, shrinks or fits the window to the screen
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab
+menu-new-tab = New tab
+menu-open = Open…
+menu-open-recent = Open recent…
+menu-save = Save
+menu-save-as = Save as…
+menu-close-tab = Close tab
+recent-title = Recent files
+recent-none = No recent files yet.
+recent-missing = { $file } is no longer there; taken out of the list.
 menu-find = Find
 menu-replace = Replace
 menu-goto = Go to line

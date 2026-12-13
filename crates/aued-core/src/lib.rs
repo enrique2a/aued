@@ -7,6 +7,7 @@ pub mod browser;
 mod buffer;
 pub mod files;
 pub mod i18n;
+pub mod recent;
 pub mod settings;
 mod workspace;
 

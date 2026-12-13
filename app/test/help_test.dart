@@ -137,6 +137,8 @@ void main() {
     Future<void> pick(String key) async {
       await tester.tap(find.byKey(const Key('menu')));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();
     }
