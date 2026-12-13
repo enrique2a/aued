@@ -98,6 +98,11 @@ Work in progress. What works:
 - Ctrl+L locks the tab against edits (a lock on the tab, [READ-ONLY] in
   the status line); moving, finding, copying and saving still work.
   `-r` / `--read-only` on the command line locks the files it opens.
+- Help ▸ About aued shows the version (the Rust library's, as in
+  Cargo.toml), the author, the license, and the repository's address
+  with a Copy link button; Licenses lists Flutter's and the packages'
+  licenses, and those of the Rust crates built into the library (kept in
+  `crates/aued-ffi/licenses`).
 - F10 or Ctrl+H shows help: every key, and the language (English,
   Español, 中文). A new language applies at once and is saved in the same
   `settings` file the console uses.

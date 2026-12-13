@@ -6,6 +6,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'about.dart';
 import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
@@ -2535,6 +2536,17 @@ class EditorViewState extends State<EditorView>
     return '$tag$name${_ws.isDirty ? '*' : ''}';
   }
 
+  /// Help ▸ About aued.
+  Future<void> _showAbout() async {
+    await showAbout(
+      context,
+      tr: widget.tr,
+      version: _ws.lib.version(),
+      onCopied: _say,
+    );
+    if (mounted) _focusEditor();
+  }
+
   /// F10 / Ctrl+H: help, where the language can be changed too.
   Future<void> _showHelp() async {
     await showHelp(
@@ -2852,6 +2864,7 @@ class EditorViewState extends State<EditorView>
           _showHelp,
           keys: const SingleActivator(LogicalKeyboardKey.f10),
         ),
+        item('menu-about', _showAbout),
       ]),
     ];
   }

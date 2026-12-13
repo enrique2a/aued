@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 
+import 'src/about.dart';
 import 'src/aued_ffi.dart';
 import 'src/editor_app.dart';
 import 'src/window.dart';
@@ -24,6 +25,7 @@ Future<void> main(List<String> args) async {
   String tr(String key, [Map<String, String> args = const {}]) =>
       lib.translate(lang, key, args);
 
+  registerLicenses(lib);
   final workspace = lib.newWorkspace();
   final message = openFiles(workspace, tr, args);
 

@@ -313,6 +313,36 @@ pub unsafe extern "C" fn aued_settings_path() -> AuedStr {
     out_str(path.map(|p| p.display().to_string()).unwrap_or_default())
 }
 
+/// aued's version, as in its Cargo.toml (`0.1.0`), for About.
+#[no_mangle]
+pub extern "C" fn aued_version() -> AuedStr {
+    out_str(env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// The libraries built into this one, with the license each is used
+/// under, for the app's license page.
+const LICENSES: &[(&str, &str)] = &[
+    ("ropey", include_str!("../licenses/ropey.txt")),
+    ("str_indices", include_str!("../licenses/str_indices.txt")),
+    ("smallvec", include_str!("../licenses/smallvec.txt")),
+    ("tinyvec", include_str!("../licenses/tinyvec.txt")),
+    (
+        "unicode-normalization",
+        include_str!("../licenses/unicode-normalization.txt"),
+    ),
+    (
+        "unicode-normalization",
+        include_str!("../licenses/unicode-normalization-unicode.txt"),
+    ),
+];
+
+/// [`LICENSES`] as `name\0text\0name\0text…`.
+#[no_mangle]
+pub extern "C" fn aued_licenses() -> AuedStr {
+    let parts: Vec<&str> = LICENSES.iter().flat_map(|(n, t)| [*n, *t]).collect();
+    out_str(parts.join("\0"))
+}
+
 /// Whether the app runs in a remote desktop session (on Windows, as
 /// over RDP), where a phone's keyboard may cover the window: the app
 /// then starts with its edit panel. Always false elsewhere.
@@ -1906,6 +1936,26 @@ mod tests {
     #[test]
     fn api_version_is_exported() {
         assert_eq!(aued_api_version(), API_VERSION);
+    }
+
+    #[test]
+    fn version_and_licenses() {
+        let v = aued_version();
+        // SAFETY: as returned, and freed once.
+        let text = unsafe { std::slice::from_raw_parts(v.ptr, v.len) };
+        assert_eq!(
+            std::str::from_utf8(text).unwrap(),
+            env!("CARGO_PKG_VERSION")
+        );
+        unsafe { aued_str_free(v) };
+
+        let l = aued_licenses();
+        let text = unsafe { std::slice::from_raw_parts(l.ptr, l.len) };
+        let parts: Vec<&str> = std::str::from_utf8(text).unwrap().split('\0').collect();
+        assert_eq!(parts.len(), LICENSES.len() * 2);
+        assert_eq!(parts[0], "ropey");
+        assert!(parts[1].contains("Permission is hereby granted"));
+        unsafe { aued_str_free(l) };
     }
 
     #[cfg(not(windows))]

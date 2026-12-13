@@ -167,6 +167,12 @@ class AuedLib {
   late final _langList = _lib.lookupFunction<_Str Function(), _Str Function()>(
     'aued_lang_list',
   );
+  late final _version = _lib.lookupFunction<_Str Function(), _Str Function()>(
+    'aued_version',
+  );
+  late final _licenses = _lib.lookupFunction<_Str Function(), _Str Function()>(
+    'aued_licenses',
+  );
   late final _remoteSession = _lib
       .lookupFunction<Bool Function(), bool Function()>('aued_remote_session');
   late final _settingsPath = _lib
@@ -590,12 +596,24 @@ class AuedLib {
     ];
   }
 
-  /// Where the settings file is, shared with the console; null if there
-  /// is no folder for it.
   /// Whether the app runs in a remote desktop session, as over RDP on
   /// Windows; false elsewhere.
   bool remoteSession() => _remoteSession();
 
+  /// aued's version, as `0.1.0`.
+  String version() => _take(_version());
+
+  /// The libraries built into aued's library, each with the text of the
+  /// license it is used under; a library may have more than one.
+  List<(String, String)> licenses() {
+    final parts = _take(_licenses()).split('\u0000');
+    return [
+      for (var i = 0; i + 1 < parts.length; i += 2) (parts[i], parts[i + 1]),
+    ];
+  }
+
+  /// Where the settings file is, shared with the console; null if there
+  /// is no folder for it.
   String? settingsPath() {
     final path = _take(_settingsPath());
     return path.isEmpty ? null : path;
