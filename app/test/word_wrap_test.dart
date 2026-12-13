@@ -5,6 +5,7 @@ import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
 import 'package:aued/src/preferences.dart';
+import 'package:aued/src/scroll_bar.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -156,4 +157,70 @@ void main() {
     await openMenu(tester, 'menu-group-view');
     expect(find.text('Alt+Z'), findsOneWidget);
   }, variant: desktop);
+
+  group('the sideways scroll bar', () {
+    final bar = find.byKey(const Key('scroll-bar-x'));
+    final thumb = find.byKey(const Key('scroll-thumb-x'));
+
+    testWidgets('only with wrap off; no thumb when the lines fit', (
+      tester,
+    ) async {
+      await show(tester);
+      expect(bar, findsNothing);
+      await key(tester, LogicalKeyboardKey.keyZ, alt: true);
+      expect(bar, findsOneWidget);
+      expect(thumb, findsOneWidget);
+      expect(
+        tester.getBottomLeft(find.byKey(const Key('scroll-bar'))).dy,
+        greaterThanOrEqualTo(tester.getTopLeft(bar).dy),
+      );
+
+      // Everything deleted: nothing is wider than the view.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await key(tester, LogicalKeyboardKey.backspace);
+      expect(ws.text, '');
+      expect(bar, findsOneWidget);
+      expect(thumb, findsNothing);
+    }, variant: desktop);
+
+    testWidgets('dragging the thumb scrolls sideways; the track pages', (
+      tester,
+    ) async {
+      saved['word_wrap'] = 'off';
+      final s = await show(tester);
+      final width = tester.getSize(bar).width;
+      await tester.drag(thumb, Offset(width, 0));
+      await tester.pumpAndSettle();
+      final end = s.scrollX;
+      expect(end, greaterThan(200 * 15 - 800));
+      expect(ws.cursor, 0, reason: 'the cursor stays');
+      await tester.drag(thumb, Offset(-width, 0));
+      await tester.pumpAndSettle();
+      expect(s.scrollX, 0);
+
+      // Pressing the track right of the thumb: a screen to the right.
+      await tester.tapAt(tester.getBottomRight(bar) - const Offset(4, 4));
+      await tester.pumpAndSettle();
+      expect(s.scrollX, greaterThan(300));
+    }, variant: desktop);
+
+    testWidgets('on touch it shows while scrolling, over the text', (
+      tester,
+    ) async {
+      saved['word_wrap'] = 'off';
+      await show(tester);
+      DocumentScrollBarState state() => tester.state(bar);
+      expect(state().shown, isFalse);
+      await tester.dragFrom(
+        tester.getCenter(find.byType(EditorView)),
+        const Offset(-300, 0),
+      );
+      await tester.pump();
+      expect(state().shown, isTrue);
+      await tester.pump(const Duration(seconds: 2));
+      expect(state().shown, isFalse);
+    });
+  });
 }

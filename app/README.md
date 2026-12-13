@@ -69,8 +69,10 @@ Work in progress. What works:
 - Word wrap: on at first, lines wrap at the window's width. Alt+Z or
   View ▸ Word wrap turns it off: each line is then one row, and the view
   scrolls sideways to follow the cursor, with Shift+wheel, a trackpad or
-  a finger. How far it scrolls comes from the widest line in view, so a
-  big file stays fast. Saved as `word_wrap`.
+  a finger, or the scroll bar below the text (always there with a mouse,
+  showing while scrolling on touch screens; drag its thumb, or press the
+  track to move a screen). How far it scrolls comes from the widest line
+  in view, so a big file stays fast. Saved as `word_wrap`.
 - Zoom: Ctrl+= (or Ctrl++) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes
   back to 100%, Ctrl+wheel and a two-finger pinch (on touch screens,

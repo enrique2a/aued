@@ -2931,7 +2931,10 @@ class EditorViewState extends State<EditorView>
         _textWidth = width;
         _clearLayout();
       }
-      _height = constraints.maxHeight;
+      // With wrap off a mouse has a sideways bar below the text; on touch
+      // it lies over the text.
+      final sideBar = !_wrap && !touch ? DocumentScrollBar.width : 0.0;
+      _height = constraints.maxHeight - sideBar;
       final count = _ws.lineCount;
       if (_topLine >= count) {
         _topLine = count - 1;
@@ -2997,9 +3000,31 @@ class EditorViewState extends State<EditorView>
           ),
         ),
       );
+      // The sideways bar: how wide the widest line in view is, and where
+      // the view is along it.
+      final wide = math.max(
+        _widestShown(visible) + _sideMargin,
+        _scrollX + _textWidth,
+      );
+      final room = wide - _textWidth;
       return Stack(
         children: [
-          Positioned.fill(right: barWidth, child: text),
+          Positioned.fill(right: barWidth, bottom: sideBar, child: text),
+          if (!_wrap)
+            Positioned(
+              left: _gutterWidth,
+              right: barWidth,
+              bottom: 0,
+              child: DocumentScrollBar(
+                key: const Key('scroll-bar-x'),
+                axis: Axis.horizontal,
+                position: room > 0 ? _scrollX / room : 0,
+                extent: room > 0 ? _textWidth / wide : 1,
+                touch: touch,
+                onJump: (p) => setState(() => _scrollX = p * room),
+                onPage: (d) => _scrollSideways(d * _textWidth * 0.9),
+              ),
+            ),
           Positioned(
             top: 0,
             bottom: 0,

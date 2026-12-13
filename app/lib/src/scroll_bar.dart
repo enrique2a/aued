@@ -3,8 +3,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-/// The vertical scroll bar at the right of the text, drawn by aued: the
-/// editor isn't a Flutter scrollable, so Material's Scrollbar can't be used.
+/// A scroll bar drawn by aued: the editor isn't a Flutter scrollable, so
+/// Material's Scrollbar can't be used. Vertical at the right of the text,
+/// or horizontal below it when word wrap is off.
 ///
 /// With a mouse it is always there: dragging the thumb scrolls, and
 /// pressing the track above or below it moves a screen at a time,
@@ -18,8 +19,11 @@ class DocumentScrollBar extends StatefulWidget {
     required this.touch,
     required this.onJump,
     required this.onPage,
-    required this.label,
+    this.label,
+    this.axis = Axis.vertical,
   });
+
+  final Axis axis;
 
   /// Where the view is: 0 at the start of the document, 1 at its end.
   final double position;
@@ -33,16 +37,18 @@ class DocumentScrollBar extends StatefulWidget {
   /// Asks for the view at a position, 0 to 1, while the thumb is dragged.
   final ValueChanged<double> onJump;
 
-  /// Asks for a screen up (-1) or down (1), from the track.
+  /// Asks for a screen up or left (-1), or down or right (1), from the
+  /// track.
   final ValueChanged<int> onPage;
 
-  /// The text shown beside the thumb while dragging, for a position.
-  final String Function(double position) label;
+  /// The text shown beside the thumb while dragging, for a position;
+  /// null for none.
+  final String Function(double position)? label;
 
-  /// The bar's width with a mouse; the text leaves room for it.
+  /// The bar's thickness with a mouse; the text leaves room for it.
   static const double width = 12;
 
-  /// The width that takes touches on a touch screen, over the text.
+  /// The thickness that takes touches on a touch screen, over the text.
   static const double touchWidth = 48;
 
   static const double minThumb = 32;
@@ -67,7 +73,12 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
 
   /// While the track is held: the screens it moves, one now and then.
   Timer? _repeat;
-  double _trackY = 0;
+  double _trackAt = 0;
+
+  bool get _vertical => widget.axis == Axis.vertical;
+
+  /// A pointer's place along the bar.
+  double _along(Offset p) => _vertical ? p.dy : p.dx;
 
   /// Whether the bar is showing; for tests.
   @visibleForTesting
@@ -111,14 +122,14 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
   void _down(PointerDownEvent e, double track) {
     if (!_scrolls) return;
     final top = _thumbTop(track);
-    final y = e.localPosition.dy;
+    final y = _along(e.localPosition);
     if (y >= top && y <= top + _thumbHeight(track)) {
       setState(() => _grab = y - top);
       return;
     }
     if (widget.touch) return;
     // The track: a screen towards the pointer, then more while held.
-    _trackY = y;
+    _trackAt = y;
     _pageTowards(track);
     _repeat = Timer(const Duration(milliseconds: 400), () {
       _repeat = Timer.periodic(
@@ -130,9 +141,9 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
 
   void _pageTowards(double track) {
     final top = _thumbTop(track);
-    if (_trackY < top) {
+    if (_trackAt < top) {
       widget.onPage(-1);
-    } else if (_trackY > top + _thumbHeight(track)) {
+    } else if (_trackAt > top + _thumbHeight(track)) {
       widget.onPage(1);
     } else {
       _repeat?.cancel();
@@ -144,7 +155,7 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
     if (grab == null) return;
     final room = track - _thumbHeight(track);
     if (room <= 0) return;
-    widget.onJump(((e.localPosition.dy - grab) / room).clamp(0.0, 1.0));
+    widget.onJump(((_along(e.localPosition) - grab) / room).clamp(0.0, 1.0));
   }
 
   void _up() {
@@ -159,26 +170,32 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final touch = widget.touch;
+    final vertical = _vertical;
+    final thick = touch
+        ? DocumentScrollBar.touchWidth
+        : DocumentScrollBar.width;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final track = constraints.maxHeight;
-        final thumbH = _thumbHeight(track);
-        final top = _thumbTop(track);
+        final track = vertical ? constraints.maxHeight : constraints.maxWidth;
+        final length = _thumbHeight(track);
+        final start = _thumbTop(track);
         final active = _grab != null || _hover;
-        final thumbWidth = touch ? (_grab != null ? 10.0 : 6.0) : 8.0;
+        final thin = touch ? (_grab != null ? 10.0 : 6.0) : 8.0;
         final thumb = Container(
-          key: const Key('scroll-thumb'),
-          width: thumbWidth,
-          height: thumbH,
+          key: Key(vertical ? 'scroll-thumb' : 'scroll-thumb-x'),
+          width: vertical ? thin : length,
+          height: vertical ? length : thin,
           decoration: BoxDecoration(
             color: scheme.onSurface.withValues(alpha: active ? 0.55 : 0.3),
-            borderRadius: BorderRadius.circular(thumbWidth / 2),
+            borderRadius: BorderRadius.circular(thin / 2),
           ),
         );
         final grab = _grab;
+        final label = widget.label;
+        final edge = touch ? 4.0 : 2.0;
         final bar = SizedBox(
-          width: touch ? DocumentScrollBar.touchWidth : DocumentScrollBar.width,
-          height: track,
+          width: vertical ? thick : track,
+          height: vertical ? track : thick,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -192,8 +209,10 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
                 ),
               if (_scrolls)
                 Positioned(
-                  top: top,
-                  right: touch ? 4 : 2,
+                  top: vertical ? start : null,
+                  right: vertical ? edge : null,
+                  left: vertical ? null : start,
+                  bottom: vertical ? null : edge,
                   child: MouseRegion(
                     onEnter: (_) => setState(() => _hover = true),
                     onExit: (_) => setState(() => _hover = false),
@@ -202,10 +221,12 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
                         ? ColoredBox(
                             color: Colors.transparent,
                             child: SizedBox(
-                              width: DocumentScrollBar.touchWidth - 4,
-                              height: thumbH,
+                              width: vertical ? thick - 4 : length,
+                              height: vertical ? length : thick - 4,
                               child: Align(
-                                alignment: Alignment.centerRight,
+                                alignment: vertical
+                                    ? Alignment.centerRight
+                                    : Alignment.bottomCenter,
                                 child: thumb,
                               ),
                             ),
@@ -213,15 +234,13 @@ class DocumentScrollBarState extends State<DocumentScrollBar> {
                         : thumb,
                   ),
                 ),
-              if (grab != null)
+              if (grab != null && label != null)
                 Positioned(
-                  top: math.max(0, top + thumbH / 2 - 16),
-                  right:
-                      (touch
-                          ? DocumentScrollBar.touchWidth
-                          : DocumentScrollBar.width) +
-                      8,
-                  child: _Label(widget.label(widget.position)),
+                  top: vertical ? math.max(0, start + length / 2 - 16) : null,
+                  right: vertical ? thick + 8 : null,
+                  left: vertical ? null : math.max(0, start),
+                  bottom: vertical ? null : thick + 8,
+                  child: _Label(label(widget.position)),
                 ),
             ],
           ),
