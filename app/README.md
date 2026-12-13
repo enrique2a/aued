@@ -68,7 +68,8 @@ Work in progress. What works:
 - Ctrl+G goes to a line.
 - Zoom: Ctrl+= (or Ctrl++) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes
-  back to 100%, Ctrl+wheel zooms too, and the View menu has Zoom in,
+  back to 100%, Ctrl+wheel and a two-finger pinch (on touch screens,
+  snapping to the nearest step) zoom too, and the View menu has Zoom in,
   Zoom out and Reset zoom (showing the zoom). Tabs, menus and the panel
   keep their size. The zoom is saved as `zoom`.
 - F8 or Ctrl+K marks where a copy starts (or cancels the mark); Ctrl+C

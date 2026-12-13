@@ -140,4 +140,59 @@ void main() {
     expect(s.zoom, 200);
     expect(s.textStyle.fontSize, 30);
   });
+
+  group('pinch', () {
+    Offset middle(WidgetTester tester) =>
+        tester.getCenter(find.byKey(const Key('scroll-bar'))) -
+        const Offset(300, 0);
+
+    testWidgets('two fingers parting zoom in, snapping to a step, saved', (
+      tester,
+    ) async {
+      final s = await show(tester);
+      final c = middle(tester);
+      final a = await tester.startGesture(c - const Offset(50, 0));
+      final b = await tester.startGesture(c + const Offset(50, 0));
+      await tester.pump();
+      // 100 px apart to 162: 162%.
+      await a.moveBy(const Offset(-31, 0));
+      await b.moveBy(const Offset(31, 0));
+      await tester.pump();
+      expect(s.zoom, closeTo(162, 1), reason: 'live, between steps');
+      await b.up();
+      await tester.pump();
+      expect(s.zoom, 150, reason: 'the nearest step');
+      expect(saved['zoom'], '150');
+      expect(status(), 'Zoom 150%');
+
+      // The finger left down doesn't scroll or tap.
+      final cursor = ws.cursor;
+      await a.moveBy(const Offset(0, 100));
+      await a.up();
+      await tester.pumpAndSettle();
+      expect(ws.cursor, cursor);
+    });
+
+    testWidgets('closing fingers zoom out, down to 50%', (tester) async {
+      final s = await show(tester);
+      final c = middle(tester);
+      final a = await tester.startGesture(c - const Offset(100, 0));
+      final b = await tester.startGesture(c + const Offset(100, 0));
+      await a.moveBy(const Offset(95, 0));
+      await b.moveBy(const Offset(-95, 0));
+      await tester.pump();
+      expect(s.zoom, 50, reason: 'no smaller');
+      await a.up();
+      await b.up();
+      await tester.pumpAndSettle();
+      expect(s.zoom, 50);
+    });
+
+    testWidgets('one finger still taps and scrolls', (tester) async {
+      final s = await show(tester);
+      await tester.tapAt(middle(tester));
+      await tester.pumpAndSettle();
+      expect(s.zoom, 100);
+    });
+  });
 }

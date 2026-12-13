@@ -1117,15 +1117,72 @@ class EditorViewState extends State<EditorView>
     final next = step == 0
         ? 100
         : zoomSteps[(at + step).clamp(0, zoomSteps.length - 1)];
-    if (next != _zoom) {
-      final cursorShown = _caretRect != null;
-      // The same part of the top line stays at the top.
-      _topOffset = _topOffset * next / _zoom;
-      _zoom = next;
-      _revealCursor = cursorShown;
-      widget.preferences?[_zoomSetting] = '$next';
-    }
+    _setZoom(next);
+    _saveZoom();
+  }
+
+  /// Sets the zoom to `percent`, a step or, while pinching, between
+  /// them.
+  void _setZoom(int percent) {
+    if (percent == _zoom) return;
+    final cursorShown = _caretRect != null;
+    // The same part of the top line stays at the top.
+    _topOffset = _topOffset * percent / _zoom;
+    _zoom = percent;
+    _revealCursor = cursorShown;
+    setState(() {});
+  }
+
+  /// Saves the zoom and says it.
+  void _saveZoom() {
+    widget.preferences?[_zoomSetting] = '$_zoom';
     _say(widget.tr('zoom-level', {'percent': '$_zoom'}));
+  }
+
+  // A pinch: two fingers on the text zoom it as they part or close, and
+  // it snaps to the nearest step when one lifts.
+  int? _pinchPointer;
+  Offset _pinchFirst = Offset.zero;
+  Offset _pinchSecond = Offset.zero;
+  double _pinchDistance = 0;
+  int _pinchZoom = 100;
+
+  bool get _pinching => _pinchPointer != null;
+
+  void _startPinch(PointerDownEvent second, Offset first) {
+    _longPress?.cancel();
+    _pinchPointer = second.pointer;
+    _pinchFirst = first;
+    _pinchSecond = second.localPosition;
+    _pinchDistance = math.max((_pinchSecond - _pinchFirst).distance, 1);
+    _pinchZoom = _zoom;
+    // The first finger no longer taps, scrolls or long-presses.
+    _touchScrolling = false;
+    _longPressed = true;
+  }
+
+  void _pinchMove(PointerMoveEvent e) {
+    if (e.pointer == _pinchPointer) {
+      _pinchSecond = e.localPosition;
+    } else {
+      _pinchFirst = e.localPosition;
+    }
+    final scale = (_pinchSecond - _pinchFirst).distance / _pinchDistance;
+    _setZoom(
+      (_pinchZoom * scale).round().clamp(zoomSteps.first, zoomSteps.last),
+    );
+  }
+
+  /// A finger lifted: the pinch ends at the nearest step, and the finger
+  /// still down does nothing more.
+  void _endPinch() {
+    _pinchPointer = null;
+    var nearest = zoomSteps.first;
+    for (final step in zoomSteps) {
+      if ((step - _zoom).abs() < (nearest - _zoom).abs()) nearest = step;
+    }
+    _setZoom(nearest);
+    _saveZoom();
   }
 
   bool _blocked() {
@@ -1881,8 +1938,25 @@ class EditorViewState extends State<EditorView>
   /// The finger down now made a long press, so its lift isn't a tap.
   bool _longPressed = false;
 
+  /// Where the pointer down is now.
+  Offset _lastAt = Offset.zero;
+
+  /// The first finger of a pinch that ended, still down: it starts no
+  /// new pinch.
+  int? _pinchDone;
+
   void _onPointerDown(PointerDownEvent e) {
-    if (_pointer != null) return;
+    final first = _pointer;
+    if (first != null) {
+      // A second finger beside the first: a pinch.
+      if (_touch &&
+          e.kind == PointerDeviceKind.touch &&
+          !_pinching &&
+          _pinchDone != first) {
+        _startPinch(e, _lastAt);
+      }
+      return;
+    }
     if (_focus.hasFocus) {
       // Already focused, so the focus listener won't run: ask for the
       // on-screen keyboard again (it may have been hidden, or Android may
@@ -1893,8 +1967,10 @@ class EditorViewState extends State<EditorView>
       _focus.requestFocus();
     }
     _pointer = e.pointer;
+    _pinchDone = null;
     _touch = e.kind == PointerDeviceKind.touch;
     _downAt = e.localPosition;
+    _lastAt = e.localPosition;
     _touchScrolling = false;
     _longPressed = false;
     _longPress?.cancel();
@@ -1970,7 +2046,12 @@ class EditorViewState extends State<EditorView>
   }
 
   void _onPointerMove(PointerMoveEvent e) {
+    if (_pinching && (e.pointer == _pointer || e.pointer == _pinchPointer)) {
+      _pinchMove(e);
+      return;
+    }
     if (e.pointer != _pointer) return;
+    _lastAt = e.localPosition;
     if (_touch) {
       if (!_touchScrolling &&
           !_longPressed &&
@@ -1995,6 +2076,13 @@ class EditorViewState extends State<EditorView>
   }
 
   void _onPointerUp(PointerUpEvent e) {
+    if (_pinching && (e.pointer == _pointer || e.pointer == _pinchPointer)) {
+      _endPinch();
+      // The finger left down, if it is the first, is done too.
+      _pinchDone = _pointer;
+      if (e.pointer == _pointer) _pointer = null;
+      return;
+    }
     if (e.pointer != _pointer) return;
     _longPress?.cancel();
     if (_touch && !_touchScrolling && !_longPressed) {
@@ -2005,6 +2093,12 @@ class EditorViewState extends State<EditorView>
   }
 
   void _onPointerCancel(PointerCancelEvent e) {
+    if (_pinching && (e.pointer == _pointer || e.pointer == _pinchPointer)) {
+      _endPinch();
+      _pinchDone = _pointer;
+      if (e.pointer == _pointer) _pointer = null;
+      return;
+    }
     if (e.pointer != _pointer) return;
     _longPress?.cancel();
     _pointer = null;
