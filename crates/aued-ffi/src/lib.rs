@@ -374,13 +374,36 @@ pub unsafe extern "C" fn aued_tab_new(ws: *mut Workspace) -> usize {
 }
 
 /// Opens a file in a new tab, or switches to its tab if it is already
-/// open; the tab's index goes to `out_index`.
+/// open; the tab's index goes to `out_index`. An empty untitled active
+/// tab is replaced instead of kept.
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_open(
     ws: *mut Workspace,
     path: *const u8,
     path_len: usize,
     out_index: *mut usize,
+) -> AuedStatus {
+    open_with(ws, path, path_len, out_index, |ws, p| ws.open(p))
+}
+
+/// Like `aued_tab_open`, but a path with nothing there yet opens an empty
+/// tab for it, which the first save creates.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_open_or_new(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    out_index: *mut usize,
+) -> AuedStatus {
+    open_with(ws, path, path_len, out_index, |ws, p| ws.open_or_new(p))
+}
+
+unsafe fn open_with(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    out_index: *mut usize,
+    open: fn(&mut Workspace, &Path) -> io::Result<usize>,
 ) -> AuedStatus {
     let Some(path) = in_path(path, path_len) else {
         return invalid("the path is empty or not UTF-8");
@@ -392,13 +415,31 @@ pub unsafe extern "C" fn aued_tab_open(
             set_error(format!("{} is a folder", path.display()));
             return AuedStatus::IsFolder;
         }
-        match ws.open(&path) {
+        match open(ws, &path) {
             Ok(index) => {
                 write(out_index, index);
                 AuedStatus::Ok
             }
             Err(e) => status_of(&e),
         }
+    })
+}
+
+/// The tab's permanent id, which follows it when tabs move and is never
+/// given to another tab; -1 for an index out of range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_id(ws: *mut Workspace, index: usize) -> i64 {
+    with_ws(ws, -1, |ws| ws.id(index).map_or(-1, |id| id as i64))
+}
+
+/// Where the tab with `id` is now; -1 if it was closed.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_index_of(ws: *mut Workspace, id: i64) -> i64 {
+    with_ws(ws, -1, |ws| {
+        u64::try_from(id)
+            .ok()
+            .and_then(|id| ws.index_of(id))
+            .map_or(-1, |i| i as i64)
     })
 }
 
@@ -1175,6 +1216,8 @@ mod tests {
         unsafe {
             let ws = aued_workspace_new();
             assert_eq!(aued_tab_count(ws), 1);
+            // Text in the first tab, so opening adds tabs after it.
+            insert(ws, "x");
             assert_eq!(open(ws, &a), (AuedStatus::Ok, 1));
             assert_eq!(open(ws, &b), (AuedStatus::Ok, 2));
             assert_eq!(
@@ -1207,6 +1250,42 @@ mod tests {
             aued_tab_close(ws, 3);
             aued_tab_close(ws, 99);
             assert_eq!(aued_tab_count(ws), 3);
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn open_or_new_replaces_the_empty_tab_and_ids_follow_tabs() {
+        let dir = temp_dir("open_or_new");
+        let missing = dir.join("nuevo 你好.txt");
+        unsafe {
+            let ws = aued_workspace_new();
+            let first_id = aued_tab_id(ws, 0);
+            let text = missing.display().to_string();
+            let mut index = 9;
+            let status = aued_tab_open_or_new(ws, text.as_ptr(), text.len(), &mut index);
+            assert_eq!((status, index), (AuedStatus::Ok, 0));
+            assert_eq!(aued_tab_count(ws), 1, "the empty tab was replaced");
+            assert_eq!(take(aued_tab_path(ws, 0)), text);
+            assert!(!missing.exists());
+            let id = aued_tab_id(ws, 0);
+            assert!(id >= 0 && id != first_id);
+            assert_eq!(aued_tab_index_of(ws, first_id), -1);
+
+            // A plain open of a missing file is still an error.
+            let other = dir.join("otro.txt").display().to_string();
+            let status = aued_tab_open(ws, other.as_ptr(), other.len(), &mut index);
+            assert_eq!(status, AuedStatus::NotFound);
+            let dir_text = dir.display().to_string();
+            let status = aued_tab_open_or_new(ws, dir_text.as_ptr(), dir_text.len(), &mut index);
+            assert_eq!(status, AuedStatus::IsFolder);
+
+            aued_tab_new(ws);
+            assert!(aued_tab_move(ws, 1, 0));
+            assert_eq!(aued_tab_index_of(ws, id), 1);
+            assert_eq!(aued_tab_id(ws, 9), -1);
+            assert_eq!(aued_tab_index_of(ws, -5), -1);
             aued_workspace_free(ws);
         }
         let _ = fs::remove_dir_all(&dir);

@@ -1,0 +1,332 @@
+// Tabs in the app, with the real library and a temporary folder.
+
+import 'dart:io';
+
+import 'package:aued/src/aued_ffi.dart';
+import 'package:aued/src/editor_app.dart';
+import 'package:aued/src/editor_view.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'aued_ffi_test.dart' show loadLib;
+
+void main() {
+  late AuedLib lib;
+  late Workspace ws;
+  late Directory dir;
+
+  setUpAll(() => lib = loadLib());
+  setUp(() {
+    ws = lib.newWorkspace();
+    dir = Directory(
+      Directory.systemTemp
+          .createTempSync('aued_tabs_')
+          .resolveSymbolicLinksSync(),
+    );
+    File('${dir.path}/a.txt').writeAsStringSync('AAA');
+    File('${dir.path}/b.txt').writeAsStringSync('BBB');
+    File(
+      '${dir.path}/long.txt',
+    ).writeAsStringSync([for (var i = 1; i <= 200; i++) 'line $i'].join('\n'));
+  });
+  tearDown(() {
+    ws.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  String tr(String key, [Map<String, String> args = const {}]) =>
+      lib.translate('en', key, args);
+
+  Future<EditorViewState> show(WidgetTester tester) async {
+    await tester.pumpWidget(EditorApp(workspace: ws, tr: tr));
+    await tester.pump();
+    return tester.state<EditorViewState>(find.byType(EditorView));
+  }
+
+  Future<void> press(
+    WidgetTester tester,
+    LogicalKeyboardKey key, {
+    bool ctrl = false,
+    bool shift = false,
+  }) async {
+    if (ctrl) await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    if (shift) await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(key);
+    if (shift) await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    if (ctrl) await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+  }
+
+  /// The tab names in order, as the strip shows them.
+  List<String> names() => [
+    for (var i = 0; i < ws.tabCount; i++)
+      (find
+                  .descendant(
+                    of: find.byKey(Key('tab-$i')),
+                    matching: find.byType(Text),
+                  )
+                  .evaluate()
+                  .first
+                  .widget
+              as Text)
+          .data!,
+  ];
+
+  String status() =>
+      (find.byKey(const Key('status')).evaluate().single.widget as Text).data!;
+
+  final question = find.byKey(const Key('question'));
+
+  testWidgets('Ctrl+T adds a tab; Ctrl+Tab, Ctrl+Shift+Tab and clicks '
+      'switch', (tester) async {
+    ws.open('${dir.path}/a.txt');
+    await show(tester);
+    expect(names(), ['a.txt']);
+    await press(tester, LogicalKeyboardKey.keyT, ctrl: true);
+    expect(names(), ['a.txt', '[Untitled]']);
+    expect(ws.activeTab, 1);
+
+    await press(tester, LogicalKeyboardKey.tab, ctrl: true);
+    expect(ws.activeTab, 0, reason: 'round to the first');
+    await press(tester, LogicalKeyboardKey.tab, ctrl: true, shift: true);
+    expect(ws.activeTab, 1);
+
+    await tester.tap(find.byKey(const Key('tab-0')));
+    await tester.pumpAndSettle();
+    expect(ws.activeTab, 0);
+    expect(status(), 'a.txt');
+
+    // The new tab gets the keys: typing goes into it.
+    await tester.tap(find.byKey(const Key('tab-new')));
+    await tester.pumpAndSettle();
+    expect(ws.tabCount, 3);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(ws.text, '\n');
+    expect(find.byKey(const Key('tab-dirty-2')), findsOneWidget);
+    expect(find.byKey(const Key('tab-dirty-0')), findsNothing);
+  });
+
+  testWidgets('each tab keeps its own scroll position and cursor', (
+    tester,
+  ) async {
+    ws.open('${dir.path}/long.txt');
+    final s = await show(tester);
+    for (var i = 0; i < 3; i++) {
+      await press(tester, LogicalKeyboardKey.pageDown);
+    }
+    final top = s.topLine;
+    final cursor = ws.cursor;
+    expect(top, greaterThan(20));
+
+    await press(tester, LogicalKeyboardKey.keyT, ctrl: true);
+    expect(s.topLine, 0, reason: 'a new tab starts at the top');
+    await press(tester, LogicalKeyboardKey.tab, ctrl: true);
+    expect(s.topLine, top);
+    expect(ws.cursor, cursor);
+  });
+
+  testWidgets('Ctrl+O opens a file in a tab, switches to an open one, and '
+      'a new name makes a new file', (tester) async {
+    final s = await show(tester);
+    await press(tester, LogicalKeyboardKey.keyO, ctrl: true);
+    expect(s.browser!.mode, BrowserMode.open);
+    expect(status(), startsWith('↑↓ move  Enter open'));
+
+    await tester.enterText(
+      find.byKey(const Key('browser-field')),
+      '${dir.path}/a.txt',
+    );
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(s.browser, isNull);
+    expect(names(), ['a.txt'], reason: 'the empty tab was replaced');
+    expect(status(), 'Opened a.txt');
+    expect(ws.text, 'AAA');
+
+    await press(tester, LogicalKeyboardKey.keyO, ctrl: true);
+    expect(s.browser!.dir, dir.path, reason: "starts in the file's folder");
+    await tester.enterText(find.byKey(const Key('browser-field')), 'b.txt');
+    await press(tester, LogicalKeyboardKey.arrowDown); // the matching file
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(names(), ['a.txt', 'b.txt']);
+
+    await press(tester, LogicalKeyboardKey.keyO, ctrl: true);
+    await tester.enterText(find.byKey(const Key('browser-field')), 'a.txt');
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(names(), ['a.txt', 'b.txt'], reason: 'already open: switched');
+    expect(ws.activeTab, 0);
+
+    await press(tester, LogicalKeyboardKey.keyO, ctrl: true);
+    await tester.enterText(find.byKey(const Key('browser-field')), 'nuevo.txt');
+    await press(tester, LogicalKeyboardKey.enter); // "New file: nuevo.txt"
+    expect(names(), ['a.txt', 'b.txt', 'nuevo.txt']);
+    expect(status(), 'New file nuevo.txt');
+    expect(File('${dir.path}/nuevo.txt').existsSync(), isFalse);
+  });
+
+  testWidgets('a folder or a binary file is refused and the browser stays', (
+    tester,
+  ) async {
+    File('${dir.path}/foto.jpg').writeAsBytesSync([0xff, 0xd8, 0xff, 0x00]);
+    final s = await show(tester);
+    await press(tester, LogicalKeyboardKey.keyO, ctrl: true);
+    await tester.enterText(
+      find.byKey(const Key('browser-field')),
+      '${dir.path}/foto.jpg',
+    );
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(status(), "Can't open foto.jpg: not a UTF-8 text file");
+    expect(s.browser, isNotNull);
+    expect(ws.tabCount, 1);
+  });
+
+  testWidgets('closing: a clean tab closes at once, an unsaved one asks', (
+    tester,
+  ) async {
+    ws.open('${dir.path}/a.txt');
+    ws.open('${dir.path}/b.txt');
+    await show(tester);
+    await press(tester, LogicalKeyboardKey.keyW, ctrl: true);
+    expect(names(), ['a.txt']);
+
+    await press(tester, LogicalKeyboardKey.enter); // an unsaved change
+    await press(tester, LogicalKeyboardKey.keyW, ctrl: true);
+    expect(question, findsOneWidget);
+    expect(
+      find.text('a.txt has unsaved changes. Close it anyway? (y/n)'),
+      findsOneWidget,
+    );
+    await press(tester, LogicalKeyboardKey.keyN);
+    expect(names(), ['a.txt']);
+    expect(ws.isDirty, isTrue);
+
+    // The × button asks too; yes closes, and the last tab leaves an
+    // empty one.
+    await tester.tap(find.byKey(const Key('tab-close-0')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('yes')));
+    await tester.pumpAndSettle();
+    expect(names(), ['[Untitled]']);
+    expect(File('${dir.path}/a.txt').readAsStringSync(), 'AAA');
+
+    // The editor has the keys back.
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(ws.text, '\n');
+  });
+
+  testWidgets('closing another tab keeps the active one', (tester) async {
+    ws.open('${dir.path}/a.txt');
+    ws.open('${dir.path}/b.txt');
+    await show(tester);
+    await tester.tap(find.byKey(const Key('tab-close-0')));
+    await tester.pumpAndSettle();
+    expect(names(), ['b.txt']);
+    expect(ws.text, 'BBB');
+  });
+
+  testWidgets(
+    'dragging a tab moves it: at once with a mouse, after a long press on '
+    'a phone',
+    (tester) async {
+      ws.open('${dir.path}/a.txt');
+      ws.open('${dir.path}/b.txt');
+      ws.newTab();
+      await show(tester);
+      expect(names(), ['a.txt', 'b.txt', '[Untitled]']);
+      final touch = defaultTargetPlatform == TargetPlatform.android;
+      final from = tester.getCenter(find.byKey(const Key('tab-0')));
+      // Past the middle of the last tab.
+      final to = tester.getRect(find.byKey(const Key('tab-2'))).centerRight;
+      final gesture = await tester.startGesture(
+        from,
+        kind: touch ? PointerDeviceKind.touch : PointerDeviceKind.mouse,
+      );
+      await tester.pump(
+        touch ? kLongPressTimeout * 2 : const Duration(milliseconds: 50),
+      );
+      for (var i = 1; i <= 10; i++) {
+        await gesture.moveTo(Offset.lerp(from, to, i / 10)!);
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(names(), ['b.txt', '[Untitled]', 'a.txt']);
+      expect(ws.activeTab, 1, reason: 'the untitled tab is still active');
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.linux,
+      TargetPlatform.android,
+    }),
+  );
+
+  testWidgets('on a phone a quick swipe scrolls instead of dragging a tab', (
+    tester,
+  ) async {
+    ws.open('${dir.path}/a.txt');
+    ws.open('${dir.path}/b.txt');
+    await show(tester);
+    await tester.drag(find.byKey(const Key('tab-0')), const Offset(300, 0));
+    await tester.pumpAndSettle();
+    expect(names(), ['a.txt', 'b.txt']);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('with many tabs the strip scrolls to the active one', (
+    tester,
+  ) async {
+    await show(tester);
+    for (var i = 0; i < 20; i++) {
+      await press(tester, LogicalKeyboardKey.keyT, ctrl: true);
+    }
+    final width = tester.getSize(find.byType(EditorView)).width;
+    final rect = tester.getRect(find.byKey(const Key('tab-20')));
+    expect(rect.right, lessThanOrEqualTo(width));
+    await press(
+      tester,
+      LogicalKeyboardKey.tab,
+      ctrl: true,
+    ); // round to the first
+    expect(
+      tester.getRect(find.byKey(const Key('tab-0'))).left,
+      greaterThanOrEqualTo(0),
+    );
+  });
+
+  testWidgets('quitting asks only if something is unsaved', (tester) async {
+    ws.open('${dir.path}/a.txt');
+    ws.open('${dir.path}/b.txt');
+    final s = await show(tester);
+    expect(await s.confirmQuit(), isTrue);
+
+    await press(tester, LogicalKeyboardKey.enter); // b.txt changed
+    await press(tester, LogicalKeyboardKey.tab, ctrl: true); // to a.txt
+    var answer = s.confirmQuit();
+    await tester.pumpAndSettle();
+    expect(ws.activeTab, 1, reason: 'the unsaved tab is shown');
+    expect(find.text('Unsaved changes. Quit anyway? (y/n)'), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.keyN);
+    expect(await answer, isFalse);
+
+    answer = s.confirmQuit();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('yes')));
+    await tester.pumpAndSettle();
+    expect(await answer, isTrue);
+  });
+
+  test('the command line opens each file; a missing one is new', () {
+    final message = openFiles(ws, tr, [
+      '${dir.path}/a.txt',
+      dir.path,
+      '${dir.path}/b.txt',
+      '${dir.path}/nuevo.txt',
+    ]);
+    expect(message, '${dir.path.split('/').last} is a folder');
+    expect(ws.tabCount, 3);
+    expect(ws.activeTab, 0, reason: 'the first file is shown');
+    expect(ws.tabPath(2), '${dir.path}/nuevo.txt');
+    expect(openFiles(ws, tr, []), isNull);
+  });
+}

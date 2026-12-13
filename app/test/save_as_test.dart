@@ -48,11 +48,8 @@ void main() {
     return tester.state<EditorViewState>(find.byType(EditorView));
   }
 
-  /// Opens base.txt in the temporary folder, as the only tab.
-  void openBase() {
-    ws.open('${dir.path}/base.txt');
-    ws.closeTab(0);
-  }
+  /// Opens base.txt in the temporary folder, in place of the empty tab.
+  void openBase() => ws.open('${dir.path}/base.txt');
 
   Future<void> press(
     WidgetTester tester,
@@ -82,7 +79,7 @@ void main() {
     final s = await show(tester);
     ws.insert('hola');
     await press(tester, LogicalKeyboardKey.keyS, ctrl: true);
-    expect(s.saveBrowser, isNotNull);
+    expect(s.browser, isNotNull);
     expect(status(), startsWith('Type a name'));
 
     // A typed full path saves there.
@@ -90,7 +87,7 @@ void main() {
     await typeName(tester, path);
     await press(tester, LogicalKeyboardKey.enter);
     expect(File(path).readAsStringSync(), 'hola');
-    expect(s.saveBrowser, isNull, reason: 'closed after saving');
+    expect(s.browser, isNull, reason: 'closed after saving');
     expect(status(), 'Saved as nueva ñ 你好.txt');
     expect(ws.tabPath(0), path);
     expect(ws.isDirty, isFalse);
@@ -102,7 +99,7 @@ void main() {
     openBase();
     final s = await show(tester);
     await press(tester, LogicalKeyboardKey.keyS, ctrl: true, shift: true);
-    final b = s.saveBrowser!;
+    final b = s.browser!;
     expect(b.dir, dir.path);
     expect(b.rows.map((r) => r.text), ['', 'docs', 'base.txt', 'existe.txt']);
     await typeName(tester, 'copia.txt');
@@ -128,7 +125,7 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyN);
     await tester.pumpAndSettle();
     expect(question, findsNothing);
-    expect(s.saveBrowser, isNotNull, reason: 'back to picking');
+    expect(s.browser, isNotNull, reason: 'back to picking');
     expect(File('${dir.path}/existe.txt').readAsStringSync(), 'vieja');
 
     // No has the focus: Enter is no. Esc is no too.
@@ -139,7 +136,7 @@ void main() {
       await press(tester, key);
       await tester.pumpAndSettle();
       expect(question, findsNothing);
-      expect(s.saveBrowser, isNotNull);
+      expect(s.browser, isNotNull);
       expect(File('${dir.path}/existe.txt').readAsStringSync(), 'vieja');
     }
 
@@ -149,7 +146,7 @@ void main() {
     await tester.tap(find.byKey(const Key('yes')));
     await tester.pumpAndSettle();
     expect(File('${dir.path}/existe.txt').readAsStringSync(), 'base');
-    expect(s.saveBrowser, isNull);
+    expect(s.browser, isNull);
     expect(status(), 'Saved as existe.txt');
   });
 
@@ -169,7 +166,7 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyS);
     await tester.pumpAndSettle();
     expect(File('${dir.path}/existe.txt').readAsStringSync(), 'base');
-    expect(s.saveBrowser, isNull);
+    expect(s.browser, isNull);
     expect(status(), 'Guardado como existe.txt');
   });
 
@@ -180,14 +177,14 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyS, ctrl: true, shift: true);
     await press(tester, LogicalKeyboardKey.arrowDown); // docs/
     await press(tester, LogicalKeyboardKey.enter);
-    expect(s.saveBrowser!.dir, '${dir.path}/docs');
+    expect(s.browser!.dir, '${dir.path}/docs');
     await press(tester, LogicalKeyboardKey.backspace);
-    expect(s.saveBrowser!.dir, dir.path);
+    expect(s.browser!.dir, dir.path);
 
     await typeName(tester, 'docs');
     await press(tester, LogicalKeyboardKey.enter); // "Save here as: docs"
     expect(status(), 'docs is a folder');
-    expect(s.saveBrowser, isNotNull);
+    expect(s.browser, isNotNull);
   });
 
   testWidgets('the up and close buttons', (tester) async {
@@ -196,10 +193,10 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyS, ctrl: true, shift: true);
     await tester.tap(find.byKey(const Key('browser-up')));
     await tester.pump();
-    expect(s.saveBrowser!.dir, dir.parent.path);
+    expect(s.browser!.dir, dir.parent.path);
     await tester.tap(find.byKey(const Key('browser-close')));
     await tester.pumpAndSettle();
-    expect(s.saveBrowser, isNull);
+    expect(s.browser, isNull);
     expect(status(), 'base.txt');
   });
 
@@ -211,11 +208,11 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyS, ctrl: true, shift: true);
     await tester.tap(find.byKey(const Key('row-1')));
     await tester.pump();
-    expect(s.saveBrowser!.selected, 1);
-    expect(s.saveBrowser!.dir, dir.path);
+    expect(s.browser!.selected, 1);
+    expect(s.browser!.dir, dir.path);
     await tester.tap(find.byKey(const Key('row-1')));
     await tester.pump();
-    expect(s.saveBrowser!.dir, '${dir.path}/docs');
+    expect(s.browser!.dir, '${dir.path}/docs');
   });
 
   testWidgets('Esc cancels and the editor gets the keys again', (tester) async {
@@ -224,7 +221,7 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyS, ctrl: true, shift: true);
     await press(tester, LogicalKeyboardKey.escape);
     await tester.pump();
-    expect(s.saveBrowser, isNull);
+    expect(s.browser, isNull);
     expect(status(), 'base.txt');
     await press(tester, LogicalKeyboardKey.end);
     expect(ws.cursor, 4, reason: 'the editor has the focus back');
@@ -238,7 +235,7 @@ void main() {
     await typeName(tester, '${dir.path}/no/such/folder/x.txt');
     await press(tester, LogicalKeyboardKey.enter);
     expect(status(), startsWith('Save failed: '));
-    expect(s.saveBrowser, isNotNull);
+    expect(s.browser, isNotNull);
   });
 }
 

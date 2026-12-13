@@ -5,6 +5,7 @@
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
+import 'package:aued/src/tab_strip.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -39,9 +40,12 @@ void main() {
     return tester.state<EditorViewState>(find.byType(EditorView));
   }
 
-  /// The screen point of the middle of `col`, `row` (0-based) of the text.
-  Offset at(EditorViewState s, int col, int row) =>
-      Offset(s.textLeft + col * charW + charW / 2, row * rowH + rowH / 2);
+  /// The screen point of the middle of `col`, `row` (0-based) of the text,
+  /// which starts below the tab strip.
+  Offset at(EditorViewState s, int col, int row) => Offset(
+    s.textLeft + col * charW + charW / 2,
+    TabStrip.height + row * rowH + rowH / 2,
+  );
 
   Future<void> press(
     WidgetTester tester,
@@ -176,7 +180,7 @@ void main() {
     testWidgets('Ctrl+S on an untitled document opens Save as', (tester) async {
       final s = await show(tester, 'x', lang: 'es');
       await press(tester, LogicalKeyboardKey.keyS, ctrl: true);
-      expect(s.saveBrowser, isNotNull);
+      expect(s.browser, isNotNull);
       expect(find.textContaining('Escribe un nombre'), findsOneWidget);
     });
 

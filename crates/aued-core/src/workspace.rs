@@ -8,8 +8,14 @@ use crate::buffer::Buffer;
 ///
 /// Always holds at least one buffer; closing the last one replaces it with
 /// a fresh empty buffer instead of leaving the workspace empty.
+///
+/// Each tab has an id that never changes and is never reused, so an
+/// interface can keep its own state per tab (such as the scroll position)
+/// while tabs move and close.
 pub struct Workspace {
     buffers: Vec<Buffer>,
+    ids: Vec<u64>,
+    next_id: u64,
     active: usize,
 }
 
@@ -17,13 +23,16 @@ impl Workspace {
     pub fn new() -> Self {
         Self {
             buffers: vec![Buffer::new()],
+            ids: vec![0],
+            next_id: 1,
             active: 0,
         }
     }
 
     /// Opens `path`. If it is already open, even under another spelling
     /// such as `./a.txt` or through a symlink, switches to it instead of
-    /// opening a second copy.
+    /// opening a second copy. An empty untitled active tab, such as the
+    /// one a new workspace starts with, is replaced instead of kept.
     pub fn open(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
         let path = path.as_ref();
         if let Some(index) = self.find(path) {
@@ -31,10 +40,49 @@ impl Workspace {
             return Ok(index);
         }
         let buffer = Buffer::open(path)?;
-        self.buffers.push(buffer);
-        let index = self.buffers.len() - 1;
-        self.active = index;
-        Ok(index)
+        Ok(self.add(buffer))
+    }
+
+    /// Like [`Workspace::open`], but if nothing is at `path` yet, opens an
+    /// empty tab for it: the file is created by the first save.
+    pub fn open_or_new(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
+        let path = path.as_ref();
+        if self.find(path).is_some() || fs::symlink_metadata(path).is_ok() {
+            return self.open(path);
+        }
+        Ok(self.add(Buffer::new_with_path(path)))
+    }
+
+    /// Adds `buffer` as the active tab: in place of the active tab if that
+    /// is empty, untitled and unchanged, else after the others.
+    fn add(&mut self, buffer: Buffer) -> usize {
+        let id = self.fresh_id();
+        let current = &self.buffers[self.active];
+        if current.path().is_none() && current.len_chars() == 0 && !current.is_dirty() {
+            self.buffers[self.active] = buffer;
+            self.ids[self.active] = id;
+        } else {
+            self.buffers.push(buffer);
+            self.ids.push(id);
+            self.active = self.buffers.len() - 1;
+        }
+        self.active
+    }
+
+    fn fresh_id(&mut self) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /// The permanent id of the tab at `index`.
+    pub fn id(&self, index: usize) -> Option<u64> {
+        self.ids.get(index).copied()
+    }
+
+    /// Where the tab with `id` is now, if it is still open.
+    pub fn index_of(&self, id: u64) -> Option<usize> {
+        self.ids.iter().position(|&i| i == id)
     }
 
     /// The tab already showing `path`, if any.
@@ -47,7 +95,9 @@ impl Workspace {
 
     /// Adds an empty, untitled tab after the others and makes it active.
     pub fn new_tab(&mut self) -> usize {
+        let id = self.fresh_id();
         self.buffers.push(Buffer::new());
+        self.ids.push(id);
         self.active = self.buffers.len() - 1;
         self.active
     }
@@ -62,6 +112,8 @@ impl Workspace {
         }
         let buffer = self.buffers.remove(from);
         self.buffers.insert(to, buffer);
+        let id = self.ids.remove(from);
+        self.ids.insert(to, id);
         self.active = if self.active == from {
             to
         } else if from < self.active && self.active <= to {
@@ -81,8 +133,11 @@ impl Workspace {
             return;
         }
         self.buffers.remove(index);
+        self.ids.remove(index);
         if self.buffers.is_empty() {
+            let id = self.fresh_id();
             self.buffers.push(Buffer::new());
+            self.ids.push(id);
         }
         // Tabs after the closed one shift left, so the active document
         // keeps its index only if it was before it.
@@ -166,13 +221,13 @@ mod tests {
         let mut ws = Workspace::new();
         ws.open(&path_a).unwrap();
         ws.open(&path_b).unwrap();
-        assert_eq!(ws.len(), 3); // initial empty buffer + a + b
+        assert_eq!(ws.len(), 2); // a took the initial empty tab's place
 
         // A freshly opened buffer starts with the cursor at position 0.
         ws.active_mut().insert("!");
         assert_eq!(ws.active().text(), "!你好");
 
-        ws.switch_to(1);
+        ws.switch_to(0);
         assert_eq!(ws.active().text(), "café");
         assert!(!ws.active().is_dirty());
 
@@ -187,7 +242,7 @@ mod tests {
 
         let mut ws = Workspace::new();
         let first = ws.open(&path).unwrap();
-        ws.switch_to(0); // move away from the opened buffer
+        ws.new_tab(); // move away from the opened buffer
         let second = ws.open(&path).unwrap();
 
         assert_eq!(first, second);
@@ -208,13 +263,92 @@ mod tests {
 
         let mut ws = Workspace::new();
         let first = ws.open(&path).unwrap();
-        ws.switch_to(0);
+        ws.new_tab();
         assert_eq!(ws.open(&other).unwrap(), first);
         assert_eq!(ws.len(), 2);
         assert_eq!(ws.find(&other), Some(first));
         assert_eq!(ws.find(&temp_path("not_open.txt")), None);
 
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn an_empty_untitled_tab_is_replaced_but_not_one_with_text() {
+        let path_a = temp_path("replace_a.txt");
+        let path_b = temp_path("replace_b.txt");
+        fs::write(&path_a, "a").unwrap();
+        fs::write(&path_b, "b").unwrap();
+
+        let mut ws = Workspace::new();
+        assert_eq!(ws.open(&path_a).unwrap(), 0);
+        assert_eq!(ws.len(), 1);
+
+        // A new tab with something typed in it stays.
+        ws.new_tab();
+        ws.active_mut().insert("x");
+        assert_eq!(ws.open(&path_b).unwrap(), 2);
+        assert_eq!(ws.len(), 3);
+
+        // One that had text and was emptied again is unchanged since it
+        // was made: replaced too.
+        let path_c = temp_path("replace_c.txt");
+        fs::write(&path_c, "c").unwrap();
+        ws.new_tab();
+        ws.active_mut().insert("y");
+        ws.active_mut().undo();
+        assert_eq!(ws.open(&path_c).unwrap(), 3);
+        assert_eq!(ws.len(), 4);
+        assert_eq!(ws.active().text(), "c");
+        for path in [path_a, path_b, path_c] {
+            let _ = fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn open_or_new_makes_a_tab_for_a_missing_file() {
+        let path = temp_path("brand_new.txt");
+        let mut ws = Workspace::new();
+        let index = ws.open_or_new(&path).unwrap();
+        assert_eq!((index, ws.len()), (0, 1));
+        assert_eq!(ws.active().path(), Some(path.as_path()));
+        assert_eq!(ws.active().text(), "");
+        assert!(!path.exists(), "nothing is written until the first save");
+
+        // Asking again switches to it, even before it exists.
+        ws.new_tab();
+        assert_eq!(ws.open_or_new(&path).unwrap(), 0);
+        assert_eq!(ws.len(), 2);
+
+        // A folder is still an error, and so is an unreadable file.
+        let dir = std::env::temp_dir();
+        assert!(ws.open_or_new(&dir).is_err());
+        assert_eq!(ws.len(), 2);
+    }
+
+    #[test]
+    fn tab_ids_follow_their_tabs_and_are_never_reused() {
+        let mut ws = numbered(3);
+        let ids: Vec<u64> = (0..3).map(|i| ws.id(i).unwrap()).collect();
+        assert_eq!(ws.id(3), None);
+        assert!(ids[0] != ids[1] && ids[1] != ids[2] && ids[0] != ids[2]);
+
+        ws.move_tab(0, 2);
+        assert_eq!(ws.index_of(ids[0]), Some(2));
+        assert_eq!(ws.index_of(ids[1]), Some(0));
+
+        ws.close(0);
+        assert_eq!(ws.index_of(ids[1]), None);
+        assert_eq!(ws.index_of(ids[0]), Some(1));
+
+        let index = ws.new_tab();
+        let new = ws.id(index).unwrap();
+        assert!(!ids.contains(&new));
+        ws.close(0);
+        ws.close(0);
+        ws.close(0); // the last: a fresh tab takes its place
+        assert_eq!(ws.len(), 1);
+        let fresh = ws.id(0).unwrap();
+        assert!(!ids.contains(&fresh) && fresh != new);
     }
 
     /// A workspace of `n` untitled tabs, each holding its own number.

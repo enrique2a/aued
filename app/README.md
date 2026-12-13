@@ -5,23 +5,37 @@ The graphical interface of aued. The editing logic lives in Rust
 `dart:ffi` and the hand-written bindings in `lib/src/aued_ffi.dart`. Texts
 come from the same `i18n/*.ftl` files as the console, through the library.
 
-Work in progress: it edits one file (typing, including Chinese through the
-system's input method; arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y,
-Ctrl+S, which asks where to save an untitled document, and Ctrl+Shift+S for
-Save as; click, drag and double-click; the wheel, and a finger drag
-scrolls). Save as uses the console's file browser (shared through the
-library): type a name, ↑/↓ and Enter to go into folders, Backspace to go up,
-and an existing file asks before it's replaced, in a dialog where y (s in
-Spanish) or Yes replaces and n, Esc, Enter or No goes back. The look is
-Material 3, light or dark as the system is set. Tabs and the other commands
-come next. Only Linux desktop is set up; Android comes later.
+Work in progress. What works:
+
+- Tabs, like a browser's: each holds one file with its own cursor,
+  selection, undo history and scroll position. Ctrl+T or + for a new tab,
+  Ctrl+O to open, Ctrl+W or × to close (asking first if there are unsaved
+  changes; the middle button closes too), Ctrl+Tab and Ctrl+Shift+Tab or a
+  click to switch, and drag to reorder (a long press first on phones). A
+  dot marks unsaved tabs; the strip scrolls when there are many. Opening a
+  file that is already open switches to its tab, and a file opened from an
+  empty untitled tab takes its place. Closing the window asks first if
+  anything is unsaved.
+- Editing: typing, including Chinese through the system's input method;
+  arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y; click, drag and
+  double-click; the wheel, and a finger drag scrolls.
+- Ctrl+S saves (asking where for an untitled document) and Ctrl+Shift+S
+  is Save as. Open and Save as use the console's file browser (shared
+  through the library): type a name, ↑/↓ and Enter to go into folders,
+  Backspace to go up. A name that doesn't exist yet opens as a new file,
+  created by the first save. An existing file asks before it's replaced,
+  in a dialog where y (s in Spanish) or Yes replaces and n, Esc, Enter or
+  No goes back.
+
+The look is Material 3, light or dark as the system is set. The other
+commands come next. Only Linux desktop is set up; Android comes later.
 
 ## Run (Linux)
 
 ```sh
 cd app
 flutter run -d linux                 # an empty untitled document
-flutter run -d linux -a path/to/file # open a file
+flutter run -d linux -a a.txt -a b.txt # open files, each in a tab
 ```
 
 The Linux build runs `cargo build -p aued-ffi` itself (debug or release,

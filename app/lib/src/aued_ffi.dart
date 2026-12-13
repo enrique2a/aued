@@ -204,6 +204,28 @@ class AuedLib {
         bool Function(Pointer<_Workspace>, int)
       >('aued_tab_switch');
   late final _tabNew = _size('aued_tab_new');
+  late final _tabOpenOrNew = _tabOpenFn('aued_tab_open_or_new');
+  late final _tabId = _lib
+      .lookupFunction<
+        Int64 Function(Pointer<_Workspace>, Size),
+        int Function(Pointer<_Workspace>, int)
+      >('aued_tab_id');
+  late final _tabIndexOf = _lib
+      .lookupFunction<
+        Int64 Function(Pointer<_Workspace>, Int64),
+        int Function(Pointer<_Workspace>, int)
+      >('aued_tab_index_of');
+  int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Size>)
+  _tabOpenFn(String name) =>
+      _lib.lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Size>,
+        ),
+        int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Size>)
+      >(name);
   late final _tabOpen = _lib
       .lookupFunction<
         Int32 Function(
@@ -569,11 +591,30 @@ class Workspace {
 
   /// Opens `path` in a new tab, or switches to its tab if already open.
   /// Returns the tab's index; throws [AuedFileException].
-  int open(String path) => _l._withOut(8, (out) {
+  int open(String path) => _openWith(_l._tabOpen, path);
+
+  /// Like [open], but a path with nothing there yet opens an empty tab
+  /// for it, which the first save creates.
+  int openOrNew(String path) => _openWith(_l._tabOpenOrNew, path);
+
+  int _openWith(
+    int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Size>) f,
+    String path,
+  ) => _l._withOut(8, (out) {
     final index = out.cast<Size>();
-    _check(_l._withText(path, (p, n) => _l._tabOpen(_ws, p, n, index)));
+    _check(_l._withText(path, (p, n) => f(_ws, p, n, index)));
     return index.value;
   });
+
+  /// The tab's permanent id: it follows the tab when tabs move and is
+  /// never given to another tab.
+  int tabId(int index) => _l._tabId(_ws, index);
+
+  /// Where the tab with `id` is now, or null if it was closed.
+  int? tabIndexOf(int id) {
+    final index = _l._tabIndexOf(_ws, id);
+    return index < 0 ? null : index;
+  }
 
   void closeTab(int index) => _l._tabClose(_ws, index);
   bool moveTab(int from, int to) => _l._tabMove(_ws, from, to);

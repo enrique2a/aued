@@ -18,6 +18,25 @@ String openErrorMessage(Translate tr, String path, AuedFileException e) {
   };
 }
 
+/// Opens the files named on the command line, each in a tab; a file that
+/// doesn't exist yet gets a tab and is created by the first save. The
+/// first one that opened is shown. Returns the message for the first that
+/// failed, if any.
+String? openFiles(Workspace ws, Translate tr, List<String> paths) {
+  String? message;
+  int? first;
+  for (final path in paths) {
+    try {
+      final index = ws.openOrNew(path);
+      first ??= ws.tabId(index);
+    } on AuedFileException catch (e) {
+      message ??= openErrorMessage(tr, path, e);
+    }
+  }
+  if (first != null) ws.switchTab(ws.tabIndexOf(first)!);
+  return message;
+}
+
 /// The editor's text style. Colors come from the theme.
 class EditorStyle {
   /// Monospace, so columns line up; Chinese comes from the system's

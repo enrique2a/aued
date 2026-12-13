@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -7,7 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
-import 'editor_app.dart' show EditorStyle, Translate;
+import 'editor_app.dart' show EditorStyle, Translate, openErrorMessage;
+import 'tab_strip.dart';
 
 /// The editing area and its status line. The editing logic is in the
 /// Rust library; this widget draws the visible lines, turns keys, taps,
@@ -80,9 +82,15 @@ class EditorViewState extends State<EditorView>
 
   String? _message;
 
-  // Save as: the browser in place of the text.
-  FileBrowser? _saveBrowser;
+  // Open and Save as: the browser in place of the text.
+  FileBrowser? _browser;
   final FocusNode _fieldFocus = FocusNode(debugLabel: 'browser field');
+
+  /// What each tab not on screen was showing, by tab id.
+  final Map<int, _TabView> _tabViews = {};
+
+  /// Asks before the app quits with unsaved changes.
+  late final AppLifecycleListener _lifecycle;
 
   TextInputConnection? _input;
   TextEditingValue _ime = TextEditingValue.empty;
@@ -109,7 +117,7 @@ class EditorViewState extends State<EditorView>
   List<int> visibleLines() => [for (final v in _visible()) v.line];
 
   @visibleForTesting
-  FileBrowser? get saveBrowser => _saveBrowser;
+  FileBrowser? get browser => _browser;
 
   /// The text style the lines are laid out with, colored by the theme.
   @visibleForTesting
@@ -122,14 +130,16 @@ class EditorViewState extends State<EditorView>
     super.initState();
     _message = widget.message;
     _focus.addListener(_focusChanged);
+    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
   }
 
   @override
   void dispose() {
+    _lifecycle.dispose();
     _focus.removeListener(_focusChanged);
     _focus.dispose();
     _fieldFocus.dispose();
-    _saveBrowser?.dispose();
+    _browser?.dispose();
     _input?.close();
     _clearLayout();
     super.dispose();
@@ -417,23 +427,36 @@ class EditorViewState extends State<EditorView>
   /// Opens the Save as browser in the current file's folder (else the
   /// current folder, else home).
   void _openSaveAs() {
-    final path = _ws.tabPath(_ws.activeTab);
-    final cut = path == null ? -1 : path.lastIndexOf(RegExp(r'[/\\]'));
-    final dir = cut > 0 ? path!.substring(0, cut) : '';
-    final (browser, error) = _ws.lib.openBrowser(BrowserMode.save, dir);
+    final dir = _folderOf(_ws.tabPath(_ws.activeTab));
+    _showBrowser(BrowserMode.save, dir);
+  }
+
+  /// Ctrl+O: the browser in Open mode, in the current file's folder.
+  void _openOpen() =>
+      _showBrowser(BrowserMode.open, _folderOf(_ws.tabPath(_ws.activeTab)));
+
+  void _showBrowser(BrowserMode mode, String dir) {
+    final (browser, error) = _ws.lib.openBrowser(mode, dir);
     if (browser == null) {
       _onBrowserAction(error);
       return;
     }
+    _browser?.dispose();
     setState(() {
-      _saveBrowser = browser;
+      _browser = browser;
       _message = null;
     });
   }
 
-  void _closeSaveAs() {
-    _saveBrowser?.dispose();
-    setState(() => _saveBrowser = null);
+  /// The folder part of `path`; empty for none.
+  static String _folderOf(String? path) {
+    final cut = path == null ? -1 : path.lastIndexOf(RegExp(r'[/\\]'));
+    return cut > 0 ? path!.substring(0, cut) : '';
+  }
+
+  void _closeBrowser() {
+    _browser?.dispose();
+    setState(() => _browser = null);
     // The editor's focus node is back in the tree after this frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
@@ -455,7 +478,8 @@ class EditorViewState extends State<EditorView>
         _say(tr('folder-open-failed', {'dir': dir, 'error': error}));
       case BrowserNoSuchFolder(:final path):
         _say(tr('no-such-folder', {'path': path}));
-      case BrowserOpen():
+      case BrowserOpen(:final path):
+        _openFile(path);
       case BrowserNone():
         break;
     }
@@ -464,7 +488,7 @@ class EditorViewState extends State<EditorView>
   void _saveTo(String path) {
     try {
       _ws.saveAs(path);
-      _closeSaveAs();
+      _closeBrowser();
       _say(widget.tr('saved-as', {'file': _shortName(path)}));
     } on AuedFileException catch (e) {
       // Stay in the browser to pick another place.
@@ -481,12 +505,145 @@ class EditorViewState extends State<EditorView>
       widget.tr,
       widget.tr('confirm-overwrite', {'file': _shortName(path)}),
     );
-    if (!mounted || _saveBrowser == null) return;
+    if (!mounted || _browser == null) return;
     if (yes) {
       _saveTo(path);
     } else {
       _fieldFocus.requestFocus();
     }
+  }
+
+  // ------------------------------------------------------------ tabs
+
+  /// Opens `path` in a tab (a missing one is created by the first save),
+  /// or switches to it if it is open already.
+  void _openFile(String path) {
+    final existed = _ws.lib.pathKind(path) != PathKind.missing;
+    try {
+      _changeTabs(() => _ws.openOrNew(path));
+    } on AuedFileException catch (e) {
+      // Stay in the browser so another file can be picked.
+      _say(openErrorMessage(widget.tr, path, e));
+      return;
+    }
+    _closeBrowser();
+    final name = _shortName(path);
+    _say(widget.tr(existed ? 'opened' : 'new-file', {'file': name}));
+  }
+
+  void _switchTab(int index) {
+    if (index == _ws.activeTab) return;
+    _closeBrowser();
+    _changeTabs(() => _ws.switchTab(index));
+  }
+
+  /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab, round.
+  void _cycleTab(int delta) {
+    final count = _ws.tabCount;
+    if (count > 1) _switchTab((_ws.activeTab + delta) % count);
+  }
+
+  void _newTab() {
+    _closeBrowser();
+    _changeTabs(_ws.newTab);
+  }
+
+  /// Closes a tab, asking first if it has unsaved changes.
+  Future<void> _closeTab(int index) async {
+    if (_ws.tabIsDirty(index)) {
+      final path = _ws.tabPath(index);
+      final name = path == null
+          ? widget.tr('status-untitled')
+          : _shortName(path);
+      final yes = await askYesNo(
+        context,
+        widget.tr,
+        widget.tr('confirm-close-tab', {'file': name}),
+      );
+      if (!yes || !mounted) {
+        _focusEditor();
+        return;
+      }
+    }
+    if (index == _ws.activeTab) _closeBrowser();
+    _changeTabs(() => _ws.closeTab(index));
+    _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
+  }
+
+  void _moveTab(int from, int to) {
+    _ws.moveTab(from, to);
+    setState(() {});
+  }
+
+  /// Runs a change of tabs: what the active tab showed is kept, and the
+  /// tab active afterwards shows what it showed before (a new tab starts
+  /// at the top). Rethrows what `change` throws, with nothing changed.
+  void _changeTabs(void Function() change) {
+    if (_preedit.isNotEmpty) _commitIme();
+    final before = _ws.tabId(_ws.activeTab);
+    _tabViews[before] = _TabView(_topLine, _topOffset, _temporaryMark);
+    try {
+      change();
+    } finally {
+      final view = _tabViews.remove(_ws.tabId(_ws.activeTab));
+      _topLine = view?.topLine ?? 0;
+      _topOffset = view?.topOffset ?? 0;
+      _temporaryMark = view?.temporaryMark ?? false;
+      _revealCursor = view == null;
+      _goalX = null;
+      _message = null;
+      _clearLayout();
+      setState(() {});
+      _focusEditor();
+    }
+  }
+
+  void _focusEditor() => WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (mounted && _browser == null) _focus.requestFocus();
+  });
+
+  /// Closing the window: asks first if any tab has unsaved changes.
+  Future<AppExitResponse> _onExitRequested() async =>
+      await confirmQuit() ? AppExitResponse.exit : AppExitResponse.cancel;
+
+  /// Whether the app may quit: yes if nothing is unsaved, else the
+  /// answer to "quit anyway?".
+  @visibleForTesting
+  Future<bool> confirmQuit() async {
+    final dirty = [
+      for (var i = 0; i < _ws.tabCount; i++)
+        if (_ws.tabIsDirty(i)) i,
+    ];
+    if (dirty.isEmpty) return true;
+    // Show the first unsaved tab behind the question.
+    if (!dirty.contains(_ws.activeTab)) _switchTab(dirty.first);
+    final yes = await askYesNo(context, widget.tr, widget.tr('confirm-quit'));
+    if (!yes) _focusEditor();
+    return yes;
+  }
+
+  /// Keys for tabs, wherever the focus is (the text or the browser).
+  KeyEventResult _onTabKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent || _preedit.isNotEmpty) {
+      return KeyEventResult.ignored;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (!(keys.isControlPressed || keys.isMetaPressed) || keys.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.keyT:
+        _newTab();
+      case LogicalKeyboardKey.keyO:
+        _openOpen();
+      case LogicalKeyboardKey.keyW:
+        _closeTab(_ws.activeTab);
+      case LogicalKeyboardKey.tab:
+        _cycleTab(keys.isShiftPressed ? -1 : 1);
+      default:
+        return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
   }
 
   // ------------------------------------------------------------ keys
@@ -844,42 +1001,70 @@ class EditorViewState extends State<EditorView>
     final name = path == null
         ? widget.tr('status-untitled')
         : path.split(RegExp(r'[/\\]')).last;
-    final browser = _saveBrowser;
+    final browser = _browser;
     final scheme = Theme.of(context).colorScheme;
     _useColors(scheme);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: browser == null
-              ? _area()
-              : BrowserPanel(
-                  key: ObjectKey(browser),
-                  browser: browser,
-                  tr: widget.tr,
-                  fieldFocus: _fieldFocus,
-                  onAction: _onBrowserAction,
-                  onCancel: _closeSaveAs,
-                ),
-        ),
-        Material(
-          color: scheme.surfaceContainerHigh,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            child: Text(
-              _message ??
-                  (browser != null
-                      ? widget.tr('browser-hint-save')
-                      : '$name${_ws.isDirty ? '*' : ''}'),
-              key: const Key('status'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodyMedium
-                  ?.copyWith(color: scheme.onSurfaceVariant),
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onTabKey,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TabStrip(
+            tabs: [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
+            active: _ws.activeTab,
+            tr: widget.tr,
+            onSelect: _switchTab,
+            onClose: _closeTab,
+            onMove: _moveTab,
+            onNew: _newTab,
+          ),
+          Expanded(
+            child: browser == null
+                ? _area()
+                : BrowserPanel(
+                    key: ObjectKey(browser),
+                    browser: browser,
+                    tr: widget.tr,
+                    fieldFocus: _fieldFocus,
+                    onAction: _onBrowserAction,
+                    onCancel: _closeBrowser,
+                  ),
+          ),
+          Material(
+            color: scheme.surfaceContainerHigh,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Text(
+                _message ??
+                    (browser != null
+                        ? widget.tr(
+                            browser.mode == BrowserMode.save
+                                ? 'browser-hint-save'
+                                : 'browser-hint-open',
+                          )
+                        : '$name${_ws.isDirty ? '*' : ''}'),
+                key: const Key('status'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(color: scheme.onSurfaceVariant),
+              ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  TabInfo _tabInfo(int i) {
+    final path = _ws.tabPath(i);
+    return TabInfo(
+      id: _ws.tabId(i),
+      name: path == null ? widget.tr('status-untitled') : _shortName(path),
+      path: path,
+      dirty: _ws.tabIsDirty(i),
     );
   }
 
@@ -1021,4 +1206,13 @@ class _Colors {
   final Color gutter;
   final Color selection;
   final Color caret;
+}
+
+/// What a tab showed while another one is on screen.
+class _TabView {
+  const _TabView(this.topLine, this.topOffset, this.temporaryMark);
+
+  final int topLine;
+  final double topOffset;
+  final bool temporaryMark;
 }

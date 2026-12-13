@@ -93,6 +93,7 @@ void main() {
   test('tabs: open, already open, move, close', () {
     final a = File('${dir.path}/a.txt')..writeAsStringSync('AAA');
     final b = File('${dir.path}/b.txt')..writeAsStringSync('BBB');
+    ws.insert('x'); // so opening adds tabs after the first
     expect(ws.open(a.path), 1);
     expect(ws.open(b.path), 2);
     expect(ws.open('${dir.path}/./a.txt'), 1);
@@ -110,6 +111,23 @@ void main() {
     expect(ws.newTab(), 3);
     ws.closeTab(3);
     expect(ws.tabCount, 3);
+  });
+
+  test('open or new, and tab ids', () {
+    final path = '${dir.path}/nuevo 你好.txt';
+    final first = ws.tabId(0);
+    expect(ws.openOrNew(path), 0, reason: 'the empty tab is replaced');
+    expect(ws.tabPath(0), path);
+    expect(File(path).existsSync(), isFalse);
+    expect(ws.tabIndexOf(first), isNull);
+    final id = ws.tabId(0);
+    ws.newTab();
+    ws.moveTab(1, 0);
+    expect(ws.tabIndexOf(id), 1);
+    expect(
+      () => ws.open('${dir.path}/otro.txt'),
+      throwsA(isA<AuedFileException>()),
+    );
   });
 
   test('file errors carry a status and a message', () {

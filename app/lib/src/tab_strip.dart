@@ -1,0 +1,255 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:material_ui/material_ui.dart';
+
+import 'editor_app.dart' show Translate;
+
+/// What the strip shows for one tab.
+class TabInfo {
+  const TabInfo({
+    required this.id,
+    required this.name,
+    this.path,
+    this.dirty = false,
+  });
+
+  /// The tab's permanent id, so a dragged tab keeps its widget.
+  final int id;
+  final String name;
+
+  /// The full path, shown as a tooltip; null for an untitled tab.
+  final String? path;
+  final bool dirty;
+}
+
+/// The tabs across the top, like a browser's: click to switch, × to close,
+/// drag to reorder, + for a new tab. Scrolls sideways when there are more
+/// tabs than fit, keeping the active one in view.
+class TabStrip extends StatefulWidget {
+  const TabStrip({
+    super.key,
+    required this.tabs,
+    required this.active,
+    required this.tr,
+    required this.onSelect,
+    required this.onClose,
+    required this.onMove,
+    required this.onNew,
+  });
+
+  final List<TabInfo> tabs;
+  final int active;
+  final Translate tr;
+  final ValueChanged<int> onSelect;
+  final ValueChanged<int> onClose;
+
+  /// Moves the tab at the first index to the second.
+  final void Function(int from, int to) onMove;
+  final VoidCallback onNew;
+
+  static const double height = 40;
+
+  @override
+  State<TabStrip> createState() => _TabStripState();
+}
+
+class _TabStripState extends State<TabStrip> {
+  final _scroll = ScrollController();
+  final Map<int, GlobalKey> _keys = {};
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Scrolls so the active tab is in view, after this frame's layout.
+  void _revealActive() {
+    final active = widget.active;
+    if (active >= widget.tabs.length) return;
+    final id = widget.tabs[active].id;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal(id, active, 3));
+  }
+
+  void _reveal(int id, int index, int tries) {
+    if (!mounted || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final box = _keys[id]?.currentContext?.findRenderObject();
+    if (box == null || !box.attached) {
+      // Not built: the list builds only what is near the view. Jump
+      // near it, then reveal it exactly once it is there.
+      if (tries == 0) return;
+      final count = widget.tabs.length;
+      final total = position.maxScrollExtent + position.viewportDimension;
+      final guess = total * index / count - position.viewportDimension / 2;
+      _scroll.jumpTo(guess.clamp(0.0, position.maxScrollExtent));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _reveal(id, index, tries - 1),
+      );
+      return;
+    }
+    final viewport = RenderAbstractViewport.of(box);
+    // The offsets that put the tab at the start and at the end of the
+    // view; anything between them shows it whole.
+    final atStart = viewport.getOffsetToReveal(box, 0).offset;
+    final atEnd = viewport.getOffsetToReveal(box, 1).offset;
+    final target = position.pixels
+        .clamp(atEnd, atStart)
+        .clamp(0.0, position.maxScrollExtent);
+    if ((target - position.pixels).abs() > 0.5) {
+      _scroll.animateTo(
+        target,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  /// A mouse drags a tab at once; a finger needs a long press, so a
+  /// swipe still scrolls the strip.
+  static bool get _touchFirst =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    _keys.removeWhere((id, _) => !widget.tabs.any((t) => t.id == id));
+    _revealActive();
+    return Material(
+      color: scheme.surfaceContainer,
+      child: SizedBox(
+        height: TabStrip.height,
+        child: Row(
+          children: [
+            Expanded(
+              child: ReorderableListView.builder(
+                scrollController: _scroll,
+                scrollDirection: Axis.horizontal,
+                buildDefaultDragHandles: false,
+                itemCount: widget.tabs.length,
+                onReorderItem: (from, to) {
+                  if (to != from) widget.onMove(from, to);
+                },
+                proxyDecorator: (child, index, animation) =>
+                    Material(elevation: 4, color: scheme.surface, child: child),
+                itemBuilder: (context, i) {
+                  final tab = widget.tabs[i];
+                  final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
+                  final child = _Tab(
+                    key: key,
+                    index: i,
+                    info: tab,
+                    active: i == widget.active,
+                    tr: widget.tr,
+                    onSelect: () => widget.onSelect(i),
+                    onClose: () => widget.onClose(i),
+                  );
+                  return KeyedSubtree(
+                    key: ValueKey(tab.id),
+                    child: _touchFirst
+                        ? ReorderableDelayedDragStartListener(
+                            index: i,
+                            child: child,
+                          )
+                        : ReorderableDragStartListener(index: i, child: child),
+                  );
+                },
+              ),
+            ),
+            IconButton(
+              key: const Key('tab-new'),
+              icon: const Icon(Icons.add),
+              tooltip: widget.tr('tab-new'),
+              onPressed: widget.onNew,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Tab extends StatelessWidget {
+  const _Tab({
+    super.key,
+    required this.index,
+    required this.info,
+    required this.active,
+    required this.tr,
+    required this.onSelect,
+    required this.onClose,
+  });
+
+  final int index;
+  final TabInfo info;
+  final bool active;
+  final Translate tr;
+  final VoidCallback onSelect;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final label = Text(
+      info.name,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.bodyMedium?.copyWith(
+        color: active ? scheme.onSurface : scheme.onSurfaceVariant,
+        fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+      ),
+    );
+    return Material(
+      key: Key('tab-$index'),
+      color: active ? scheme.surface : Colors.transparent,
+      shape: Border(
+        top: BorderSide(
+          color: active ? scheme.primary : Colors.transparent,
+          width: 2,
+        ),
+        right: BorderSide(color: scheme.outlineVariant, width: 0.5),
+      ),
+      child: InkWell(
+        onTap: onSelect,
+        // The middle button closes, as in browsers.
+        onTertiaryTapUp: (_) => onClose(),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 96, maxWidth: 220),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.only(start: 12, end: 2),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  // On a phone a long press drags the tab, so no tooltip.
+                  child: info.path == null || _TabStripState._touchFirst
+                      ? label
+                      : Tooltip(
+                          message: info.path,
+                          waitDuration: const Duration(milliseconds: 600),
+                          child: label,
+                        ),
+                ),
+                if (info.dirty)
+                  Padding(
+                    key: Key('tab-dirty-$index'),
+                    padding: const EdgeInsets.only(left: 6),
+                    child: Icon(Icons.circle, size: 8, color: scheme.primary),
+                  ),
+                IconButton(
+                  key: Key('tab-close-$index'),
+                  icon: const Icon(Icons.close, size: 16),
+                  tooltip: tr('tab-close'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onClose,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
