@@ -7,8 +7,11 @@ come from the same `i18n/*.ftl` files as the console, through the library.
 
 Work in progress: it edits one file (typing, including Chinese through the
 system's input method; arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y,
-Ctrl+S for a file that has a name; click, drag and double-click; the wheel,
-and a finger drag scrolls). Tabs and the other commands come next. Only
+Ctrl+S, which asks where to save an untitled document, and Ctrl+Shift+S for
+Save as; click, drag and double-click; the wheel, and a finger drag
+scrolls). Save as uses the console's file browser (shared through the
+library): type a name, ↑/↓ and Enter to go into folders, Backspace to go up,
+and an existing file asks before it's replaced (Yes/No buttons for touch). Tabs and the other commands come next. Only
 Linux desktop is set up; Android comes later.
 
 ## Run (Linux)

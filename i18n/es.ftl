@@ -53,6 +53,8 @@ status-mark = -- MARCA --  Ctrl+C copiar  F8/Ctrl+K quitar
 confirm-quit = Hay cambios sin guardar. ¿Salir de todos modos? (s/n)
 confirm-discard = Hay cambios sin guardar. ¿Descartarlos y abrir otro archivo? (s/n)
 confirm-overwrite = { $file } ya existe. ¿Reemplazarlo? (s/n)
+button-yes = Sí
+button-no = No
 
 ## Indicaciones y barra de búsqueda
 

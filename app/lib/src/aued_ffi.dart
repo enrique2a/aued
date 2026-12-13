@@ -28,6 +28,17 @@ final class _Ranges extends Struct {
   external int count;
 }
 
+/// An open file browser in the library: opaque on this side.
+final class _Browser extends Opaque {}
+
+/// What happened after an action in the file browser.
+final class _BrowserAction extends Struct {
+  @Int32()
+  external int kind;
+  external _Str path;
+  external _Str error;
+}
+
 /// The result of a file operation, as `AuedStatus` in the library.
 enum AuedStatus {
   ok,
@@ -327,6 +338,84 @@ class AuedLib {
         )
       >('aued_doc_replace_all');
 
+  // ------------------------------------------------------------ browser
+
+  late final _browserNew = _lib
+      .lookupFunction<
+        _BrowserAction Function(
+          Int32,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Pointer<_Browser>>,
+        ),
+        _BrowserAction Function(
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Pointer<_Browser>>,
+        )
+      >('aued_browser_new');
+  late final _browserFree = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Browser>),
+        void Function(Pointer<_Browser>)
+      >('aued_browser_free');
+  late final _browserDir = _browserStr('aued_browser_dir');
+  late final _browserFilter = _browserStr('aued_browser_filter');
+  late final _browserRows = _browserStr('aued_browser_rows');
+  late final _browserSelected = _lib
+      .lookupFunction<
+        Size Function(Pointer<_Browser>),
+        int Function(Pointer<_Browser>)
+      >('aued_browser_selected');
+  late final _browserSelect = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Browser>, Size),
+        void Function(Pointer<_Browser>, int)
+      >('aued_browser_select');
+  late final _browserMove = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Browser>, IntPtr),
+        void Function(Pointer<_Browser>, int)
+      >('aued_browser_move');
+  late final _browserSetFilter = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Browser>, Pointer<Uint8>, Size),
+        bool Function(Pointer<_Browser>, Pointer<Uint8>, int)
+      >('aued_browser_set_filter');
+  late final _browserBackspace = _browserAct('aued_browser_backspace');
+  late final _browserGoUp = _browserAct('aued_browser_go_up');
+  late final _browserActivate = _browserAct('aued_browser_activate');
+  late final _pathKind = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size),
+        int Function(Pointer<Uint8>, int)
+      >('aued_path_kind');
+
+  _Str Function(Pointer<_Browser>) _browserStr(String name) =>
+      _lib.lookupFunction<
+        _Str Function(Pointer<_Browser>),
+        _Str Function(Pointer<_Browser>)
+      >(name);
+
+  _BrowserAction Function(Pointer<_Browser>) _browserAct(String name) =>
+      _lib.lookupFunction<
+        _BrowserAction Function(Pointer<_Browser>),
+        _BrowserAction Function(Pointer<_Browser>)
+      >(name);
+
+  BrowserAction _action(_BrowserAction a) {
+    final path = _take(a.path);
+    final error = _take(a.error);
+    return switch (a.kind) {
+      1 => BrowserOpen(path),
+      2 => BrowserSave(path),
+      3 => BrowserFolderFailed(path, error),
+      4 => BrowserNoSuchFolder(path),
+      _ => const BrowserNone(),
+    };
+  }
+
   // ------------------------------------------------------------ shapes
 
   int Function(Pointer<_Workspace>) _size(String name) =>
@@ -426,6 +515,23 @@ class AuedLib {
     );
   }
 
+  /// Opens a file browser in `dir`, or, if that is empty or can't be
+  /// read, the current folder, then the home folder. Returns the browser,
+  /// or the error if no folder could be opened.
+  (FileBrowser?, BrowserAction) openBrowser(BrowserMode mode, String dir) =>
+      _withOut(8, (out) {
+        final handle = out.cast<Pointer<_Browser>>();
+        final action = _action(
+          _withText(dir, (p, n) => _browserNew(mode.index, p, n, handle)),
+        );
+        final b = handle.value;
+        return (b == nullptr ? null : FileBrowser._(this, b, mode), action);
+      });
+
+  /// What is at `path`.
+  PathKind pathKind(String path) =>
+      PathKind.values[_withText(path, (p, n) => _pathKind(p, n)).clamp(0, 2)];
+
   /// A new workspace with one empty tab. Call [Workspace.dispose] when
   /// done.
   Workspace newWorkspace() => Workspace._(this, _workspaceNew());
@@ -437,6 +543,9 @@ class Workspace {
   Workspace._(this._l, this._ws);
 
   final AuedLib _l;
+
+  /// The library this workspace lives in.
+  AuedLib get lib => _l;
   Pointer<_Workspace> _ws;
 
   void dispose() {
@@ -601,3 +710,161 @@ int charToUtf16(String text, int chars) {
 /// that char.
 int utf16ToChar(String text, int units) =>
     text.substring(0, units.clamp(0, text.length)).runes.length;
+
+// ---------------------------------------------------------------- browser
+
+enum BrowserMode { open, save }
+
+/// What is at a path: for Save as, a folder can't be saved over and a
+/// file needs consent.
+enum PathKind { missing, file, folder }
+
+/// The kinds of rows the browser shows.
+enum RowKind {
+  /// `../`
+  parent,
+  folder,
+  file,
+
+  /// Open mode: create a file with the typed name.
+  newFile,
+
+  /// Save mode: save here under the typed name.
+  saveHere,
+
+  /// A typed path to a folder: go there.
+  goToFolder,
+
+  /// A typed path to a file: open or save there.
+  typedFile,
+}
+
+class BrowserRow {
+  const BrowserRow(this.kind, this.text);
+
+  final RowKind kind;
+
+  /// A name, a typed name or a typed path; empty for [RowKind.parent].
+  final String text;
+
+  @override
+  bool operator ==(Object other) =>
+      other is BrowserRow && other.kind == kind && other.text == text;
+
+  @override
+  int get hashCode => Object.hash(kind, text);
+
+  @override
+  String toString() => 'BrowserRow($kind, $text)';
+}
+
+/// What the app should do after an action in the browser.
+sealed class BrowserAction {
+  const BrowserAction();
+}
+
+class BrowserNone extends BrowserAction {
+  const BrowserNone();
+}
+
+class BrowserOpen extends BrowserAction {
+  const BrowserOpen(this.path);
+  final String path;
+}
+
+class BrowserSave extends BrowserAction {
+  const BrowserSave(this.path);
+  final String path;
+}
+
+/// The folder can't be listed; `error` is the system's message.
+class BrowserFolderFailed extends BrowserAction {
+  const BrowserFolderFailed(this.dir, this.error);
+  final String dir;
+  final String error;
+}
+
+/// A typed path ending in `/` names no folder.
+class BrowserNoSuchFolder extends BrowserAction {
+  const BrowserNoSuchFolder(this.path);
+  final String path;
+}
+
+/// The file browser for Open and Save as, shared with the console.
+/// Call [dispose] when done.
+class FileBrowser {
+  FileBrowser._(this._l, this._b, this.mode) {
+    _refresh();
+  }
+
+  final AuedLib _l;
+  Pointer<_Browser> _b;
+  final BrowserMode mode;
+
+  late String _dir;
+  late String _filter;
+  late List<BrowserRow> _rows;
+  late int _selected;
+
+  static const _kinds = {
+    'u': RowKind.parent,
+    'd': RowKind.folder,
+    'f': RowKind.file,
+    'n': RowKind.newFile,
+    's': RowKind.saveHere,
+    'g': RowKind.goToFolder,
+    'p': RowKind.typedFile,
+  };
+
+  /// Reads the state back after a change: the rows in one call.
+  void _refresh() {
+    _dir = _l._take(_l._browserDir(_b));
+    _filter = _l._take(_l._browserFilter(_b));
+    final packed = _l._take(_l._browserRows(_b));
+    _rows = packed.isEmpty
+        ? const []
+        : [
+            for (final row in packed.split('\u0000'))
+              BrowserRow(_kinds[row[0]] ?? RowKind.file, row.substring(1)),
+          ];
+    _selected = _l._browserSelected(_b);
+  }
+
+  void dispose() {
+    _l._browserFree(_b);
+    _b = nullptr;
+  }
+
+  String get dir => _dir;
+  String get filter => _filter;
+  List<BrowserRow> get rows => _rows;
+  int get selected => _selected;
+
+  void select(int index) {
+    _l._browserSelect(_b, index);
+    _selected = _l._browserSelected(_b);
+  }
+
+  void move(int delta) {
+    _l._browserMove(_b, delta);
+    _selected = _l._browserSelected(_b);
+  }
+
+  void setFilter(String text) {
+    _l._withText(text, (p, n) => _l._browserSetFilter(_b, p, n));
+    _refresh();
+  }
+
+  BrowserAction _act(_BrowserAction Function(Pointer<_Browser>) f) {
+    final action = _l._action(f(_b));
+    _refresh();
+    return action;
+  }
+
+  /// Deletes the last typed character, or goes up if nothing is typed.
+  BrowserAction backspace() => _act(_l._browserBackspace);
+  BrowserAction goUp() => _act(_l._browserGoUp);
+
+  /// Acts on the selected row (Enter, or a second click).
+  BrowserAction activate() => _act(_l._browserActivate);
+}

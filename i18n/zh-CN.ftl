@@ -52,6 +52,8 @@ status-mark = -- 标记 --  Ctrl+C 复制  F8/Ctrl+K 取消
 confirm-quit = 有未保存的更改。仍要退出吗？(y/n)
 confirm-discard = 有未保存的更改。放弃更改并打开其他文件吗？(y/n)
 confirm-overwrite = { $file } 已存在。要覆盖吗？(y/n)
+button-yes = 是
+button-no = 否
 
 ## 输入提示和查找栏
 

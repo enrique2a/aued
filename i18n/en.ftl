@@ -52,6 +52,8 @@ status-mark = -- MARK --  Ctrl+C copy  F8/Ctrl+K cancel
 confirm-quit = Unsaved changes. Quit anyway? (y/n)
 confirm-discard = Unsaved changes. Discard them and open another file? (y/n)
 confirm-overwrite = { $file } exists. Overwrite? (y/n)
+button-yes = Yes
+button-no = No
 
 ## Prompts and the find bar
 

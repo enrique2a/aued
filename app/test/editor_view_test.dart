@@ -173,12 +173,11 @@ void main() {
       expect(find.text('Nothing to redo'), findsOneWidget);
     });
 
-    testWidgets('Ctrl+S on an untitled document says it was not saved', (
-      tester,
-    ) async {
-      await show(tester, 'x', lang: 'es');
+    testWidgets('Ctrl+S on an untitled document opens Save as', (tester) async {
+      final s = await show(tester, 'x', lang: 'es');
       await press(tester, LogicalKeyboardKey.keyS, ctrl: true);
-      expect(find.text('No se guardó'), findsOneWidget);
+      expect(s.saveBrowser, isNotNull);
+      expect(find.textContaining('Escribe un nombre'), findsOneWidget);
     });
 
     testWidgets('↑/↓ keep the column across shorter lines', (tester) async {

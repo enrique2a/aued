@@ -25,6 +25,10 @@ class EditorStyle {
   static const gutterText = Color(0xFF8A8A8A);
   static const bar = Color(0xFFEDEDED);
   static const error = Color(0xFFB00020);
+  static const selection = Color(0x553D7EFF);
+  static const selectedRow = Color(0xFFD6E4FF);
+  static const field = Color(0xFFF4F4F4);
+  static const button = Color(0xFFDADADA);
 
   /// Monospace, so columns line up; Chinese comes from the system's
   /// fallback fonts (Noto CJK on Linux and Android).

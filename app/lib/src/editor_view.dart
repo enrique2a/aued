@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import 'aued_ffi.dart';
+import 'browser_panel.dart';
 import 'editor_app.dart' show EditorStyle, Translate;
 
 /// The editing area and its status line. The editing logic is in the
@@ -78,6 +79,13 @@ class EditorViewState extends State<EditorView>
 
   String? _message;
 
+  // Save as: the browser in place of the text, and the file waiting for
+  // "overwrite?" while the question is up.
+  FileBrowser? _saveBrowser;
+  final FocusNode _fieldFocus = FocusNode(debugLabel: 'browser field');
+  final FocusNode _questionFocus = FocusNode(debugLabel: 'question');
+  String? _confirmPath;
+
   TextInputConnection? _input;
   TextEditingValue _ime = TextEditingValue.empty;
 
@@ -102,6 +110,12 @@ class EditorViewState extends State<EditorView>
   @visibleForTesting
   List<int> visibleLines() => [for (final v in _visible()) v.line];
 
+  @visibleForTesting
+  FileBrowser? get saveBrowser => _saveBrowser;
+
+  @visibleForTesting
+  String? get confirmPath => _confirmPath;
+
   // ------------------------------------------------------------ lifecycle
 
   @override
@@ -115,6 +129,9 @@ class EditorViewState extends State<EditorView>
   void dispose() {
     _focus.removeListener(_focusChanged);
     _focus.dispose();
+    _fieldFocus.dispose();
+    _questionFocus.dispose();
+    _saveBrowser?.dispose();
     _input?.close();
     _clearLayout();
     super.dispose();
@@ -356,10 +373,16 @@ class EditorViewState extends State<EditorView>
 
   void _say(String message) => setState(() => _message = message);
 
+  /// The last part of a path, for messages.
+  static String _shortName(String path) => path
+      .split(RegExp(r'[/\\]'))
+      .lastWhere((part) => part.isNotEmpty, orElse: () => path);
+
+  /// Ctrl+S: saves a file that has a name; an untitled one goes to Save
+  /// as.
   void _save() {
     if (_ws.tabPath(_ws.activeTab) == null) {
-      // Save as, with a file browser, comes with the rest of the commands.
-      _say(widget.tr('not-saved'));
+      _openSaveAs();
       return;
     }
     try {
@@ -369,6 +392,111 @@ class EditorViewState extends State<EditorView>
       _say(widget.tr('save-failed', {'error': e.message}));
     }
   }
+
+  /// Opens the Save as browser in the current file's folder (else the
+  /// current folder, else home).
+  void _openSaveAs() {
+    final path = _ws.tabPath(_ws.activeTab);
+    final cut = path == null ? -1 : path.lastIndexOf(RegExp(r'[/\\]'));
+    final dir = cut > 0 ? path!.substring(0, cut) : '';
+    final (browser, error) = _ws.lib.openBrowser(BrowserMode.save, dir);
+    if (browser == null) {
+      _onBrowserAction(error);
+      return;
+    }
+    setState(() {
+      _saveBrowser = browser;
+      _message = null;
+    });
+  }
+
+  void _closeSaveAs() {
+    _saveBrowser?.dispose();
+    _confirmPath = null;
+    setState(() => _saveBrowser = null);
+    // The editor's focus node is back in the tree after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
+  }
+
+  void _onBrowserAction(BrowserAction action) {
+    final tr = widget.tr;
+    switch (action) {
+      case BrowserSave(:final path):
+        switch (_ws.lib.pathKind(path)) {
+          // Stay in the browser so another name can be picked.
+          case PathKind.folder:
+            _say(tr('is-folder', {'name': _shortName(path)}));
+          case PathKind.file:
+            setState(() {
+              _confirmPath = path;
+              _message = null;
+            });
+            _questionFocus.requestFocus();
+          case PathKind.missing:
+            _saveTo(path);
+        }
+      case BrowserFolderFailed(:final dir, :final error):
+        _say(tr('folder-open-failed', {'dir': dir, 'error': error}));
+      case BrowserNoSuchFolder(:final path):
+        _say(tr('no-such-folder', {'path': path}));
+      case BrowserOpen():
+      case BrowserNone():
+        break;
+    }
+  }
+
+  void _saveTo(String path) {
+    try {
+      _ws.saveAs(path);
+      _closeSaveAs();
+      _say(widget.tr('saved-as', {'file': _shortName(path)}));
+    } on AuedFileException catch (e) {
+      // Stay in the browser to pick another place.
+      _confirmPath = null;
+      _fieldFocus.requestFocus();
+      _say(widget.tr('save-failed', {'error': e.message}));
+    }
+  }
+
+  /// The answer to "overwrite?": yes saves, no goes back to the browser.
+  void _answer(bool yes) {
+    final path = _confirmPath;
+    if (path == null) return;
+    if (yes) {
+      _saveTo(path);
+    } else {
+      setState(() => _confirmPath = null);
+      _fieldFocus.requestFocus();
+    }
+  }
+
+  /// Keys answering the question: y (or the first letter of the
+  /// language's "yes", such as s for "sí") means yes, anything else no,
+  /// as in the console.
+  KeyEventResult _onQuestionKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // A modifier on its own (Shift before a capital Y): wait for the key.
+    if (_modifiers.contains(event.logicalKey)) return KeyEventResult.handled;
+    final c = (event.character ?? '').toLowerCase();
+    final yes = widget.tr('button-yes').toLowerCase();
+    final yesKeys = {
+      'y',
+      if (yes.isNotEmpty && RegExp('[a-z]').hasMatch(yes[0])) yes[0],
+    };
+    _answer(c.isNotEmpty && yesKeys.contains(c));
+    return KeyEventResult.handled;
+  }
+
+  static final _modifiers = {
+    LogicalKeyboardKey.shiftLeft,
+    LogicalKeyboardKey.shiftRight,
+    LogicalKeyboardKey.controlLeft,
+    LogicalKeyboardKey.controlRight,
+    LogicalKeyboardKey.altLeft,
+    LogicalKeyboardKey.altRight,
+    LogicalKeyboardKey.metaLeft,
+    LogicalKeyboardKey.metaRight,
+  };
 
   // ------------------------------------------------------------ keys
 
@@ -410,6 +538,8 @@ class EditorViewState extends State<EditorView>
           _ws.undo() ? _edited() : _say(widget.tr('nothing-to-undo'));
         case LogicalKeyboardKey.keyY:
           _ws.redo() ? _edited() : _say(widget.tr('nothing-to-redo'));
+        case LogicalKeyboardKey.keyS when shift:
+          _openSaveAs();
         case LogicalKeyboardKey.keyS:
           _save();
         default:
@@ -723,23 +853,74 @@ class EditorViewState extends State<EditorView>
     final name = path == null
         ? widget.tr('status-untitled')
         : path.split(RegExp(r'[/\\]')).last;
+    final browser = _saveBrowser;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(child: _area()),
+        Expanded(
+          child: browser == null
+              ? _area()
+              : BrowserPanel(
+                  key: ObjectKey(browser),
+                  browser: browser,
+                  tr: widget.tr,
+                  fieldFocus: _fieldFocus,
+                  onAction: _onBrowserAction,
+                  onCancel: _closeSaveAs,
+                ),
+        ),
         ColoredBox(
           color: EditorStyle.bar,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: _confirmPath != null
+                ? _question(_confirmPath!)
+                : Text(
+                    _message ??
+                        (browser != null
+                            ? widget.tr('browser-hint-save')
+                            : '$name${_ws.isDirty ? '*' : ''}'),
+                    key: const Key('status'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// "file exists. Overwrite? (y/n)" with Yes and No buttons, for touch
+  /// screens without y/n keys.
+  Widget _question(String path) {
+    Widget button(String label, bool yes) => GestureDetector(
+      key: Key(yes ? 'yes' : 'no'),
+      onTap: () => _answer(yes),
+      child: Container(
+        margin: const EdgeInsets.only(left: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+        color: EditorStyle.button,
+        child: Text(label),
+      ),
+    );
+    return Focus(
+      focusNode: _questionFocus,
+      autofocus: true,
+      onKeyEvent: _onQuestionKey,
+      child: Row(
+        children: [
+          Expanded(
             child: Text(
-              _message ?? '$name${_ws.isDirty ? '*' : ''}',
+              widget.tr('confirm-overwrite', {'file': _shortName(path)}),
               key: const Key('status'),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
-        ),
-      ],
+          button(widget.tr('button-yes'), true),
+          button(widget.tr('button-no'), false),
+        ],
+      ),
     );
   }
 
@@ -822,7 +1003,7 @@ class _EditorPainter extends CustomPainter {
   final (int, int)? selection;
   final Rect? caret;
 
-  static const _selectionColor = Color(0x553D7EFF);
+  static const _selectionColor = EditorStyle.selection;
   static const _caretColor = Color(0xFF1E1E1E);
 
   @override
