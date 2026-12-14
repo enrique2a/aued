@@ -318,6 +318,111 @@ void main() {
     });
   });
 
+  group('renaming a tab', () {
+    Future<void> rename(WidgetTester tester, String name) async {
+      expect(find.byKey(const Key('rename-dialog')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('rename-field')), name);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> doubleClick(WidgetTester tester, int tab) async {
+      await tester.tap(find.byKey(Key('tab-$tab')));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byKey(Key('tab-$tab')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a double-click names an untitled tab, offered on Save as', (
+      tester,
+    ) async {
+      await show(tester);
+      await doubleClick(tester, 0);
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('rename-field')),
+      );
+      expect(field.controller!.text, '');
+      await rename(tester, 'notas.txt');
+      expect(names(), ['notas.txt']);
+      expect(status(), 'Renamed to notas.txt');
+      expect(ws.tabPath(0), isNull, reason: 'nothing on disk');
+
+      await press(tester, LogicalKeyboardKey.keyS, ctrl: true);
+      expect(
+        (tester.widget<TextField>(find.byKey(const Key('browser-field'))))
+            .controller!
+            .text,
+        'notas.txt',
+      );
+    });
+
+    testWidgets('a file is renamed on disk, its name before the dot '
+        'selected', (tester) async {
+      ws.open('${dir.path}/a.txt');
+      await show(tester);
+      await press(tester, LogicalKeyboardKey.enter); // unsaved
+      await doubleClick(tester, 0);
+      final field = tester.widget<TextField>(
+        find.byKey(const Key('rename-field')),
+      );
+      expect(
+        field.controller!.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 1),
+      );
+      await rename(tester, 'z.txt');
+      expect(names(), ['z.txt']);
+      expect(File('${dir.path}/a.txt').existsSync(), isFalse);
+      expect(File('${dir.path}/z.txt').readAsStringSync(), 'AAA');
+      expect(ws.isDirty, isTrue);
+
+      // A name taken, or a bad one, changes nothing.
+      await doubleClick(tester, 0);
+      await rename(tester, 'b.txt');
+      expect(status(), 'b.txt already exists');
+      expect(names(), ['z.txt']);
+      await doubleClick(tester, 0);
+      await rename(tester, 'x/y');
+      expect(status(), "A name can't be empty or contain / or \\");
+    });
+
+    testWidgets('from the menu; a locked tab is not renamed', (tester) async {
+      ws.open('${dir.path}/a.txt');
+      await show(tester);
+      Future<void> menu() async {
+        final g = await tester.startGesture(
+          tester.getCenter(find.byKey(const Key('tab-0'))),
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await g.up();
+        await tester.pumpAndSettle();
+      }
+
+      await menu();
+      await tester.tap(find.byKey(const Key('tab-menu-rename')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('rename-cancel')));
+      await tester.pumpAndSettle();
+      expect(names(), ['a.txt']);
+
+      ws.setTabReadOnly(0, true);
+      await menu();
+      expect(
+        tester
+            .widget<PopupMenuItem<void Function()>>(
+              find.byKey(const Key('tab-menu-rename')),
+            )
+            .enabled,
+        isFalse,
+      );
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+      await doubleClick(tester, 0);
+      expect(find.byKey(const Key('rename-dialog')), findsNothing);
+      expect(status(), 'Read-only — Ctrl+L to unlock');
+    });
+  });
+
   testWidgets('closing another tab keeps the active one', (tester) async {
     ws.open('${dir.path}/a.txt');
     ws.open('${dir.path}/b.txt');

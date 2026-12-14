@@ -140,6 +140,12 @@ impl Buffer {
         Ok(())
     }
 
+    /// Points the buffer at `path`, as after its file was renamed; the
+    /// text and whether it is saved stay as they are.
+    pub(crate) fn set_path(&mut self, path: PathBuf) {
+        self.path = Some(path);
+    }
+
     pub fn path(&self) -> Option<&Path> {
         self.path.as_deref()
     }

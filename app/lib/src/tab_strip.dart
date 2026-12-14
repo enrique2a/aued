@@ -1,4 +1,5 @@
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:material_ui/material_ui.dart';
 
 import 'editor_app.dart' show Translate;
@@ -41,8 +42,12 @@ class TabStrip extends StatefulWidget {
     required this.onNew,
     this.onList,
     this.onMenu,
+    this.onRename,
     this.trailing,
   });
+
+  /// A double-click (or double tap) on the tab at an index.
+  final ValueChanged<int>? onRename;
 
   /// A right-click on the tab at an index, at a global position: its menu.
   final void Function(int index, Offset at)? onMenu;
@@ -72,6 +77,26 @@ class TabStrip extends StatefulWidget {
 
 class _TabStripState extends State<TabStrip> {
   final _scroll = ScrollController();
+
+  // The last tab clicked and when, to tell a double-click: the click
+  // itself switches at once rather than waiting to see if one follows.
+  int? _lastTap;
+  DateTime _lastTapAt = DateTime(0);
+
+  void _tapped(int index) {
+    final id = widget.tabs[index].id;
+    final now = DateTime.now();
+    final double =
+        _lastTap == id && now.difference(_lastTapAt) <= kDoubleTapTimeout;
+    _lastTap = double ? null : id;
+    _lastTapAt = now;
+    if (double && widget.onRename != null) {
+      widget.onRename!(index);
+    } else {
+      widget.onSelect(index);
+    }
+  }
+
   final Map<int, GlobalKey> _keys = {};
 
   @override
@@ -155,7 +180,7 @@ class _TabStripState extends State<TabStrip> {
                     info: tab,
                     active: i == widget.active,
                     tr: widget.tr,
-                    onSelect: () => widget.onSelect(i),
+                    onSelect: () => _tapped(i),
                     onClose: () => widget.onClose(i),
                     onMenu: widget.onMenu == null
                         ? null

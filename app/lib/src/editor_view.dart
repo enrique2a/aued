@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'about.dart';
+import 'rename.dart';
 import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
@@ -661,6 +662,9 @@ class EditorViewState extends State<EditorView>
       _onBrowserAction(error);
       return;
     }
+    // An untitled tab with a name offers it as the file's.
+    final given = _ws.tabName(_ws.activeTab);
+    if (mode == BrowserMode.save && given != null) browser.setFilter(given);
     _browser?.dispose();
     setState(() {
       _browser = browser;
@@ -1871,6 +1875,14 @@ class EditorViewState extends State<EditorView>
       ),
       items: [
         _menuItem(
+          'tab-menu-rename',
+          tr('tab-menu-rename'),
+          '',
+          () => _renameTab(index),
+          enabled: !_ws.tabReadOnly(index),
+        ),
+        const PopupMenuDivider(),
+        _menuItem(
           'tab-menu-close',
           tr('tab-menu-close'),
           'Ctrl+W',
@@ -1919,6 +1931,37 @@ class EditorViewState extends State<EditorView>
     action?.call();
   }
 
+  /// Renames a tab, from a double-click on it or its menu: an untitled
+  /// one takes the name; one with a file has the file renamed on disk.
+  /// A locked tab isn't renamed.
+  Future<void> _renameTab(int index) async {
+    final tr = widget.tr;
+    if (_ws.tabReadOnly(index)) {
+      _say(tr('read-only-hint'));
+      return;
+    }
+    final id = _ws.tabId(index);
+    final current = _ws.tabPath(index) == null
+        ? _ws.tabName(index) ?? ''
+        : _tabLabel(index);
+    final name = await askName(context, tr, current);
+    if (!mounted) return;
+    _focusEditor();
+    // The tab may have moved or closed while the dialog was open.
+    final now = _ws.tabIndexOf(id);
+    if (name == null || now == null || name.trim() == current) return;
+    try {
+      _ws.renameTab(now, name);
+      _say(tr('renamed', {'name': name.trim()}));
+    } on AuedFileException catch (e) {
+      _say(switch (e.status) {
+        AuedStatus.alreadyExists => tr('rename-exists', {'name': name.trim()}),
+        AuedStatus.invalidArgument => tr('rename-invalid'),
+        _ => tr('rename-failed', {'error': e.message}),
+      });
+    }
+  }
+
   /// Closes the tabs with these ids, in order, asking about each with
   /// unsaved changes; a No stops there, leaving the rest open.
   Future<void> _closeTabs(List<int> ids) async {
@@ -1933,10 +1976,7 @@ class EditorViewState extends State<EditorView>
   /// whether it closed.
   Future<bool> _closeTab(int index) async {
     if (_ws.tabIsDirty(index)) {
-      final path = _ws.tabPath(index);
-      final name = path == null
-          ? widget.tr('status-untitled')
-          : shortName(path);
+      final name = _tabLabel(index);
       final yes = await askYesNo(
         context,
         widget.tr,
@@ -2571,10 +2611,7 @@ class EditorViewState extends State<EditorView>
 
   @override
   Widget build(BuildContext context) {
-    final path = _ws.tabPath(_ws.activeTab);
-    final name = path == null
-        ? widget.tr('status-untitled')
-        : path.split(RegExp(r'[/\\]')).last;
+    final name = _tabLabel(_ws.activeTab);
     final browser = _browser;
     final scheme = Theme.of(context).colorScheme;
     _useColors(scheme);
@@ -2649,6 +2686,7 @@ class EditorViewState extends State<EditorView>
           onNew: _newTab,
           onList: _openFiles,
           onMenu: _showTabMenu,
+          onRename: _renameTab,
           trailing: touchPlatform ? AppMenuButton(groups: _menuGroups()) : null,
         ),
         Expanded(
@@ -3076,11 +3114,19 @@ class EditorViewState extends State<EditorView>
     ];
   }
 
+  /// What a tab is called: its file's name, else the name given to it,
+  /// else "untitled".
+  String _tabLabel(int i) {
+    final path = _ws.tabPath(i);
+    if (path != null) return shortName(path);
+    return _ws.tabName(i) ?? widget.tr('status-untitled');
+  }
+
   TabInfo _tabInfo(int i) {
     final path = _ws.tabPath(i);
     return TabInfo(
       id: _ws.tabId(i),
-      name: path == null ? widget.tr('status-untitled') : shortName(path),
+      name: _tabLabel(i),
       path: path,
       dirty: _ws.tabIsDirty(i),
       readOnly: _ws.tabReadOnly(i),

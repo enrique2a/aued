@@ -17,7 +17,12 @@ Work in progress. What works:
   empty untitled tab takes its place. Closing the window, Ctrl+Q or Quit
   in the File menu asks first if anything is unsaved (iOS has no Quit:
   apps there don't close themselves).
-- A right-click on a tab shows its menu, acting on that tab: Close,
+- A double-click on a tab, or Rename… in its menu, renames it: an
+  untitled tab takes the name (shown on the tab and offered by Save as),
+  and a tab with a file has the file renamed in its folder, its unsaved
+  changes still unsaved. A name already taken, or one with `/` or `\`,
+  is refused; a locked tab isn't renamed.
+- A right-click on a tab shows its menu, acting on that tab: Rename…, Close,
   Close others, Close tabs to the right or to the left (asking about each
   unsaved one; No stops there), Move to start and Move to end.
 - The list button beside + (with the number of tabs), or Open files… in

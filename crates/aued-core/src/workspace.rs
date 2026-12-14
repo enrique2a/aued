@@ -21,12 +21,15 @@ pub struct Workspace {
 }
 
 /// What the workspace keeps about a tab besides its document.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct TabMeta {
     id: u64,
     /// Locked against edits, as `--read-only` or Ctrl+L do. The
     /// interface enforces it; the workspace only remembers it.
     read_only: bool,
+    /// The name given to an untitled tab, shown instead of "untitled" and
+    /// offered when it is first saved.
+    name: Option<String>,
 }
 
 impl TabMeta {
@@ -34,6 +37,7 @@ impl TabMeta {
         Self {
             id,
             read_only: false,
+            name: None,
         }
     }
 }
@@ -77,7 +81,12 @@ impl Workspace {
     fn add(&mut self, buffer: Buffer) -> usize {
         let id = self.fresh_id();
         let current = &self.buffers[self.active];
-        if current.path().is_none() && current.len_chars() == 0 && !current.is_dirty() {
+        // A name given to it is a reason to keep it, as text would be.
+        if current.path().is_none()
+            && current.len_chars() == 0
+            && !current.is_dirty()
+            && self.tabs[self.active].name.is_none()
+        {
             self.buffers[self.active] = buffer;
             self.tabs[self.active] = TabMeta::new(id);
         } else {
@@ -92,6 +101,53 @@ impl Workspace {
         let id = self.next_id;
         self.next_id += 1;
         id
+    }
+
+    /// The name given to the untitled tab at `index`, if any.
+    pub fn tab_name(&self, index: usize) -> Option<&str> {
+        self.tabs.get(index)?.name.as_deref()
+    }
+
+    /// Renames the tab at `index` to `name`, a file name with no folder.
+    /// An untitled tab only takes the name; a tab with a file renames the
+    /// file, in its folder, and goes on with the new path, its unsaved
+    /// changes still unsaved. Fails with `InvalidInput` for an empty name,
+    /// one with `/` or `\`, `.` or `..`, or no such tab; with
+    /// `AlreadyExists` if another file has that name; or as the system's
+    /// rename fails.
+    pub fn rename(&mut self, index: usize, name: &str) -> io::Result<()> {
+        let name = name.trim();
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a name can't be empty or contain / or \\",
+            ));
+        }
+        let Some(buffer) = self.buffers.get_mut(index) else {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "no such tab"));
+        };
+        let Some(old) = buffer.path().map(Path::to_path_buf) else {
+            self.tabs[index].name = Some(name.to_string());
+            return Ok(());
+        };
+        let new = old.with_file_name(name);
+        if new == old {
+            return Ok(());
+        }
+        // A file there is another file, unless only the case differs on a
+        // disk that ignores it.
+        if fs::symlink_metadata(&new).is_ok() && !same_file(&old, &new) {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("{name} already exists"),
+            ));
+        }
+        // A tab for a file not created yet only changes where it will go.
+        if fs::symlink_metadata(&old).is_ok() {
+            fs::rename(&old, &new)?;
+        }
+        buffer.set_path(new);
+        Ok(())
     }
 
     /// The permanent id of the tab at `index`.
@@ -230,6 +286,11 @@ impl Default for Workspace {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Whether `a` and `b` are the same file on disk.
+fn same_file(a: &Path, b: &Path) -> bool {
+    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
 }
 
 #[cfg(test)]
@@ -500,5 +561,77 @@ mod tests {
         ws.close(0);
         assert_eq!(ws.len(), 1);
         assert_eq!(ws.active().text(), "");
+    }
+
+    #[test]
+    fn an_untitled_tab_takes_a_name_and_keeps_it() {
+        let mut ws = Workspace::new();
+        assert_eq!(ws.tab_name(0), None);
+        ws.rename(0, "  notas.txt ").unwrap();
+        assert_eq!(ws.tab_name(0), Some("notas.txt"));
+        assert_eq!(ws.active().path(), None, "nothing on disk");
+        // Named, the empty tab is kept when a file opens.
+        let path = temp_path("kept.txt");
+        fs::write(&path, "x").unwrap();
+        ws.open(&path).unwrap();
+        assert_eq!(ws.len(), 2);
+        fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn bad_names_are_refused() {
+        let mut ws = Workspace::new();
+        for name in ["", "  ", ".", "..", "a/b", "a\\b"] {
+            let e = ws.rename(0, name).unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{name:?}");
+        }
+        assert_eq!(
+            ws.rename(5, "a").unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(ws.tab_name(0), None);
+    }
+
+    #[test]
+    fn a_saved_file_is_renamed_on_disk_keeping_unsaved_changes() {
+        let dir = temp_path("rename");
+        fs::create_dir_all(&dir).unwrap();
+        let old = dir.join("a.txt");
+        fs::write(&old, "uno").unwrap();
+        let mut ws = Workspace::new();
+        ws.open(&old).unwrap();
+        ws.active_mut().insert("cero ");
+        ws.rename(0, "b.txt").unwrap();
+        let new = dir.join("b.txt");
+        assert!(!old.exists());
+        assert_eq!(
+            fs::read_to_string(&new).unwrap(),
+            "uno",
+            "the file as saved"
+        );
+        assert_eq!(ws.active().path(), Some(new.as_path()));
+        assert!(ws.active().is_dirty(), "the change is still unsaved");
+        assert_eq!(ws.tab_name(0), None);
+
+        // Another file's name is refused, and nothing moves.
+        fs::write(dir.join("c.txt"), "c").unwrap();
+        let e = ws.rename(0, "c.txt").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert!(new.exists());
+        // The same name is no change.
+        ws.rename(0, "b.txt").unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_not_created_yet_only_changes_where_it_will_go() {
+        let dir = temp_path("later");
+        fs::create_dir_all(&dir).unwrap();
+        let mut ws = Workspace::new();
+        ws.open_or_new(dir.join("new.txt")).unwrap();
+        ws.rename(0, "other.txt").unwrap();
+        assert_eq!(ws.active().path(), Some(dir.join("other.txt").as_path()));
+        assert!(!dir.join("other.txt").exists());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

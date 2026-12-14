@@ -90,6 +90,8 @@ pub enum AuedStatus {
     /// A null handle, invalid UTF-8, or saving an untitled tab.
     InvalidArgument = 5,
     Other = 6,
+    /// Another file has the name asked for.
+    AlreadyExists = 7,
 }
 
 /// A cursor movement for [`aued_doc_move`].
@@ -147,6 +149,8 @@ fn status_of(error: &io::Error) -> AuedStatus {
         io::ErrorKind::PermissionDenied => AuedStatus::PermissionDenied,
         io::ErrorKind::InvalidData => AuedStatus::NotUtf8,
         io::ErrorKind::IsADirectory => AuedStatus::IsFolder,
+        io::ErrorKind::AlreadyExists => AuedStatus::AlreadyExists,
+        io::ErrorKind::InvalidInput => AuedStatus::InvalidArgument,
         _ => AuedStatus::Other,
     }
 }
@@ -691,6 +695,33 @@ pub unsafe extern "C" fn aued_tab_path(ws: *mut Workspace, index: usize) -> Aued
     with_ws(ws, out_str(String::new()), |ws| {
         let path = ws.get(index).and_then(Buffer::path);
         out_str(path.map(|p| p.display().to_string()).unwrap_or_default())
+    })
+}
+
+/// The name given to an untitled tab; empty if it has none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_name(ws: *mut Workspace, index: usize) -> AuedStr {
+    with_ws(ws, out_str(String::new()), |ws| {
+        out_str(ws.tab_name(index).unwrap_or_default().to_string())
+    })
+}
+
+/// Renames the tab at `index`: an untitled one takes the name, one with
+/// a file has the file renamed in its folder. `InvalidArgument` for a bad
+/// name or index, `AlreadyExists` if the name is another file's.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_rename(
+    ws: *mut Workspace,
+    index: usize,
+    name: *const u8,
+    name_len: usize,
+) -> AuedStatus {
+    let Some(name) = in_str(name, name_len) else {
+        return invalid("the name is not UTF-8");
+    };
+    file_op(ws, |ws| match ws.rename(index, name) {
+        Ok(()) => AuedStatus::Ok,
+        Err(e) => status_of(&e),
     })
 }
 
@@ -1526,6 +1557,35 @@ mod tests {
             );
             aued_workspace_free(ws);
         }
+    }
+
+    #[test]
+    fn tabs_are_renamed() {
+        let dir = temp_dir("rename");
+        let a = dir.join("a.txt");
+        fs::write(&a, "AAA").unwrap();
+        fs::write(dir.join("taken.txt"), "T").unwrap();
+        let rename = |ws, index, name: &str| unsafe {
+            aued_tab_rename(ws, index, name.as_ptr(), name.len())
+        };
+        unsafe {
+            let ws = aued_workspace_new();
+            assert_eq!(take(aued_tab_name(ws, 0)), "");
+            assert_eq!(rename(ws, 0, "notas.txt"), AuedStatus::Ok);
+            assert_eq!(take(aued_tab_name(ws, 0)), "notas.txt");
+            assert_eq!(rename(ws, 0, "a/b"), AuedStatus::InvalidArgument);
+
+            assert_eq!(open(ws, &a), (AuedStatus::Ok, 1));
+            assert_eq!(rename(ws, 1, "taken.txt"), AuedStatus::AlreadyExists);
+            assert_eq!(rename(ws, 1, "b.txt"), AuedStatus::Ok);
+            assert_eq!(
+                take(aued_tab_path(ws, 1)),
+                dir.join("b.txt").display().to_string()
+            );
+            assert!(!a.exists());
+            aued_workspace_free(ws);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

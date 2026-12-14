@@ -47,7 +47,8 @@ enum AuedStatus {
   notUtf8,
   isFolder,
   invalidArgument,
-  other;
+  other,
+  alreadyExists;
 
   static AuedStatus fromCode(int code) =>
       code >= 0 && code < values.length ? values[code] : other;
@@ -305,6 +306,12 @@ class AuedLib {
         bool Function(Pointer<_Workspace>, int, int)
       >('aued_tab_move');
   late final _tabPath = _strAt('aued_tab_path');
+  late final _tabName = _strAt('aued_tab_name');
+  late final _tabRename = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Workspace>, Size, Pointer<Uint8>, Size),
+        int Function(Pointer<_Workspace>, int, Pointer<Uint8>, int)
+      >('aued_tab_rename');
   late final _tabIsDirty = _lib
       .lookupFunction<
         Bool Function(Pointer<_Workspace>, Size),
@@ -789,6 +796,18 @@ class Workspace {
   }
 
   bool tabIsDirty(int index) => _l._tabIsDirty(_ws, index);
+
+  /// The name given to an untitled tab, or null.
+  String? tabName(int index) {
+    final name = _l._take(_l._tabName(_ws, index));
+    return name.isEmpty ? null : name;
+  }
+
+  /// Renames a tab: an untitled one takes `name`; one with a file has
+  /// the file renamed in its folder. Throws [AuedFileException]
+  /// (invalidArgument for a bad name, alreadyExists for a name taken).
+  void renameTab(int index, String name) =>
+      _check(_l._withText(name, (p, n) => _l._tabRename(_ws, index, p, n)));
 
   // ------------------------------------------------------------ files
 
