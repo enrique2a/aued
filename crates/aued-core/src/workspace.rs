@@ -70,6 +70,23 @@ impl Workspace {
         Ok(self.add(buffer))
     }
 
+    /// Like [`Workspace::open`], for a file encrypted with `password` (see
+    /// [`Buffer::open_with_password`]); one already open just becomes the
+    /// active tab.
+    pub fn open_with_password(
+        &mut self,
+        path: impl AsRef<Path>,
+        password: &str,
+    ) -> io::Result<usize> {
+        let path = path.as_ref();
+        if let Some(index) = self.find(path) {
+            self.active = index;
+            return Ok(index);
+        }
+        let buffer = Buffer::open_with_password(path, password)?;
+        Ok(self.add(buffer))
+    }
+
     /// Uses the key file at `path` for encrypted files, made by the first
     /// save to a `.age` name if it isn't there yet. Without one, encrypted
     /// files can't be opened or made.
@@ -87,6 +104,21 @@ impl Workspace {
     /// [`Buffer::save_as_with`]). Returns whether the key was just made.
     pub fn save_active_as(&mut self, path: impl AsRef<Path>) -> io::Result<bool> {
         self.buffers[self.active].save_as_with(path, &mut self.keys)
+    }
+
+    /// Saves the active tab to `path` encrypted with `password` (see
+    /// [`Buffer::save_as_with_password`]).
+    pub fn save_active_with_password(
+        &mut self,
+        path: impl AsRef<Path>,
+        password: &str,
+    ) -> io::Result<()> {
+        self.buffers[self.active].save_as_with_password(path, password)
+    }
+
+    /// Whether the tab at `index` is saved encrypted with a password.
+    pub fn has_password(&self, index: usize) -> bool {
+        self.buffers.get(index).is_some_and(Buffer::has_password)
     }
 
     /// Whether the tab at `index` is saved encrypted.
@@ -703,6 +735,30 @@ mod tests {
         assert_eq!(other.active().text(), "secret");
         assert!(other.is_encrypted(index));
         assert!(!other.is_encrypted(99));
+        assert!(!other.has_password(index));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "encryption")]
+    #[test]
+    fn password_files_open_and_save_with_their_password() {
+        use crate::crypt::CryptError;
+        let path = temp_path("password.txt");
+        let mut ws = Workspace::new();
+        ws.active_mut().insert("secret");
+        ws.save_active_with_password(&path, "pw").unwrap();
+        assert!(ws.is_encrypted(0) && ws.has_password(0));
+
+        let mut other = Workspace::new();
+        let e = other.open(&path).unwrap_err();
+        assert_eq!(CryptError::of(&e), Some(CryptError::NeedsPassword));
+        let index = other.open_with_password(&path, "pw").unwrap();
+        assert_eq!(other.active().text(), "secret");
+        assert!(other.has_password(index));
+        assert!(!other.has_password(99));
+        // Already open: it just switches to it, without decrypting again.
+        other.new_tab();
+        assert_eq!(other.open_with_password(&path, "wrong").unwrap(), index);
+        fs::remove_file(&path).unwrap();
     }
 }

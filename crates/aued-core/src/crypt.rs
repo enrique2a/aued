@@ -7,6 +7,12 @@
 //! next to the settings; its public half (`age1pq1…`) is what a file is
 //! encrypted to. Whoever loses the key loses the files encrypted to it.
 //!
+//! A file can instead be encrypted with a password (age's scrypt mode):
+//! the password is stretched by scrypt, tuned to about a second of work,
+//! into a 256-bit key, and the text is again ChaCha20-Poly1305. With no
+//! public key involved there is nothing for a quantum computer to break
+//! but the password itself, so a long one matters more than anything.
+//!
 //! [`is_age`] is always here, so a build without the `encryption` feature
 //! can still tell an encrypted file from a damaged one.
 
@@ -33,6 +39,10 @@ pub fn key_path(settings: &Path) -> PathBuf {
 pub enum CryptError {
     /// The file was not encrypted to this key.
     WrongKey,
+    /// The file is encrypted with a password, and none was given.
+    NeedsPassword,
+    /// The password given does not open the file.
+    WrongPassword,
     /// The file is not a valid age file, or it was changed or cut.
     Damaged,
     /// The decrypted text is not UTF-8.
@@ -58,6 +68,8 @@ impl fmt::Display for CryptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::WrongKey => "the file was not encrypted to this key",
+            Self::NeedsPassword => "the file needs a password",
+            Self::WrongPassword => "wrong password",
             Self::Damaged => "the encrypted file is damaged",
             Self::NotUtf8 => "the decrypted text is not UTF-8",
             Self::BadRecipient => "not a post-quantum age public key",
@@ -138,6 +150,40 @@ impl Keys {
     }
 }
 
+/// A password to encrypt a file with, kept for later saves. Its memory is
+/// wiped when it is dropped.
+#[derive(Clone)]
+pub struct Password {
+    #[cfg(feature = "encryption")]
+    secret: age::secrecy::SecretString,
+}
+
+impl Password {
+    pub fn new(password: &str) -> Self {
+        #[cfg(not(feature = "encryption"))]
+        let _ = password;
+        Self {
+            #[cfg(feature = "encryption")]
+            secret: password.into(),
+        }
+    }
+}
+
+impl fmt::Debug for Password {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Password(…)")
+    }
+}
+
+/// How a buffer is saved encrypted.
+#[derive(Clone, Debug)]
+pub enum Encryption {
+    /// To these public keys (`age1pq1…`).
+    Keys(Vec<String>),
+    /// With this password.
+    Password(Password),
+}
+
 #[cfg(feature = "encryption")]
 pub use with_age::*;
 
@@ -149,9 +195,10 @@ mod with_age {
     use std::path::Path;
 
     use age::pq;
+    use age::scrypt;
     use age::secrecy::ExposeSecret;
 
-    use super::CryptError;
+    use super::{CryptError, Encryption, Password};
 
     /// A post-quantum age key: the secret that opens files, and the
     /// public key they are encrypted to.
@@ -227,6 +274,36 @@ mod with_age {
         let encryptor =
             age::Encryptor::with_recipients(keys.iter().map(|k| k as &dyn age::Recipient))
                 .map_err(io::Error::other)?;
+        write_encrypted(encryptor, text)
+    }
+
+    /// The scrypt work factor for new password files: in tests, a small
+    /// one so they run fast; otherwise age's own, about a second here.
+    fn work_factor() -> Option<u8> {
+        cfg!(test).then_some(10)
+    }
+
+    /// `text` encrypted with `password`.
+    pub fn encrypt_with_password(text: &str, password: &Password) -> io::Result<Vec<u8>> {
+        let mut recipient = scrypt::Recipient::new(password.secret.clone());
+        if let Some(log_n) = work_factor() {
+            recipient.set_work_factor(log_n);
+        }
+        let encryptor =
+            age::Encryptor::with_recipients(iter::once(&recipient as &dyn age::Recipient))
+                .map_err(io::Error::other)?;
+        write_encrypted(encryptor, text)
+    }
+
+    /// `text` encrypted the way `encryption` says.
+    pub fn encrypt_as(text: &str, encryption: &Encryption) -> io::Result<Vec<u8>> {
+        match encryption {
+            Encryption::Keys(recipients) => encrypt(text, recipients),
+            Encryption::Password(password) => encrypt_with_password(text, password),
+        }
+    }
+
+    fn write_encrypted(encryptor: age::Encryptor, text: &str) -> io::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(text.len() + 4096);
         let mut writer = encryptor.wrap_output(&mut out)?;
         writer.write_all(text.as_bytes())?;
@@ -234,16 +311,45 @@ mod with_age {
         Ok(out)
     }
 
+    /// Whether the age file `bytes` is encrypted with a password (rather
+    /// than to keys).
+    pub fn is_password_file(bytes: &[u8]) -> bool {
+        age::Decryptor::new(bytes).is_ok_and(|d| d.is_scrypt())
+    }
+
     /// The text in the age file `bytes`, opened with `key`.
     pub fn decrypt(bytes: &[u8], key: &Key) -> io::Result<String> {
         let decryptor = age::Decryptor::new(bytes).map_err(|_| CryptError::Damaged)?;
-        let mut reader = decryptor
+        if decryptor.is_scrypt() {
+            return Err(CryptError::NeedsPassword.into());
+        }
+        let reader = decryptor
             .decrypt(iter::once(&key.identity as &dyn age::Identity))
             .map_err(|e| match e {
                 age::DecryptError::NoMatchingKeys => CryptError::WrongKey,
                 _ => CryptError::Damaged,
             })?;
-        let mut plain = Vec::with_capacity(bytes.len());
+        read_text(reader, bytes.len())
+    }
+
+    /// The text in the age file `bytes`, opened with `password`.
+    pub fn decrypt_with_password(bytes: &[u8], password: &Password) -> io::Result<String> {
+        let decryptor = age::Decryptor::new(bytes).map_err(|_| CryptError::Damaged)?;
+        if !decryptor.is_scrypt() {
+            return Err(CryptError::WrongPassword.into());
+        }
+        let identity = scrypt::Identity::new(password.secret.clone());
+        let reader = decryptor
+            .decrypt(iter::once(&identity as &dyn age::Identity))
+            .map_err(|e| match e {
+                age::DecryptError::DecryptionFailed => CryptError::WrongPassword,
+                _ => CryptError::Damaged,
+            })?;
+        read_text(reader, bytes.len())
+    }
+
+    fn read_text(mut reader: impl Read, size: usize) -> io::Result<String> {
+        let mut plain = Vec::with_capacity(size);
         reader
             .read_to_end(&mut plain)
             .map_err(|_| CryptError::Damaged)?;
@@ -377,6 +483,47 @@ mod tests {
             Key::parse("# nothing\nAGE-SECRET-KEY-1ABC\n").err(),
             Some(CryptError::BadKey)
         );
+    }
+
+    #[test]
+    fn a_password_opens_what_it_encrypted() {
+        let password = Password::new("correct horse battery staple");
+        let text = "hola, 世界\n";
+        let bytes = encrypt_with_password(text, &password).unwrap();
+        assert!(is_age(&bytes));
+        assert!(is_password_file(&bytes));
+        assert!(!bytes.windows(4).any(|w| w == b"hola"), "no plain text");
+        assert_eq!(decrypt_with_password(&bytes, &password).unwrap(), text);
+        let same = encrypt_as(text, &Encryption::Password(password.clone())).unwrap();
+        assert_ne!(same, bytes, "a fresh salt and file key each time");
+        assert_eq!(decrypt_with_password(&same, &password).unwrap(), text);
+
+        let reason = |r: io::Result<String>| CryptError::of(&r.unwrap_err());
+        assert_eq!(
+            reason(decrypt_with_password(&bytes, &Password::new("wrong"))),
+            Some(CryptError::WrongPassword)
+        );
+        assert_eq!(
+            reason(decrypt(&bytes, &Key::generate())),
+            Some(CryptError::NeedsPassword)
+        );
+        let mut changed = bytes.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert_eq!(
+            reason(decrypt_with_password(&changed, &password)),
+            Some(CryptError::Damaged)
+        );
+
+        // A file encrypted to a key is not a password file.
+        let key = Key::generate();
+        let keyed = encrypt_as(text, &Encryption::Keys(vec![key.public()])).unwrap();
+        assert!(!is_password_file(&keyed));
+        assert!(!is_password_file(b"plain"));
+        assert_eq!(
+            reason(decrypt_with_password(&keyed, &password)),
+            Some(CryptError::WrongPassword)
+        );
+        assert_eq!(format!("{password:?}"), "Password(…)", "never printed");
     }
 
     #[test]

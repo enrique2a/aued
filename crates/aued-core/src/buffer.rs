@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use ropey::Rope;
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
-use crate::crypt::{self, Keys};
+use crate::crypt::{self, Encryption, Keys, Password};
 
 /// A recorded change, kept so it can be inverted for undo/redo.
 ///
@@ -83,9 +83,9 @@ pub struct Buffer {
     /// Whether the next single-char edit may merge into the top undo step.
     /// Closed by cursor movement, undo/redo, saving and larger edits.
     group_open: bool,
-    /// The public keys the file is saved encrypted to; `None` for a plain
-    /// file. Once encrypted, a buffer is always saved encrypted.
-    encrypt_to: Option<Vec<String>>,
+    /// How the file is saved encrypted; `None` for a plain file. Once
+    /// encrypted, a buffer is always saved encrypted.
+    encryption: Option<Encryption>,
 }
 
 impl Buffer {
@@ -100,7 +100,7 @@ impl Buffer {
             redo_stack: Vec::new(),
             saved_at: Some(0),
             group_open: false,
-            encrypt_to: None,
+            encryption: None,
         }
     }
 
@@ -114,14 +114,37 @@ impl Buffer {
     /// Reads a UTF-8 file, or an age file decrypted with `keys`, into a
     /// new buffer. A decrypted file is saved encrypted again, to the same
     /// key. Text that isn't UTF-8 fails with `InvalidData`; problems with
-    /// the encryption carry a [`crypt::CryptError`].
+    /// the encryption carry a [`crypt::CryptError`]. A file encrypted
+    /// with a password fails with [`crypt::CryptError::NeedsPassword`]:
+    /// ask for it and use [`Buffer::open_with_password`].
     pub fn open_with(path: impl AsRef<Path>, keys: &mut Keys) -> io::Result<Self> {
-        let path = path.as_ref();
+        Self::read(path.as_ref(), |bytes| {
+            let (text, public) = decrypt_file(bytes, keys)?;
+            Ok((text, Encryption::Keys(vec![public])))
+        })
+    }
+
+    /// Like [`Buffer::open_with`], for a file encrypted with `password`,
+    /// which later saves use again. A wrong one fails with
+    /// [`crypt::CryptError::WrongPassword`]. A plain file opens as usual.
+    pub fn open_with_password(path: impl AsRef<Path>, password: &str) -> io::Result<Self> {
+        let password = Password::new(password);
+        Self::read(path.as_ref(), |bytes| {
+            let text = decrypt_password_file(bytes, &password)?;
+            Ok((text, Encryption::Password(password.clone())))
+        })
+    }
+
+    /// Reads `path`; an age file is opened with `decrypt`.
+    fn read(
+        path: &Path,
+        decrypt: impl FnOnce(&[u8]) -> io::Result<(String, Encryption)>,
+    ) -> io::Result<Self> {
         let bytes = fs::read(path)?;
         let mut buffer = Self::new();
         let text = if crypt::is_age(&bytes) {
-            let (text, public) = decrypt_file(&bytes, keys)?;
-            buffer.encrypt_to = Some(vec![public]);
+            let (text, encryption) = decrypt(&bytes)?;
+            buffer.encryption = Some(encryption);
             text
         } else {
             String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
@@ -133,7 +156,12 @@ impl Buffer {
 
     /// Whether the buffer is saved encrypted.
     pub fn is_encrypted(&self) -> bool {
-        self.encrypt_to.is_some()
+        self.encryption.is_some()
+    }
+
+    /// Whether the buffer is saved encrypted with a password.
+    pub fn has_password(&self) -> bool {
+        matches!(self.encryption, Some(Encryption::Password(_)))
     }
 
     /// Creates a new, empty, unsaved buffer already associated with `path`,
@@ -172,12 +200,30 @@ impl Buffer {
             return Ok(false);
         }
         let (public, created) = own_public_key(keys)?;
-        self.encrypt_to = Some(vec![public]);
-        if let Err(e) = self.save_as(path) {
-            self.encrypt_to = None;
-            return Err(e);
-        }
+        self.save_encrypted_as(path, Encryption::Keys(vec![public]))?;
         Ok(created)
+    }
+
+    /// Saves the buffer to `path` encrypted with `password`, whatever the
+    /// name, and keeps doing so on later saves (a buffer encrypted to a
+    /// key switches to the password). If saving fails, nothing changes.
+    pub fn save_as_with_password(
+        &mut self,
+        path: impl AsRef<Path>,
+        password: &str,
+    ) -> io::Result<()> {
+        self.save_encrypted_as(path.as_ref(), Encryption::Password(Password::new(password)))
+    }
+
+    /// Saves to `path` encrypted as `encryption`, which the buffer keeps
+    /// only if the save works.
+    fn save_encrypted_as(&mut self, path: &Path, encryption: Encryption) -> io::Result<()> {
+        let before = self.encryption.replace(encryption);
+        let saved = self.save_as(path);
+        if saved.is_err() {
+            self.encryption = before;
+        }
+        saved
     }
 
     /// Writes the buffer to `path` and adopts it as the buffer's path. An
@@ -185,10 +231,10 @@ impl Buffer {
     /// then moved over it, so a failure never leaves half a file.
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         let path = path.as_ref();
-        match &self.encrypt_to {
+        match &self.encryption {
             None => fs::write(path, self.rope.to_string())?,
-            Some(recipients) => {
-                let bytes = encrypt_text(&self.rope.to_string(), recipients)?;
+            Some(encryption) => {
+                let bytes = encrypt_text(&self.rope.to_string(), encryption)?;
                 write_replacing(path, &bytes)?;
             }
         }
@@ -930,6 +976,10 @@ impl Default for Buffer {
 /// The text in an age file, and the public key of the key that opened it.
 #[cfg(feature = "encryption")]
 fn decrypt_file(bytes: &[u8], keys: &mut Keys) -> io::Result<(String, String)> {
+    // Before the key: a password file needs no key file to exist.
+    if crypt::is_password_file(bytes) {
+        return Err(crypt::CryptError::NeedsPassword.into());
+    }
     let key = keys.key()?;
     Ok((crypt::decrypt(bytes, key)?, key.public()))
 }
@@ -940,12 +990,22 @@ fn decrypt_file(_bytes: &[u8], _keys: &mut Keys) -> io::Result<(String, String)>
 }
 
 #[cfg(feature = "encryption")]
-fn encrypt_text(text: &str, recipients: &[String]) -> io::Result<Vec<u8>> {
-    crypt::encrypt(text, recipients)
+fn decrypt_password_file(bytes: &[u8], password: &Password) -> io::Result<String> {
+    crypt::decrypt_with_password(bytes, password)
 }
 
 #[cfg(not(feature = "encryption"))]
-fn encrypt_text(_text: &str, _recipients: &[String]) -> io::Result<Vec<u8>> {
+fn decrypt_password_file(_bytes: &[u8], _password: &Password) -> io::Result<String> {
+    Err(crypt::CryptError::Unsupported.into())
+}
+
+#[cfg(feature = "encryption")]
+fn encrypt_text(text: &str, encryption: &Encryption) -> io::Result<Vec<u8>> {
+    crypt::encrypt_as(text, encryption)
+}
+
+#[cfg(not(feature = "encryption"))]
+fn encrypt_text(_text: &str, _encryption: &Encryption) -> io::Result<Vec<u8>> {
     Err(crypt::CryptError::Unsupported.into())
 }
 
@@ -2023,6 +2083,95 @@ mod tests {
                 .unwrap();
             assert_eq!(e.kind(), io::ErrorKind::InvalidData);
             assert_eq!(reason(e), None);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn a_password_file_opens_and_saves_with_its_password() {
+            let dir = folder("enc_password");
+            let mut buffer = Buffer::new();
+            buffer.insert("clave 密码");
+            let path = dir.join("notes.txt");
+            buffer
+                .save_as_with_password(&path, "correct horse")
+                .unwrap();
+            assert!(buffer.is_encrypted());
+            assert!(buffer.has_password());
+            assert!(!buffer.is_dirty());
+            let bytes = fs::read(&path).unwrap();
+            assert!(crypt::is_age(&bytes), "encrypted whatever the name");
+            assert!(crypt::is_password_file(&bytes));
+            assert!(!String::from_utf8_lossy(&bytes).contains("clave"));
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no key file");
+
+            // Without the password it says so, even with no key at all.
+            let mut keys = Keys::new(None);
+            assert_eq!(
+                reason(Buffer::open_with(&path, &mut keys).err().unwrap()),
+                Some(CryptError::NeedsPassword)
+            );
+            assert_eq!(
+                reason(Buffer::open_with_password(&path, "wrong").err().unwrap()),
+                Some(CryptError::WrongPassword)
+            );
+
+            let mut opened = Buffer::open_with_password(&path, "correct horse").unwrap();
+            assert_eq!(opened.text(), "clave 密码");
+            assert!(opened.has_password());
+            assert!(!opened.is_dirty());
+
+            // Ctrl+S, and Save as to an .age name, keep the password.
+            opened.move_document_end();
+            opened.insert("!");
+            opened.save().unwrap();
+            let other = dir.join("other.age");
+            assert!(!opened.save_as_with(&other, &mut keys).unwrap());
+            for file in [&path, &other] {
+                let again = Buffer::open_with_password(file, "correct horse").unwrap();
+                assert_eq!(again.text(), "clave 密码!");
+            }
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn keys_and_passwords_switch_only_when_asked() {
+            let dir = folder("enc_switch");
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            let mut buffer = Buffer::new();
+            buffer.insert("x");
+            let path = dir.join("a.age");
+            buffer.save_as_with(&path, &mut keys).unwrap();
+            assert!(!buffer.has_password());
+
+            // A key file is not opened by a password.
+            assert_eq!(
+                reason(Buffer::open_with_password(&path, "pw").err().unwrap()),
+                Some(CryptError::WrongPassword)
+            );
+            // A plain file opens as usual with or without one.
+            fs::write(dir.join("plain.txt"), "p").unwrap();
+            let plain = Buffer::open_with_password(dir.join("plain.txt"), "pw").unwrap();
+            assert_eq!(plain.text(), "p");
+            assert!(!plain.is_encrypted());
+
+            // From the key to a password, on request.
+            buffer.save_as_with_password(&path, "pw").unwrap();
+            assert!(buffer.has_password());
+            let opened = Buffer::open_with_password(&path, "pw").unwrap();
+            assert_eq!(opened.text(), "x");
+
+            // An .age name doesn't switch it back to the key.
+            buffer.save_as_with(&path, &mut keys).unwrap();
+            let e = Buffer::open_with(&path, &mut keys).err().unwrap();
+            assert_eq!(reason(e), Some(CryptError::NeedsPassword));
+
+            // A failed save keeps the encryption it had.
+            let nowhere = dir.join("missing").join("b.age");
+            let e = buffer.save_as_with_password(&nowhere, "other").unwrap_err();
+            assert_eq!(e.kind(), io::ErrorKind::NotFound);
+            assert!(buffer.has_password());
+            buffer.save().unwrap();
+            assert_eq!(Buffer::open_with_password(&path, "pw").unwrap().text(), "x");
             fs::remove_dir_all(&dir).unwrap();
         }
 

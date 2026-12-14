@@ -171,7 +171,10 @@ fn error_text(e: &io::Error, keys: &Keys) -> String {
             Some(path) => tf("crypt-no-key", &[("path", &path.display().to_string())]),
             None => t("crypt-no-key-place"),
         },
-        Some(CryptError::WrongKey) => t("crypt-wrong-key"),
+        // No password prompt yet: a password file is not for this key.
+        Some(CryptError::WrongKey | CryptError::NeedsPassword | CryptError::WrongPassword) => {
+            t("crypt-wrong-key")
+        }
         Some(CryptError::BadKey) => match keys.path() {
             Some(path) => tf("crypt-bad-key", &[("path", &path.display().to_string())]),
             None => t("crypt-damaged"),

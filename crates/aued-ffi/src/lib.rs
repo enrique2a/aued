@@ -160,7 +160,11 @@ fn status_of(error: &io::Error) -> AuedStatus {
     if let Some(reason) = CryptError::of(error) {
         return match reason {
             CryptError::NoKey => AuedStatus::NoKey,
-            CryptError::WrongKey => AuedStatus::WrongKey,
+            // No password support here yet: a password file is, as far
+            // as this API can say, not encrypted to the key.
+            CryptError::WrongKey | CryptError::NeedsPassword | CryptError::WrongPassword => {
+                AuedStatus::WrongKey
+            }
             CryptError::Damaged => AuedStatus::Damaged,
             CryptError::NotUtf8 => AuedStatus::DecryptedNotUtf8,
             CryptError::Unsupported => AuedStatus::NoEncryption,
