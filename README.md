@@ -96,6 +96,22 @@ because some terminals, such as xfce4-terminal and GNOME Terminal, ignore
 OSC 52. If none is installed, install `wl-clipboard` or `xclip`. macOS uses
 `pbcopy`.
 
+## Encrypted files (in progress)
+
+`aued-core` can encrypt and decrypt text in the age format
+(age-encryption.org/v1) with the post-quantum hybrid key type:
+ML-KEM-768 + X25519 to wrap the file key and ChaCha20-Poly1305 for the
+text, so files open with `age` 1.3 or later and keys from
+`age-keygen -pq` work. The key will live in `key.txt` next to the
+settings file; whoever loses it loses the files encrypted to it. Opening
+and saving `.age` files in the console and the app comes next.
+
+This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
+`encryption` Cargo feature, on by default. It brings about 130 crates,
+all under permissive licenses (mostly MIT / Apache-2.0, plus BSD-3-Clause,
+Unicode-3.0 and Unlicense). To build without it:
+`cargo build -p aued-core --no-default-features`.
+
 ## Testing
 
 ```sh
