@@ -145,7 +145,7 @@ help-text-app =
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
     Ctrl+Y          Rehacer
     Ctrl+G          Ir a la línea
-    Ctrl+= / Ctrl+-  Agrandar / achicar el texto (Ctrl+0: vuelve al 100%; también Ctrl+rueda)
+    Ctrl++ / Ctrl+-  Agrandar / achicar el texto (también Ctrl+=; Ctrl+0: vuelve al 100%; también Ctrl+rueda)
     Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
     Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza y avanza, Ctrl+A reemplaza todo)
     Flechas         Mover el cursor (↑/↓ mantienen la columna)

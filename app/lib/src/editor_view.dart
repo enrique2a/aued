@@ -1944,12 +1944,19 @@ class EditorViewState extends State<EditorView>
         _showHelp();
       case LogicalKeyboardKey.keyQ:
         _quit();
+      // The character typed first, where the platform tells it with Ctrl.
+      case _ when event.character == '=' || event.character == '+':
+        _zoomBy(1);
       case LogicalKeyboardKey.equal ||
           LogicalKeyboardKey.add ||
           LogicalKeyboardKey.numpadAdd:
         _zoomBy(1);
       case LogicalKeyboardKey.minus || LogicalKeyboardKey.numpadSubtract:
         _zoomBy(-1);
+      // Shift+0 is "=" on Spanish and other keyboards; on others it is
+      // ")" and Ctrl+Shift+0 means nothing else.
+      case LogicalKeyboardKey.digit0 when keys.isShiftPressed:
+        _zoomBy(1);
       case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
         _zoomBy(0);
       default:
@@ -2882,7 +2889,8 @@ class EditorViewState extends State<EditorView>
         item(
           'menu-zoom-in',
           _zoom < zoomSteps.last ? () => _zoomBy(1) : null,
-          keys: ctrl(LogicalKeyboardKey.equal, control: true),
+          // Ctrl++ is in reach on most keyboards; Ctrl+= works too.
+          keys: ctrl(LogicalKeyboardKey.add, control: true),
         ),
         item(
           'menu-zoom-out',

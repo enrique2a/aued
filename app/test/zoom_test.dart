@@ -46,34 +46,60 @@ void main() {
   String status() =>
       (find.byKey(const Key('status')).evaluate().single.widget as Text).data!;
 
-  testWidgets('Ctrl+=, Ctrl+- and Ctrl+0 step the text size, saved', (
-    tester,
-  ) async {
-    final s = await show(tester);
-    expect(s.zoom, 100);
-    expect(s.textStyle.fontSize, 15);
+  testWidgets(
+    'Ctrl+=, Ctrl++, Ctrl+Shift+0, Ctrl+- and Ctrl+0 step the text size, saved',
+    (tester) async {
+      final s = await show(tester);
+      expect(s.zoom, 100);
+      expect(s.textStyle.fontSize, 15);
 
-    await ctrl(tester, LogicalKeyboardKey.equal);
-    expect(s.zoom, 110);
-    expect(s.textStyle.fontSize, closeTo(16.5, 0.01));
-    expect(status(), 'Zoom 110%');
-    expect(saved['zoom'], '110');
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      expect(s.zoom, 110);
+      expect(s.textStyle.fontSize, closeTo(16.5, 0.01));
+      expect(status(), 'Zoom 110%');
+      expect(saved['zoom'], '110');
 
-    await ctrl(tester, LogicalKeyboardKey.numpadAdd);
-    expect(s.zoom, 125);
-    await ctrl(tester, LogicalKeyboardKey.minus);
-    await ctrl(tester, LogicalKeyboardKey.numpadSubtract);
-    await ctrl(tester, LogicalKeyboardKey.minus);
-    expect(s.zoom, 90);
-    await ctrl(tester, LogicalKeyboardKey.digit0);
-    expect(s.zoom, 100);
-    expect(saved['zoom'], '100');
+      await ctrl(tester, LogicalKeyboardKey.numpadAdd);
+      expect(s.zoom, 125);
+      await ctrl(tester, LogicalKeyboardKey.minus);
+      await ctrl(tester, LogicalKeyboardKey.numpadSubtract);
+      await ctrl(tester, LogicalKeyboardKey.minus);
+      expect(s.zoom, 90);
+      await ctrl(tester, LogicalKeyboardKey.digit0);
+      expect(s.zoom, 100);
+      expect(saved['zoom'], '100');
 
-    // The keys go on reaching the text.
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pump();
-    expect(ws.text, 'uno\ndos\n');
-  });
+      // "=" as Shift+0, as on a Spanish keyboard: in, not back to 100%.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.digit0);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(s.zoom, 110);
+      // The "+" key of a Spanish keyboard, which types "+" itself.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(
+        LogicalKeyboardKey.add,
+        physicalKey: PhysicalKeyboardKey.bracketRight,
+        character: '+',
+      );
+      await tester.sendKeyUpEvent(
+        LogicalKeyboardKey.add,
+        physicalKey: PhysicalKeyboardKey.bracketRight,
+      );
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(s.zoom, 125);
+      await ctrl(tester, LogicalKeyboardKey.digit0);
+      expect(s.zoom, 100);
+
+      // The keys go on reaching the text.
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(ws.text, 'uno\ndos\n');
+    },
+  );
 
   testWidgets('zoom stops at 50% and 300%', (tester) async {
     saved['zoom'] = '300';
@@ -123,7 +149,7 @@ void main() {
     expect(s.zoom, 110);
     await openMenu(tester, 'menu-group-view');
     expect(find.text('Reset zoom (110%)'), findsOneWidget);
-    expect(find.text('Ctrl+='), findsOneWidget, reason: 'its keys');
+    expect(find.text('Ctrl++'), findsOneWidget, reason: 'its keys');
     await tester.tap(find.byKey(const Key('menu-zoom-reset')));
     await tester.pumpAndSettle();
     expect(s.zoom, 100);

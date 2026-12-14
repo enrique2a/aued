@@ -144,7 +144,7 @@ help-text-app =
     Ctrl+Z          Undo (a word at a time when typing)
     Ctrl+Y          Redo
     Ctrl+G          Go to line
-    Ctrl+= / Ctrl+-  Zoom the text in / out (Ctrl+0: back to 100%; also Ctrl+wheel)
+    Ctrl++ / Ctrl+-  Zoom the text in / out (also Ctrl+=; Ctrl+0: back to 100%; also Ctrl+wheel)
     Ctrl+F          Find (highlights matches, ignores case and accents)
     Ctrl+R          Find and replace (Tab switches field, Enter replaces and goes on, Ctrl+A replaces all)
     Arrows          Move the cursor (↑/↓ keep the column)

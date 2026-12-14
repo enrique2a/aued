@@ -144,7 +144,7 @@ help-text-app =
     Ctrl+Z          撤销（输入时一次撤销一个词）
     Ctrl+Y          重做
     Ctrl+G          跳转到行
-    Ctrl+= / Ctrl+-  放大 / 缩小文字（Ctrl+0：恢复 100%；也可 Ctrl+滚轮）
+    Ctrl++ / Ctrl+-  放大 / 缩小文字（也可 Ctrl+=；Ctrl+0：恢复 100%；也可 Ctrl+滚轮）
     Ctrl+F          查找（高亮匹配项，忽略大小写和重音）
     Ctrl+R          查找和替换（Tab 切换输入框，Enter 替换并继续，Ctrl+A 全部替换）
     方向键          移动光标（↑/↓ 保持列位置）

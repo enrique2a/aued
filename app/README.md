@@ -80,7 +80,8 @@ Work in progress. What works:
   showing while scrolling on touch screens; drag its thumb, or press the
   track to move a screen). How far it scrolls comes from the widest line
   in view, so a big file stays fast. Saved as `word_wrap`.
-- Zoom: Ctrl+= (or Ctrl++) and Ctrl+- make the text and line numbers
+- Zoom: Ctrl++ (or Ctrl+=, or Ctrl+Shift+0 where Shift+0 types "=", as on
+  Spanish keyboards) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes
   back to 100%, Ctrl+wheel and a two-finger pinch (on touch screens,
   snapping to the nearest step) zoom too, and the View menu has Zoom in,
