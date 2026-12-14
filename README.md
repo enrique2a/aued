@@ -21,7 +21,8 @@ graphical mode (including on Windows through RDP from a phone).
   library `libaued_ffi`; static for iOS). See the notes at the top of its
   `src/lib.rs` for the rules on handles, text, positions and errors.
 - `app/` — Flutter GUI, calling aued-ffi through `dart:ffi` (in progress;
-  see `app/README.md` to run and test it).
+  see `app/README.md` to run, test and build it for Linux, Windows and
+  Android).
 - `i18n/` — translation files (English default, Spanish, Simplified Chinese).
 
 ## Building

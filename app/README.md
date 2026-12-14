@@ -210,6 +210,21 @@ flutter run -d <device id>           # r reloads, R restarts, q quits
 flutter build apk --release          # build/app/outputs/flutter-apk/app-release.apk
 ```
 
+The release APK holds the library for all three ABIs (arm64, 32-bit arm,
+x86_64). For smaller files, one per ABI (most phones want
+`app-arm64-v8a-release.apk`):
+
+```sh
+flutter build apk --release --split-per-abi
+```
+
+To put a built APK on a phone, use `flutter install -d <device id>`, or
+`adb install build/app/outputs/flutter-apk/app-release.apk`, or copy the
+file to the phone and open it there (Android asks to allow installs from
+that app). The release build is still signed with the debug key
+(`android/app/build.gradle.kts`): fine for your own devices, but Google
+Play needs your own key.
+
 The Gradle build runs `cargo ndk` itself for each ABI (only the device's
 one with `flutter run`) and packs `libaued_ffi.so` into the APK. Hot
 reload only applies Dart changes: after a change in Rust, the
