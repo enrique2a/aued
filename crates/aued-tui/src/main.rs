@@ -14,8 +14,8 @@ use aued_core::Buffer;
 use background::Background;
 use browser::{Action, Browser, Mode};
 use crossterm::event::{
-    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-    Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+    MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::execute;
 use ratatui::layout::{Constraint, Layout};
@@ -84,7 +84,7 @@ fn main() -> io::Result<()> {
     let mut terminal = ratatui::try_init()?;
     execute!(io::stdout(), EnableBracketedPaste)?;
     if mouse {
-        execute!(io::stdout(), EnableMouseCapture)?;
+        enable_mouse()?;
     }
     let look = line_look(
         settings_path.as_deref().map(Settings::load).as_ref(),
@@ -99,12 +99,39 @@ fn main() -> io::Result<()> {
         look,
     );
     if mouse {
-        let _ = execute!(io::stdout(), DisableMouseCapture);
+        let _ = disable_mouse();
     }
     let _ = execute!(io::stdout(), DisableBracketedPaste);
+    // Whatever the terminal sent that wasn't read, such as mouse reports
+    // still on their way, is dropped here rather than left to the shell.
+    while event::poll(std::time::Duration::from_millis(50)).unwrap_or(false) {
+        if event::read().is_err() {
+            break;
+        }
+    }
     ratatui::try_restore()?;
     result
 }
+
+/// Turns on mouse reports for clicks, drags and the wheel (modes 1000 and
+/// 1002, in SGR form, 1006), but not plain movement (1003), which would
+/// send a report for every cell the pointer crosses.
+fn enable_mouse() -> io::Result<()> {
+    use std::io::Write;
+    let mut out = io::stdout();
+    out.write_all(MOUSE_ON.as_bytes())?;
+    out.flush()
+}
+
+fn disable_mouse() -> io::Result<()> {
+    use std::io::Write;
+    let mut out = io::stdout();
+    out.write_all(MOUSE_OFF.as_bytes())?;
+    out.flush()
+}
+
+const MOUSE_ON: &str = "\x1b[?1000h\x1b[?1002h\x1b[?1006h";
+const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
 
 /// The last part of `path` (its file or folder name), for status
 /// messages: a full path would push the message off a narrow screen.
@@ -790,238 +817,249 @@ fn run(
     // rows; any other action forgets it.
     let mut goal_col: Option<usize> = None;
 
+    // Whether the last event was the mouse's, which leaves the text as it
+    // was: while more wait, they are taken before drawing again, so a
+    // slow screen doesn't fall behind a wheel or a drag.
+    let mut mouse_only = false;
     loop {
-        terminal.draw(|frame| {
-            let area = frame.area();
-            let chunks = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(area);
-            let text_area = chunks[0];
-            let status_area = chunks[1];
+        let skip_draw = mouse_only && event::poll(std::time::Duration::ZERO)?;
+        if !skip_draw {
+            terminal.draw(|frame| {
+                let area = frame.area();
+                let chunks =
+                    Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).split(area);
+                let text_area = chunks[0];
+                let status_area = chunks[1];
 
-            if help_visible {
-                // The language line stays on top; the text below scrolls.
-                let language = tf("help-language", &[("name", tr::lang().native_name())]);
-                let width = text_area.width as usize;
-                let rows = help_rows(&t("help-text"), width);
-                let header = wrap_hanging(&language, width, 0);
-                let visible = (text_area.height as usize)
-                    .saturating_sub(header.len() + 1)
-                    .max(1);
-                help_page = visible;
-                help_scroll = help_scroll.min(max_help_scroll(rows.len(), visible));
-                let bold = Style::new().add_modifier(Modifier::BOLD);
-                let mut lines: Vec<Line> =
-                    header.into_iter().map(|r| Line::styled(r, bold)).collect();
-                lines.push(Line::raw(""));
-                lines.extend(
-                    rows.iter()
-                        .skip(help_scroll)
-                        .take(visible)
-                        .map(|r| Line::raw(r.clone())),
-                );
-                frame.render_widget(Paragraph::new(lines), text_area);
-                let hint = if !status.is_empty() {
-                    status.clone()
-                } else if rows.len() > visible {
-                    // Position first, so a narrow screen doesn't cut it off.
-                    let last = (help_scroll + visible).min(rows.len());
-                    format!(
-                        "{}–{last}/{}  {}",
-                        help_scroll + 1,
-                        rows.len(),
+                if help_visible {
+                    // The language line stays on top; the text below scrolls.
+                    let language = tf("help-language", &[("name", tr::lang().native_name())]);
+                    let width = text_area.width as usize;
+                    let rows = help_rows(&t("help-text"), width);
+                    let header = wrap_hanging(&language, width, 0);
+                    let visible = (text_area.height as usize)
+                        .saturating_sub(header.len() + 1)
+                        .max(1);
+                    help_page = visible;
+                    help_scroll = help_scroll.min(max_help_scroll(rows.len(), visible));
+                    let bold = Style::new().add_modifier(Modifier::BOLD);
+                    let mut lines: Vec<Line> =
+                        header.into_iter().map(|r| Line::styled(r, bold)).collect();
+                    lines.push(Line::raw(""));
+                    lines.extend(
+                        rows.iter()
+                            .skip(help_scroll)
+                            .take(visible)
+                            .map(|r| Line::raw(r.clone())),
+                    );
+                    frame.render_widget(Paragraph::new(lines), text_area);
+                    let hint = if !status.is_empty() {
+                        status.clone()
+                    } else if rows.len() > visible {
+                        // Position first, so a narrow screen doesn't cut it off.
+                        let last = (help_scroll + visible).min(rows.len());
+                        format!(
+                            "{}–{last}/{}  {}",
+                            help_scroll + 1,
+                            rows.len(),
+                            t("help-close-hint")
+                        )
+                    } else {
                         t("help-close-hint")
-                    )
-                } else {
-                    t("help-close-hint")
-                };
-                frame.render_widget(Paragraph::new(hint), status_area);
-                return;
-            }
-
-            if let Some(b) = browser.as_mut() {
-                let cursor = b.render(frame, text_area);
-                let hint = if status.is_empty() {
-                    b.hint()
-                } else {
-                    status.clone()
-                };
-                frame.render_widget(Paragraph::new(hint), status_area);
-                frame.set_cursor_position(cursor);
-                return;
-            }
-
-            let gutter_width = buffer.len_lines().to_string().len().max(1);
-            let content_width = (text_area.width as usize)
-                .saturating_sub(gutter_width + 1)
-                .max(1);
-
-            let (line_start_row, visual_rows) = build_visual_rows(buffer, content_width);
-
-            let (cursor_visual_row, col_in_row) =
-                cursor_cell(buffer, &line_start_row, &visual_rows);
-
-            let height = text_area.height as usize;
-            if height > 0 && follow_cursor {
-                if cursor_visual_row < scroll as usize {
-                    scroll = cursor_visual_row as u16;
-                } else if cursor_visual_row >= scroll as usize + height {
-                    scroll = (cursor_visual_row + 1 - height) as u16;
+                    };
+                    frame.render_widget(Paragraph::new(hint), status_area);
+                    return;
                 }
-            }
-            // The wheel may have asked for more than there is: stop when the
-            // last row reaches the bottom of the screen.
-            scroll = scroll.min(visual_rows.len().saturating_sub(height) as u16);
 
-            view = TextView {
-                area: text_area,
-                gutter_width,
-                rows: visual_rows
+                if let Some(b) = browser.as_mut() {
+                    let cursor = b.render(frame, text_area);
+                    let hint = if status.is_empty() {
+                        b.hint()
+                    } else {
+                        status.clone()
+                    };
+                    frame.render_widget(Paragraph::new(hint), status_area);
+                    frame.set_cursor_position(cursor);
+                    return;
+                }
+
+                let gutter_width = buffer.len_lines().to_string().len().max(1);
+                let content_width = (text_area.width as usize)
+                    .saturating_sub(gutter_width + 1)
+                    .max(1);
+
+                let (line_start_row, visual_rows) = build_visual_rows(buffer, content_width);
+
+                let (cursor_visual_row, col_in_row) =
+                    cursor_cell(buffer, &line_start_row, &visual_rows);
+
+                let height = text_area.height as usize;
+                if height > 0 && follow_cursor {
+                    if cursor_visual_row < scroll as usize {
+                        scroll = cursor_visual_row as u16;
+                    } else if cursor_visual_row >= scroll as usize + height {
+                        scroll = (cursor_visual_row + 1 - height) as u16;
+                    }
+                }
+                // The wheel may have asked for more than there is: stop when the
+                // last row reaches the bottom of the screen.
+                scroll = scroll.min(visual_rows.len().saturating_sub(height) as u16);
+
+                view = TextView {
+                    area: text_area,
+                    gutter_width,
+                    rows: visual_rows
+                        .iter()
+                        .enumerate()
+                        .map(|(i, r)| RowSpan {
+                            start: r.abs_start,
+                            widths: r.text.chars().map(char_width).collect(),
+                            last_of_line: visual_rows
+                                .get(i + 1)
+                                .is_none_or(|next| next.label.is_some()),
+                        })
+                        .collect(),
+                };
+
+                let selection = buffer.selection_range();
+                let highlight = |abs: usize| -> Option<Style> {
+                    if let Some(s) = &search {
+                        if !s.matches.is_empty() {
+                            let (cs, ce) = s.matches[s.current];
+                            if abs >= cs && abs < ce {
+                                return Some(Style::new().add_modifier(Modifier::REVERSED));
+                            }
+                            if s.matches.iter().any(|&(ms, me)| abs >= ms && abs < me) {
+                                return Some(Style::new().add_modifier(Modifier::UNDERLINED));
+                            }
+                        }
+                        None
+                    } else {
+                        let (sel_start, sel_end) = selection?;
+                        (abs >= sel_start && abs < sel_end)
+                            .then(|| Style::new().add_modifier(Modifier::REVERSED))
+                    }
+                };
+                // The rows of the cursor's line.
+                let (cursor_line, _) = buffer.cursor_line_col();
+                let current = line_start_row[cursor_line]
+                    ..line_start_row
+                        .get(cursor_line + 1)
+                        .copied()
+                        .unwrap_or(visual_rows.len());
+                let lines: Vec<Line> = visual_rows
                     .iter()
                     .enumerate()
-                    .map(|(i, r)| RowSpan {
-                        start: r.abs_start,
-                        widths: r.text.chars().map(char_width).collect(),
-                        last_of_line: visual_rows
-                            .get(i + 1)
-                            .is_none_or(|next| next.label.is_some()),
+                    .skip(scroll as usize)
+                    .take(height)
+                    .map(|(i, row)| {
+                        render_row(
+                            row,
+                            gutter_width,
+                            &highlight,
+                            look,
+                            current.contains(&i),
+                            content_width,
+                        )
                     })
-                    .collect(),
-            };
+                    .collect();
+                frame.render_widget(Paragraph::new(lines), text_area);
 
-            let selection = buffer.selection_range();
-            let highlight = |abs: usize| -> Option<Style> {
-                if let Some(s) = &search {
-                    if !s.matches.is_empty() {
-                        let (cs, ce) = s.matches[s.current];
-                        if abs >= cs && abs < ce {
-                            return Some(Style::new().add_modifier(Modifier::REVERSED));
-                        }
-                        if s.matches.iter().any(|&(ms, me)| abs >= ms && abs < me) {
-                            return Some(Style::new().add_modifier(Modifier::UNDERLINED));
-                        }
-                    }
-                    None
+                let dirty_marker = if buffer.is_dirty() { "*" } else { "" };
+                let readonly_tag = if read_only {
+                    format!(" {}", t("status-read-only-tag"))
                 } else {
-                    let (sel_start, sel_end) = selection?;
-                    (abs >= sel_start && abs < sel_end)
-                        .then(|| Style::new().add_modifier(Modifier::REVERSED))
-                }
-            };
-            // The rows of the cursor's line.
-            let (cursor_line, _) = buffer.cursor_line_col();
-            let current = line_start_row[cursor_line]
-                ..line_start_row
-                    .get(cursor_line + 1)
-                    .copied()
-                    .unwrap_or(visual_rows.len());
-            let lines: Vec<Line> = visual_rows
-                .iter()
-                .enumerate()
-                .skip(scroll as usize)
-                .take(height)
-                .map(|(i, row)| {
-                    render_row(
-                        row,
-                        gutter_width,
-                        &highlight,
-                        look,
-                        current.contains(&i),
-                        content_width,
-                    )
-                })
-                .collect();
-            frame.render_widget(Paragraph::new(lines), text_area);
-
-            let dirty_marker = if buffer.is_dirty() { "*" } else { "" };
-            let readonly_tag = if read_only {
-                format!(" {}", t("status-read-only-tag"))
-            } else {
-                String::new()
-            };
-            // The read-only hint wins over other status lines, so a blocked
-            // key always explains itself.
-            let read_only_hint = t("read-only-hint");
-            let help_hint = t("status-help-hint");
-            let status_line = if confirm_quit {
-                t("confirm-quit")
-            } else if confirm_discard {
-                t("confirm-discard")
-            } else if let Some(path) = &confirm_overwrite {
-                tf("confirm-overwrite", &[("file", &short_name(path))])
-            } else if let Some(input) = &goto_input {
-                format!("{} {input}", t("goto-prompt"))
-            } else if let Some(s) = &search {
-                if status == read_only_hint {
-                    status.clone()
-                } else {
-                    // A message from the last action (e.g. "Replaced 3")
-                    // takes the counter's place until the next keystroke.
-                    let counter = if !status.is_empty() {
+                    String::new()
+                };
+                // The read-only hint wins over other status lines, so a blocked
+                // key always explains itself.
+                let read_only_hint = t("read-only-hint");
+                let help_hint = t("status-help-hint");
+                let status_line = if confirm_quit {
+                    t("confirm-quit")
+                } else if confirm_discard {
+                    t("confirm-discard")
+                } else if let Some(path) = &confirm_overwrite {
+                    tf("confirm-overwrite", &[("file", &short_name(path))])
+                } else if let Some(input) = &goto_input {
+                    format!("{} {input}", t("goto-prompt"))
+                } else if let Some(s) = &search {
+                    if status == read_only_hint {
                         status.clone()
-                    } else if s.matches.is_empty() {
-                        t("find-no-matches")
                     } else {
-                        format!("{}/{}", s.current + 1, s.matches.len())
-                    };
-                    if s.is_replace {
-                        let (find_marker, replace_marker) = if s.editing_replacement {
-                            ("", "> ")
+                        // A message from the last action (e.g. "Replaced 3")
+                        // takes the counter's place until the next keystroke.
+                        let counter = if !status.is_empty() {
+                            status.clone()
+                        } else if s.matches.is_empty() {
+                            t("find-no-matches")
                         } else {
-                            ("> ", "")
+                            format!("{}/{}", s.current + 1, s.matches.len())
                         };
-                        format!(
-                            "{find_marker}{} {}  {replace_marker}{} {}  {counter}  {}",
-                            t("find-label"),
-                            s.query,
-                            t("replace-label"),
-                            s.replacement,
-                            t("replace-hint")
-                        )
-                    } else {
-                        format!(
-                            "{} {}  {counter}  {}",
-                            t("find-label"),
-                            s.query,
-                            t("find-hint")
-                        )
+                        if s.is_replace {
+                            let (find_marker, replace_marker) = if s.editing_replacement {
+                                ("", "> ")
+                            } else {
+                                ("> ", "")
+                            };
+                            format!(
+                                "{find_marker}{} {}  {replace_marker}{} {}  {counter}  {}",
+                                t("find-label"),
+                                s.query,
+                                t("replace-label"),
+                                s.replacement,
+                                t("replace-hint")
+                            )
+                        } else {
+                            format!(
+                                "{} {}  {counter}  {}",
+                                t("find-label"),
+                                s.query,
+                                t("find-hint")
+                            )
+                        }
                     }
-                }
-            } else if !status.is_empty() {
-                if status == read_only_hint {
-                    status.clone()
+                } else if !status.is_empty() {
+                    if status == read_only_hint {
+                        status.clone()
+                    } else {
+                        format!("{status}{readonly_tag}")
+                    }
+                } else if buffer.mark().is_some() {
+                    format!("{}{readonly_tag}  {help_hint}", t("status-mark"))
                 } else {
-                    format!("{status}{readonly_tag}")
-                }
-            } else if buffer.mark().is_some() {
-                format!("{}{readonly_tag}  {help_hint}", t("status-mark"))
-            } else {
-                let suffix = format!("{dirty_marker}{readonly_tag}  {help_hint}");
-                let available = (status_area.width as usize)
-                    .saturating_sub(suffix.width())
-                    .max(4);
-                let path_display = buffer
-                    .path()
-                    .map(|p| truncate_path(&p.display().to_string(), available))
-                    .unwrap_or_else(|| t("status-untitled"));
-                format!("{path_display}{suffix}")
-            };
-            frame.render_widget(Paragraph::new(status_line), status_area);
+                    let suffix = format!("{dirty_marker}{readonly_tag}  {help_hint}");
+                    let available = (status_area.width as usize)
+                        .saturating_sub(suffix.width())
+                        .max(4);
+                    let path_display = buffer
+                        .path()
+                        .map(|p| truncate_path(&p.display().to_string(), available))
+                        .unwrap_or_else(|| t("status-untitled"));
+                    format!("{path_display}{suffix}")
+                };
+                frame.render_widget(Paragraph::new(status_line), status_area);
 
-            // After wheel scrolling the cursor may be off screen: then it
-            // isn't drawn at all.
-            if let Some(row_on_screen) = cursor_visual_row
-                .checked_sub(scroll as usize)
-                .filter(|&r| r < height)
-            {
-                let cursor_x = (text_area.x + gutter_width as u16 + 1 + col_in_row as u16)
-                    .min(text_area.right().saturating_sub(1));
-                let cursor_y = text_area.y + row_on_screen as u16;
-                frame.set_cursor_position((cursor_x, cursor_y));
-            }
-        })?;
+                // After wheel scrolling the cursor may be off screen: then it
+                // isn't drawn at all.
+                if let Some(row_on_screen) = cursor_visual_row
+                    .checked_sub(scroll as usize)
+                    .filter(|&r| r < height)
+                {
+                    let cursor_x = (text_area.x + gutter_width as u16 + 1 + col_in_row as u16)
+                        .min(text_area.right().saturating_sub(1));
+                    let cursor_y = text_area.y + row_on_screen as u16;
+                    frame.set_cursor_position((cursor_x, cursor_y));
+                }
+            })?;
+        }
 
         // A browser action from the mouse, handled like one from a key.
         let mut browser_mouse: Option<Action> = None;
-        let key = match event::read()? {
+        let event = event::read()?;
+        // Not in the file browser, where a click may open another file.
+        mouse_only = matches!(event, Event::Mouse(_)) && browser.is_none();
+        let key = match event {
             Event::Key(k) if k.kind == KeyEventKind::Press => {
                 follow_cursor = true;
                 Some(k)
@@ -1557,6 +1595,15 @@ mod tests {
                 band: None
             }
         );
+    }
+
+    #[test]
+    fn the_mouse_reports_clicks_drags_and_wheel_but_not_movement() {
+        for mode in ["1000", "1002", "1006"] {
+            assert!(MOUSE_ON.contains(&format!("?{mode}h")));
+            assert!(MOUSE_OFF.contains(&format!("?{mode}l")));
+        }
+        assert!(!MOUSE_ON.contains("1003"), "plain movement");
     }
 
     #[test]

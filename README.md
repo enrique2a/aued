@@ -82,6 +82,8 @@ Click moves the cursor, drag selects, double-click selects a word and the
 wheel (or a swipe in Termux) scrolls. In the file browser, click a row to select it
 and click it again (or double-click) to open it. While aued uses the mouse, hold Shift
 for the terminal's own selection, or start aued with `--no-mouse`.
+aued asks the terminal only for clicks, drags and the wheel, not for every
+movement of the pointer, and drops any input left unread when it quits.
 
 ## Clipboard
 
