@@ -94,6 +94,17 @@ crypt-damaged = 加密文件已损坏
 crypt-not-utf8 = 解密后的文本不是 UTF-8
 crypt-unsupported = 此版本的 aued 无法打开加密文件
 key-created = 已加密保存为 { $file }。新密钥已创建于 { $path }：请保留一份副本，没有它就无法打开此文件
+crypt-needs-password = 需要它的密码
+crypt-wrong-password = 密码错误
+encrypt-choice = 加密 { $file } 使用：1 = 我的密钥，2 = 密码（Esc 取消）
+password-open = { $file } 的密码：
+password-new = { $file } 的新密码（如果忘记，文件将无法打开）：
+password-again = 请再输入一次相同的密码：
+password-empty = 请先输入密码。
+password-mismatch = 两次输入的密码不一致，请重新开始。
+password-wrong = 密码错误，请重试。
+saved-with-password = 已用密码加密保存 { $file }
+not-opened = 未打开
 open-failed = 无法打开 { $file }：{ $error }
 
 ## 编辑

@@ -192,10 +192,7 @@ impl Buffer {
     /// can be told to keep a copy of it.
     pub fn save_as_with(&mut self, path: impl AsRef<Path>, keys: &mut Keys) -> io::Result<bool> {
         let path = path.as_ref();
-        let wants_age = path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("age"));
-        if !wants_age || self.is_encrypted() {
+        if !crypt::is_age_name(path) || self.is_encrypted() {
             self.save_as(path)?;
             return Ok(false);
         }

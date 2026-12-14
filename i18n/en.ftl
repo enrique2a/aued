@@ -94,6 +94,17 @@ crypt-damaged = the encrypted file is damaged
 crypt-not-utf8 = the decrypted text is not UTF-8
 crypt-unsupported = this build of aued can't open encrypted files
 key-created = Saved encrypted as { $file }. New key made at { $path }: keep a copy of it; without it the file can't be opened
+crypt-needs-password = it needs its password
+crypt-wrong-password = wrong password
+encrypt-choice = Encrypt { $file } with: 1 = my key, 2 = a password (Esc cancels)
+password-open = Password for { $file }:
+password-new = New password for { $file } (if you lose it, the file can't be opened):
+password-again = Type the same password again:
+password-empty = Type a password first.
+password-mismatch = The passwords don't match; start again.
+password-wrong = Wrong password; try again.
+saved-with-password = Saved { $file } encrypted with a password
+not-opened = Not opened
 open-failed = Can't open { $file }: { $error }
 
 ## Editing

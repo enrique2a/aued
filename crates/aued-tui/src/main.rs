@@ -1,10 +1,12 @@
 use std::env;
+use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
 mod background;
 mod browser;
 mod clipboard;
+mod password;
 mod tr;
 
 use aued_core::crypt::{self, CryptError, Keys};
@@ -19,6 +21,7 @@ use crossterm::event::{
     MouseButton, MouseEvent, MouseEventKind,
 };
 use crossterm::execute;
+use password::{Outcome, PasswordPrompt, Purpose};
 use ratatui::layout::{Constraint, Layout};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -76,12 +79,23 @@ fn main() -> io::Result<()> {
     }
     // The key for encrypted (.age) files, next to the settings file.
     let mut keys = Keys::new(settings_path.as_deref().map(crypt::key_path));
+    // A file encrypted with a password opens once it is typed in the
+    // editor; until then the buffer is a new one, so nothing can be saved
+    // over the encrypted file by mistake.
+    let mut ask_password = None;
     let mut buffer = match file_arg {
         None => Buffer::new(),
-        Some(file_arg) => load_file(Path::new(&file_arg), &mut keys).unwrap_or_else(|msg| {
-            eprintln!("{program}: {msg}");
-            std::process::exit(1);
-        }),
+        Some(file_arg) => match load_file(Path::new(&file_arg), &mut keys) {
+            Ok(buffer) => buffer,
+            Err(LoadError::NeedsPassword) => {
+                ask_password = Some(PathBuf::from(file_arg));
+                Buffer::new()
+            }
+            Err(LoadError::Failed(msg)) => {
+                eprintln!("{program}: {msg}");
+                std::process::exit(1);
+            }
+        },
     };
 
     let mut terminal = ratatui::try_init()?;
@@ -101,6 +115,7 @@ fn main() -> io::Result<()> {
         read_only,
         settings_path.as_deref(),
         look,
+        ask_password,
     );
     if mouse {
         let _ = disable_mouse();
@@ -163,6 +178,22 @@ fn save_to(buffer: &mut Buffer, path: &Path, keys: &mut Keys) -> String {
     }
 }
 
+/// Saves `buffer` to `path` encrypted with `password`; the status-bar
+/// message.
+fn save_with_password(buffer: &mut Buffer, path: &Path, password: &str, keys: &Keys) -> String {
+    match buffer.save_as_with_password(path, password) {
+        Ok(()) => tf("saved-with-password", &[("file", &short_name(path))]),
+        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
+    }
+}
+
+/// Whether saving `buffer` to `path` first asks how to encrypt it: a
+/// `.age` name for a buffer not yet encrypted with a password. When it
+/// is `already` there (Ctrl+S), a buffer encrypted to the key just saves.
+fn asks_how_to_encrypt(buffer: &Buffer, path: &Path, already: bool) -> bool {
+    crypt::is_age_name(path) && !buffer.has_password() && !(already && buffer.is_encrypted())
+}
+
 /// An error for the status bar: the encryption's reasons translated,
 /// others as the system words them.
 fn error_text(e: &io::Error, keys: &Keys) -> String {
@@ -171,10 +202,9 @@ fn error_text(e: &io::Error, keys: &Keys) -> String {
             Some(path) => tf("crypt-no-key", &[("path", &path.display().to_string())]),
             None => t("crypt-no-key-place"),
         },
-        // No password prompt yet: a password file is not for this key.
-        Some(CryptError::WrongKey | CryptError::NeedsPassword | CryptError::WrongPassword) => {
-            t("crypt-wrong-key")
-        }
+        Some(CryptError::WrongKey) => t("crypt-wrong-key"),
+        Some(CryptError::NeedsPassword) => t("crypt-needs-password"),
+        Some(CryptError::WrongPassword) => t("crypt-wrong-password"),
         Some(CryptError::BadKey) => match keys.path() {
             Some(path) => tf("crypt-bad-key", &[("path", &path.display().to_string())]),
             None => t("crypt-damaged"),
@@ -186,30 +216,52 @@ fn error_text(e: &io::Error, keys: &Keys) -> String {
     }
 }
 
+/// Why [`load_file`] gave no buffer.
+#[derive(Debug, PartialEq, Eq)]
+enum LoadError {
+    /// The file is encrypted with a password: ask for it.
+    NeedsPassword,
+    /// A status message saying what went wrong.
+    Failed(String),
+}
+
+impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NeedsPassword => f.write_str(&t("crypt-needs-password")),
+            Self::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
 /// Loads `path` into a fresh buffer for the "Open" prompt and the command
 /// line. A path that doesn't exist yet gives an empty buffer that will be
-/// created there on the first save. Errors come back as a status message.
-fn load_file(path: &Path, keys: &mut Keys) -> Result<Buffer, String> {
+/// created there on the first save.
+fn load_file(path: &Path, keys: &mut Keys) -> Result<Buffer, LoadError> {
     if path.is_dir() {
-        return Err(tf("is-folder", &[("name", &short_name(path))]));
+        let msg = tf("is-folder", &[("name", &short_name(path))]);
+        return Err(LoadError::Failed(msg));
     }
     if !path.exists() {
         return Ok(Buffer::new_with_path(path));
     }
-    Buffer::open_with(path, keys).map_err(|e| match e.kind() {
-        _ if CryptError::of(&e).is_some() => tf(
-            "open-failed",
-            &[
-                ("file", &short_name(path)),
-                ("error", &error_text(&e, keys)),
-            ],
-        ),
-        io::ErrorKind::InvalidData => tf("open-not-utf8", &[("file", &short_name(path))]),
-        _ => tf(
-            "open-failed",
-            &[("file", &short_name(path)), ("error", &e.to_string())],
-        ),
+    Buffer::open_with(path, keys).map_err(|e| match CryptError::of(&e) {
+        Some(CryptError::NeedsPassword) => LoadError::NeedsPassword,
+        _ => LoadError::Failed(open_error(path, &e, keys)),
     })
+}
+
+/// The status message for a file that didn't open.
+fn open_error(path: &Path, e: &io::Error, keys: &Keys) -> String {
+    let file = short_name(path);
+    match e.kind() {
+        _ if CryptError::of(e).is_some() => tf(
+            "open-failed",
+            &[("file", &file), ("error", &error_text(e, keys))],
+        ),
+        io::ErrorKind::InvalidData => tf("open-not-utf8", &[("file", &file)]),
+        _ => tf("open-failed", &[("file", &file), ("error", &e.to_string())]),
+    }
 }
 
 /// Handles a mouse event over the text: click moves the cursor, drag
@@ -986,8 +1038,13 @@ fn run(
     mut read_only: bool,
     settings_path: Option<&Path>,
     look: LineLook,
+    ask_password: Option<PathBuf>,
 ) -> io::Result<()> {
     let mut status = String::new();
+    // The password being typed, and the file waiting for "key or
+    // password?" before it is saved.
+    let mut password = ask_password.map(|path| PasswordPrompt::new(Purpose::Open(path)));
+    let mut encrypt_choice: Option<PathBuf> = None;
     let mut confirm_quit = false;
     let mut goto_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
@@ -1145,6 +1202,14 @@ fn run(
                     t("confirm-discard")
                 } else if let Some(path) = &confirm_overwrite {
                     tf("confirm-overwrite", &[("file", &short_name(path))])
+                } else if let Some(path) = &encrypt_choice {
+                    tf("encrypt-choice", &[("file", &short_name(path))])
+                } else if let Some(prompt) = &password {
+                    if status.is_empty() {
+                        prompt.line()
+                    } else {
+                        format!("{status}  {}", prompt.line())
+                    }
                 } else if let Some(input) = &goto_input {
                     format!("{} {input}", t("goto-prompt"))
                 } else if let Some(s) = &search {
@@ -1253,6 +1318,8 @@ fn run(
                 if confirm_quit
                     || confirm_discard
                     || confirm_overwrite.is_some()
+                    || encrypt_choice.is_some()
+                    || password.is_some()
                     || goto_input.is_some()
                     || search.is_some() =>
             {
@@ -1279,6 +1346,13 @@ fn run(
                 ) {
                     status.clear();
                 }
+                continue;
+            }
+            Event::Paste(text) if password.is_some() => {
+                if let Some(prompt) = password.as_mut() {
+                    prompt.paste(&text);
+                }
+                status.clear();
                 continue;
             }
             Event::Paste(text) if browser.is_some() => {
@@ -1329,6 +1403,10 @@ fn run(
                         browser = None;
                         confirm_overwrite = Some(path);
                     }
+                    PathKind::Missing if asks_how_to_encrypt(buffer, &path, false) => {
+                        browser = None;
+                        encrypt_choice = Some(path);
+                    }
                     PathKind::Missing => {
                         status = save_to(buffer, &path, keys);
                         // On failure, stay in the browser to pick elsewhere.
@@ -1352,8 +1430,12 @@ fn run(
                         goto_input = None;
                         top = Top::default();
                     }
+                    Err(LoadError::NeedsPassword) => {
+                        browser = None;
+                        password = Some(PasswordPrompt::new(Purpose::Open(path)));
+                    }
                     // Stay in the browser so another file can be picked.
-                    Err(msg) => status = msg,
+                    Err(LoadError::Failed(msg)) => status = msg,
                 },
             }
             continue;
@@ -1419,9 +1501,67 @@ fn run(
 
         if let Some(path) = confirm_overwrite.take() {
             status = match key.code {
+                KeyCode::Char(c) if tr::is_yes(c) && asks_how_to_encrypt(buffer, &path, false) => {
+                    encrypt_choice = Some(path);
+                    String::new()
+                }
                 KeyCode::Char(c) if tr::is_yes(c) => save_to(buffer, &path, keys),
                 _ => t("not-saved"),
             };
+            continue;
+        }
+
+        if let Some(path) = encrypt_choice.take() {
+            status = match key.code {
+                KeyCode::Char('1') => save_to(buffer, &path, keys),
+                KeyCode::Char('2') => {
+                    password = Some(PasswordPrompt::new(Purpose::Save(path)));
+                    String::new()
+                }
+                _ => t("not-saved"),
+            };
+            continue;
+        }
+
+        if let Some(prompt) = password.as_mut() {
+            status.clear();
+            match prompt.handle_key(key) {
+                Outcome::Typing => {}
+                Outcome::Empty => status = t("password-empty"),
+                Outcome::Mismatch => status = t("password-mismatch"),
+                Outcome::Cancel => {
+                    status = match prompt.purpose() {
+                        Purpose::Open(_) => t("not-opened"),
+                        Purpose::Save(_) => t("not-saved"),
+                    };
+                    password = None;
+                }
+                Outcome::Done(secret) => match prompt.purpose().clone() {
+                    Purpose::Save(path) => {
+                        status = save_with_password(buffer, &path, &secret, keys);
+                        password = None;
+                    }
+                    Purpose::Open(path) => match Buffer::open_with_password(&path, &secret) {
+                        Ok(new_buffer) => {
+                            status = tf("opened", &[("file", &short_name(&path))]);
+                            *buffer = new_buffer;
+                            search = None;
+                            goto_input = None;
+                            top = Top::default();
+                            password = None;
+                        }
+                        // Ask again.
+                        Err(e) if CryptError::of(&e) == Some(CryptError::WrongPassword) => {
+                            status = t("password-wrong");
+                            prompt.clear();
+                        }
+                        Err(e) => {
+                            status = open_error(&path, &e, keys);
+                            password = None;
+                        }
+                    },
+                },
+            }
             continue;
         }
 
@@ -1513,6 +1653,14 @@ fn run(
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
                 's' | 'S' if buffer.path().is_none() => {
                     status = open_browser(Mode::Save, buffer, &mut browser);
+                }
+                's' | 'S'
+                    if buffer
+                        .path()
+                        .is_some_and(|path| asks_how_to_encrypt(buffer, path, true)) =>
+                {
+                    encrypt_choice = buffer.path().map(Path::to_path_buf);
+                    status.clear();
                 }
                 's' | 'S' => {
                     status = match buffer.save() {
@@ -2334,14 +2482,16 @@ mod tests {
         let dir = temp_dir("load_errors");
         let err = load_file(&dir, &mut Keys::new(None))
             .err()
-            .expect("folder should fail");
+            .expect("folder should fail")
+            .to_string();
         assert!(err.ends_with("is a folder"), "{err}");
 
         let binary = dir.join("image.bin");
         std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x80]).unwrap();
         let err = load_file(&binary, &mut Keys::new(None))
             .err()
-            .expect("binary should fail");
+            .expect("binary should fail")
+            .to_string();
         assert!(err.ends_with("not a UTF-8 text file"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2370,16 +2520,78 @@ mod tests {
 
         let err = load_file(&path, &mut Keys::new(Some(dir.join("none.txt"))))
             .err()
-            .unwrap();
+            .unwrap()
+            .to_string();
         assert!(
             err.starts_with("Can't open nota.age: there is no key at"),
             "{err}"
         );
-        let err = load_file(&path, &mut Keys::new(None)).err().unwrap();
+        let err = load_file(&path, &mut Keys::new(None))
+            .err()
+            .unwrap()
+            .to_string();
         assert!(
             err.ends_with("no settings folder to keep a key in"),
             "{err}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_password_file_saves_and_asks_for_its_password_to_open() {
+        let dir = temp_dir("age_password");
+        let keys = Keys::new(Some(dir.join("key.txt")));
+        let mut buffer = Buffer::new();
+        buffer.insert("hola");
+        let path = dir.join("nota.age");
+
+        assert!(asks_how_to_encrypt(&buffer, &path, false));
+        assert!(!asks_how_to_encrypt(&buffer, &dir.join("nota.txt"), false));
+        let msg = save_with_password(&mut buffer, &path, "pw", &keys);
+        assert_eq!(msg, "Saved nota.age encrypted with a password");
+        assert!(buffer.has_password());
+        assert!(!dir.join("key.txt").exists(), "no key needed");
+        // With its password, no more questions: not on Ctrl+S, nor on
+        // Save as to another .age name.
+        assert!(!asks_how_to_encrypt(&buffer, &path, true));
+        assert!(!asks_how_to_encrypt(&buffer, &dir.join("otra.age"), false));
+
+        let mut keys = keys;
+        assert_eq!(
+            load_file(&path, &mut keys).err(),
+            Some(LoadError::NeedsPassword)
+        );
+        assert_eq!(
+            LoadError::NeedsPassword.to_string(),
+            "it needs its password"
+        );
+        let wrong = Buffer::open_with_password(&path, "nope").err().unwrap();
+        assert_eq!(error_text(&wrong, &keys), "wrong password");
+        let opened = Buffer::open_with_password(&path, "pw").unwrap();
+        assert_eq!(opened.text(), "hola");
+
+        let failed = save_with_password(&mut buffer, &dir.join("no/such/x.age"), "pw", &keys);
+        assert!(failed.starts_with("Save failed:"), "{failed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn age_names_ask_how_to_encrypt_unless_already_decided() {
+        let dir = temp_dir("age_choice");
+        let mut keys = Keys::new(Some(dir.join("key.txt")));
+        let path = dir.join("nueva.age");
+        // `aued nueva.age` for a file not there yet: Ctrl+S asks too, so
+        // it never lands unencrypted under an .age name.
+        let new = load_file(&path, &mut keys).unwrap();
+        assert!(asks_how_to_encrypt(&new, &path, true));
+        assert!(asks_how_to_encrypt(&new, &dir.join("NUEVA.AGE"), false));
+
+        // Encrypted to the key: Ctrl+S keeps it; Save as may switch.
+        let mut keyed = Buffer::new();
+        save_to(&mut keyed, &path, &mut keys);
+        assert!(keyed.is_encrypted());
+        assert!(!asks_how_to_encrypt(&keyed, &path, true));
+        assert!(asks_how_to_encrypt(&keyed, &dir.join("otra.age"), false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

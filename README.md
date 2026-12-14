@@ -99,26 +99,42 @@ OSC 52. If none is installed, install `wl-clipboard` or `xclip`. macOS uses
 ## Encrypted files
 
 aued opens and saves files encrypted in the age format
-(age-encryption.org/v1) with the post-quantum hybrid key type: ML-KEM-768 +
-X25519 to wrap the file key and ChaCha20-Poly1305 for the text, so files
-open with `age` 1.3 or later and keys from `age-keygen -pq` work.
+(age-encryption.org/v1), either with a key or with a password:
 
-- To encrypt a file, save it (Ctrl+S on an untitled one, or Save as) with a
-  name ending in `.age`. The first time, aued makes a key in `key.txt` next
+- **Key:** the post-quantum hybrid key type, ML-KEM-768 + X25519 to wrap
+  the file key and ChaCha20-Poly1305 for the text. Files open with `age`
+  1.3 or later, and keys from `age-keygen -pq` work.
+- **Password:** age's scrypt mode. The password is stretched by scrypt
+  (about a second of work on the device that saves) into a 256-bit key,
+  and the text is again ChaCha20-Poly1305. With no public key involved,
+  a quantum computer has nothing to break but the password itself, so
+  **use a long one** (five or six random words). `age -d` opens these
+  files with the password.
+
+- To encrypt a file, save it with a name ending in `.age` (Save as, or
+  Ctrl+S on an untitled file or one started as `aued notes.age`). The
+  console asks: `1` = my key, `2` = a password.
+- With the key: the first time, aued makes a key in `key.txt` next
   to the settings file (readable only by you on Linux and macOS) and says
   where it is. **Keep a copy of it somewhere safe: without it the files
   can't be opened.** To use a key you already have, put it in that file
   (`age-keygen -pq -o key.txt`).
-- Opening an encrypted file decrypts it with that key, whatever its name;
-  the status bar shows `[ENCRYPTED]`. Ctrl+S saves it encrypted again, and
+- With a password: type it twice (it shows as `*`). **If you lose it, the
+  file can't be opened.** Opening the file asks for it; a wrong one asks
+  again, and Esc opens nothing. aued keeps it in memory while the file is
+  open, so Ctrl+S saves with it again without asking.
+- Opening a file encrypted to the key decrypts it with that key, whatever
+  its name; the status bar shows `[ENCRYPTED]`. Ctrl+S saves it encrypted
+  again (with the key or the password it had), and
   once encrypted a document stays encrypted under any name it is saved as.
   The new file is written beside the old one and then moved over it, so a
   failed save never leaves half a file.
 - If the key is missing or is not the one the file was encrypted to, aued
   says so and opens nothing.
 - The text is in plain form in memory and in the clipboard while you edit.
-- The graphical app works the same way: Save as with a `.age` name, and
-  the tab (and the list of open files on a phone) shows a key icon.
+- The graphical app works the same way with the key: Save as with a
+  `.age` name, and the tab (and the list of open files on a phone) shows
+  a key icon. It can't use passwords yet.
 
 This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
 `encryption` Cargo feature, on by default. It brings about 130 crates,

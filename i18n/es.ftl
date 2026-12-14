@@ -95,6 +95,17 @@ crypt-damaged = el archivo cifrado está dañado
 crypt-not-utf8 = el texto descifrado no es UTF-8
 crypt-unsupported = esta versión de aued no puede abrir archivos cifrados
 key-created = Guardado cifrado como { $file }. Nueva clave creada en { $path }: guarda una copia; sin ella no se puede abrir el archivo
+crypt-needs-password = necesita su contraseña
+crypt-wrong-password = contraseña incorrecta
+encrypt-choice = Cifrar { $file } con: 1 = mi clave, 2 = una contraseña (Esc cancela)
+password-open = Contraseña de { $file }:
+password-new = Nueva contraseña para { $file } (si la pierdes, el archivo no se podrá abrir):
+password-again = Escribe la misma contraseña otra vez:
+password-empty = Primero escribe una contraseña.
+password-mismatch = Las contraseñas no coinciden; empieza de nuevo.
+password-wrong = Contraseña incorrecta; inténtalo de nuevo.
+saved-with-password = Guardado { $file } cifrado con contraseña
+not-opened = No se abrió
 open-failed = No se puede abrir { $file }: { $error }
 
 ## Edición

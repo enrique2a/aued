@@ -28,6 +28,13 @@ pub fn is_age(bytes: &[u8]) -> bool {
     bytes.starts_with(HEADER)
 }
 
+/// Whether `path` is named like an age file (`.age`, any case), which
+/// a plain file saved there becomes.
+pub fn is_age_name(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("age"))
+}
+
 /// Where the key lives: `key.txt` next to the settings file.
 pub fn key_path(settings: &Path) -> PathBuf {
     settings.with_file_name("key.txt")
@@ -524,6 +531,14 @@ mod tests {
             Some(CryptError::WrongPassword)
         );
         assert_eq!(format!("{password:?}"), "Password(…)", "never printed");
+    }
+
+    #[test]
+    fn age_names_are_recognized_in_any_case() {
+        assert!(is_age_name(Path::new("notes.txt.age")));
+        assert!(is_age_name(Path::new("/a/B.AGE")));
+        assert!(!is_age_name(Path::new("age")));
+        assert!(!is_age_name(Path::new("notes.age.txt")));
     }
 
     #[test]
