@@ -17,7 +17,7 @@ use crossterm::event::{
 };
 use crossterm::execute;
 use ratatui::layout::{Constraint, Layout};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::DefaultTerminal;
@@ -84,11 +84,16 @@ fn main() -> io::Result<()> {
     if mouse {
         execute!(io::stdout(), EnableMouseCapture)?;
     }
+    let look = line_look(
+        settings_path.as_deref().map(Settings::load).as_ref(),
+        |name| env::var(name).ok(),
+    );
     let result = run(
         &mut terminal,
         &mut buffer,
         read_only,
         settings_path.as_deref(),
+        look,
     );
     if mouse {
         let _ = execute!(io::stdout(), DisableMouseCapture);
@@ -493,19 +498,72 @@ fn build_visual_rows(buffer: &Buffer, content_width: usize) -> (Vec<usize>, Vec<
     (line_start_row, rows)
 }
 
+/// How the cursor's line stands out, as the graphical app's does: its
+/// number bold and the others dim, and its rows on a soft gray when the
+/// terminal has the colors for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LineLook {
+    on: bool,
+    band: Option<Color>,
+}
+
+/// The cursor line's look, from the settings shared with the app
+/// (`line_highlight = off` turns it off; `console_background = light` or
+/// `dark` says what the terminal is) and from the terminal: a gray needs
+/// 256 colors (`TERM` with `256color`, or `COLORTERM` truecolor), and
+/// `COLORFGBG` tells a light background (7 or 15) from a dark one; dark
+/// is the usual, so it is assumed when nothing says.
+fn line_look(settings: Option<&Settings>, var: impl Fn(&str) -> Option<String>) -> LineLook {
+    let get = |key: &str| settings.and_then(|s| s.get(key));
+    if get("line_highlight") == Some("off") {
+        return LineLook {
+            on: false,
+            band: None,
+        };
+    }
+    let term = var("TERM").unwrap_or_default();
+    let colorterm = var("COLORTERM").unwrap_or_default();
+    let colors = term.contains("256color")
+        || term.contains("direct")
+        || matches!(colorterm.as_str(), "truecolor" | "24bit")
+        || var("WT_SESSION").is_some();
+    let light = match get("console_background") {
+        Some("light") => true,
+        Some("dark") => false,
+        _ => var("COLORFGBG")
+            .and_then(|v| v.rsplit(';').next().map(str::to_string))
+            .is_some_and(|bg| bg == "7" || bg == "15"),
+    };
+    LineLook {
+        on: true,
+        band: colors.then_some(Color::Indexed(if light { 254 } else { 236 })),
+    }
+}
+
 /// Renders one visual row as gutter + content, splitting the content into
 /// styled spans according to `highlight`, which maps an absolute char
 /// position to the style it should render with (`None` for no style).
+/// `current` says the row is on the cursor's line, which `look` makes
+/// stand out, its band reaching `width` columns of content.
 fn render_row(
     row: &VisualRow,
     gutter_width: usize,
     highlight: &dyn Fn(usize) -> Option<Style>,
+    look: LineLook,
+    current: bool,
+    width: usize,
 ) -> Line<'static> {
     let number = match row.label {
         Some(n) => format!("{n:>gutter_width$}"),
         None => " ".repeat(gutter_width),
     };
-    let mut spans = vec![Span::raw(format!("{number} "))];
+    let number_style = match (look.on, current) {
+        (false, _) => Style::new(),
+        (true, true) => Style::new().add_modifier(Modifier::BOLD),
+        (true, false) => Style::new().add_modifier(Modifier::DIM),
+    };
+    let band = look.band.filter(|_| look.on && current);
+    let mut spans = vec![Span::styled(number, number_style), Span::raw(" ")];
 
     let mut run = String::new();
     let mut run_style: Option<Style> = None;
@@ -521,6 +579,16 @@ fn render_row(
     }
     if !run.is_empty() {
         spans.push(make_span(run, run_style));
+    }
+    if let Some(bg) = band {
+        // The gray under the text, and on to the edge.
+        for span in spans.iter_mut().skip(2) {
+            span.style = span.style.bg(bg);
+        }
+        let used: usize = row.text.chars().map(char_width).sum();
+        if used < width {
+            spans.push(Span::styled(" ".repeat(width - used), Style::new().bg(bg)));
+        }
     }
     Line::from(spans)
 }
@@ -678,6 +746,7 @@ fn run(
     buffer: &mut Buffer,
     mut read_only: bool,
     settings_path: Option<&Path>,
+    look: LineLook,
 ) -> io::Result<()> {
     let mut status = String::new();
     let mut confirm_quit = false;
@@ -818,11 +887,28 @@ fn run(
                         .then(|| Style::new().add_modifier(Modifier::REVERSED))
                 }
             };
+            // The rows of the cursor's line.
+            let (cursor_line, _) = buffer.cursor_line_col();
+            let current = line_start_row[cursor_line]
+                ..line_start_row
+                    .get(cursor_line + 1)
+                    .copied()
+                    .unwrap_or(visual_rows.len());
             let lines: Vec<Line> = visual_rows
                 .iter()
+                .enumerate()
                 .skip(scroll as usize)
                 .take(height)
-                .map(|row| render_row(row, gutter_width, &highlight))
+                .map(|(i, row)| {
+                    render_row(
+                        row,
+                        gutter_width,
+                        &highlight,
+                        look,
+                        current.contains(&i),
+                        content_width,
+                    )
+                })
                 .collect();
             frame.render_widget(Paragraph::new(lines), text_area);
 
@@ -1390,6 +1476,104 @@ fn run(
 
 #[cfg(test)]
 mod tests {
+
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn line_look_from_settings_and_terminal() {
+        let dark = LineLook {
+            on: true,
+            band: Some(Color::Indexed(236)),
+        };
+        let light = LineLook {
+            on: true,
+            band: Some(Color::Indexed(254)),
+        };
+        let plain = LineLook {
+            on: true,
+            band: None,
+        };
+        let xterm = [("TERM", "xterm-256color")];
+        assert_eq!(line_look(None, env(&xterm)), dark, "dark unless told");
+        assert_eq!(
+            line_look(
+                None,
+                env(&[("TERM", "xterm-256color"), ("COLORFGBG", "0;15")])
+            ),
+            light
+        );
+        assert_eq!(
+            line_look(None, env(&[("TERM", "xterm"), ("COLORTERM", "truecolor")])),
+            dark
+        );
+        assert_eq!(
+            line_look(None, env(&[("TERM", "linux")])),
+            plain,
+            "16 colors"
+        );
+        let s = Settings::parse("console_background = light\n");
+        assert_eq!(line_look(Some(&s), env(&xterm)), light);
+        let s = Settings::parse("line_highlight = off\n");
+        assert_eq!(
+            line_look(Some(&s), env(&xterm)),
+            LineLook {
+                on: false,
+                band: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_cursor_row_stands_out() {
+        let row = VisualRow {
+            label: Some(7),
+            text: "abc".to_string(),
+            abs_start: 10,
+        };
+        let look = LineLook {
+            on: true,
+            band: Some(Color::Indexed(236)),
+        };
+        let selected =
+            |abs: usize| (abs == 11).then(|| Style::new().add_modifier(Modifier::REVERSED));
+        let line = render_row(&row, 2, &selected, look, true, 8);
+        let bold = Style::new().add_modifier(Modifier::BOLD);
+        let bg = Style::new().bg(Color::Indexed(236));
+        assert_eq!(line.spans[0].content, " 7");
+        assert_eq!(line.spans[0].style, bold);
+        // a, the selected b (reversed, on the gray), c, and the padding.
+        assert_eq!(line.spans[2].style, bg);
+        assert_eq!(line.spans[3].style, bg.add_modifier(Modifier::REVERSED));
+        assert_eq!(line.spans[4].style, bg);
+        assert_eq!(line.spans[5].content, "     ");
+        assert_eq!(line.spans[5].style, bg);
+
+        // Another row: a dim number, no gray.
+        let line = render_row(&row, 2, &selected, look, false, 8);
+        assert_eq!(
+            line.spans[0].style,
+            Style::new().add_modifier(Modifier::DIM)
+        );
+        assert_eq!(line.spans.len(), 5);
+        assert_eq!(line.spans[2].style, Style::new());
+
+        // Off: as before, plain numbers.
+        let off = LineLook {
+            on: false,
+            band: None,
+        };
+        let line = render_row(&row, 2, &selected, off, true, 8);
+        assert_eq!(line.spans[0].style, Style::new());
+        assert_eq!(line.spans.len(), 5);
+    }
+
     use super::*;
 
     #[test]

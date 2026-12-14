@@ -60,6 +60,17 @@ command line, the saved choice, the system language (`LANGUAGE`, `LC_ALL`,
 `LC_MESSAGES` or `LANG`), and English. The texts live in `i18n/` and are built
 into the binary.
 
+## Cursor line
+
+The cursor's line number is bold and the others are dim. On terminals with
+256 colors (`TERM` ending in `256color`, or `COLORTERM=truecolor`), the
+cursor's line, every row of it when it wraps, also gets a soft gray
+background; the selection and search matches show on top of it. The gray is
+dark unless `COLORFGBG` says the background is light; set
+`console_background = light` (or `dark`) in the settings file when the
+terminal doesn't say. `line_highlight = off` turns all of this off, in the
+console and in the graphical app alike (View ▸ Highlight current line).
+
 ## Mouse
 
 Click moves the cursor, drag selects, double-click selects a word and the
