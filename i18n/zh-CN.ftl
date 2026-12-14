@@ -216,6 +216,7 @@ zoom-level = 缩放 { $percent }%
 menu-word-wrap = 自动换行
 menu-line-highlight = 高亮当前行
 menu-theme = 主题
+menu-language = 语言
 theme-system = 跟随系统
 theme-light = 浅色
 theme-dark = 深色

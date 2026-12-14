@@ -216,6 +216,7 @@ zoom-level = Zoom { $percent }%
 menu-word-wrap = Word wrap
 menu-line-highlight = Highlight current line
 menu-theme = Theme
+menu-language = Language
 theme-system = System
 theme-light = Light
 theme-dark = Dark

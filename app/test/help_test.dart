@@ -137,6 +137,54 @@ void main() {
     expect(find.text('Ayuda'), findsOneWidget, reason: 'changed anyway');
   });
 
+  testWidgets('View ▸ Language changes the app, saves it and moves the '
+      'check', (tester) async {
+    final (_, saved) = await show(tester);
+    await pickMenu(tester, 'menu-group-view', 'language-es', ['menu-language']);
+    expect(saved, ['es']);
+    expect(find.text('Archivo'), findsOneWidget, reason: 'the menu bar');
+
+    await openMenu(tester, 'menu-group-view', ['menu-language']);
+    expect(find.text('Idioma'), findsOneWidget);
+    for (final (code, checked) in [('es', true), ('en', false)]) {
+      expect(
+        find.descendant(
+          of: find.byKey(Key('language-$code')),
+          matching: find.byIcon(Icons.check),
+        ),
+        checked ? findsOneWidget : findsNothing,
+        reason: code,
+      );
+    }
+    await tester.tap(find.byKey(const Key('language-zh-CN')));
+    await tester.pumpAndSettle();
+    expect(saved, ['es', 'zh-CN']);
+    expect(find.text('文件'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('View ▸ Language says when the choice could not be saved', (
+    tester,
+  ) async {
+    await show(tester, saveError: 'no se pudo');
+    await pickMenu(tester, 'menu-group-view', 'language-es', ['menu-language']);
+    expect(find.text('no se pudo'), findsOneWidget);
+    expect(find.text('Archivo'), findsOneWidget, reason: 'changed anyway');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('without a language choice there is no Language menu', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      EditorApp(
+        workspace: ws,
+        tr: (key, [args = const {}]) => lib.translate('en', key, args),
+      ),
+    );
+    await tester.pump();
+    await openMenu(tester, 'menu-group-view');
+    expect(find.byKey(const Key('menu-language')), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets(
     'phones show no help hint and no keys in the menu',
     (tester) async {

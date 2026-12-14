@@ -95,6 +95,9 @@ Work in progress. What works:
   changing with it), Light or Dark, applied at once and saved as
   `theme`. The text, line numbers, cursor line, selection and search
   highlights all follow it.
+- View ▸ Language: English, Español or 中文, each name in its own
+  language; the same choice as in help, applied at once and saved in
+  `settings`.
 - Zoom: Ctrl++ (or Ctrl+=, or Ctrl+Shift+0 where Shift+0 types "=", as on
   Spanish keyboards) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes

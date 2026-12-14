@@ -615,6 +615,13 @@ class EditorViewState extends State<EditorView>
 
   void _say(String message) => setState(() => _message = message);
 
+  /// View ▸ Language: the app changes at once; a message if it couldn't
+  /// be saved.
+  void _chooseLanguage(LanguageChoice choice, String lang) {
+    final error = choice.choose(lang);
+    if (error != null) _say(error);
+  }
+
   /// Ctrl+S: saves a file that has a name; an untitled one goes to Save
   /// as.
   void _save() {
@@ -3107,6 +3114,17 @@ class EditorViewState extends State<EditorView>
                 tr('theme-$name'),
                 () => onThemeMode(mode),
                 checked: mode == widget.themeMode,
+              ),
+          ]),
+        // Each name in its own language, to be found from any other.
+        if (widget.languageChoice case final choice?)
+          MenuGroup('menu-language', tr('menu-language'), [
+            for (final (code, name) in choice.languages)
+              MenuCommand(
+                'language-$code',
+                name,
+                () => _chooseLanguage(choice, code),
+                checked: code == widget.lang,
               ),
           ]),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
