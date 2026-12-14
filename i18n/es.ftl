@@ -45,6 +45,7 @@ settings-no-folder = no hay carpeta de ajustes (HOME no está definido)
 
 status-untitled = [Sin nombre]
 status-read-only-tag = [SOLO LECTURA]
+status-encrypted-tag = [CIFRADO]
 status-help-hint = F10/Ctrl+H ayuda
 status-mark = -- MARCA --  Ctrl+C copiar  F8/Ctrl+K quitar
 
@@ -86,6 +87,13 @@ new-file = Archivo nuevo { $file }
 kept-current-file = Se mantiene el archivo actual
 is-folder = { $name } es una carpeta
 open-not-utf8 = No se puede abrir { $file }: no es un archivo de texto UTF-8
+crypt-no-key = no hay una clave en { $path }
+crypt-no-key-place = no hay carpeta de configuración donde guardar una clave
+crypt-wrong-key = se cifró con otra clave
+crypt-damaged = el archivo cifrado está dañado
+crypt-not-utf8 = el texto descifrado no es UTF-8
+crypt-unsupported = esta versión de aued no puede abrir archivos cifrados
+key-created = Guardado cifrado como { $file }. Nueva clave creada en { $path }: guarda una copia; sin ella no se puede abrir el archivo
 open-failed = No se puede abrir { $file }: { $error }
 
 ## Edición

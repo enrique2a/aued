@@ -96,15 +96,28 @@ because some terminals, such as xfce4-terminal and GNOME Terminal, ignore
 OSC 52. If none is installed, install `wl-clipboard` or `xclip`. macOS uses
 `pbcopy`.
 
-## Encrypted files (in progress)
+## Encrypted files
 
-`aued-core` can encrypt and decrypt text in the age format
-(age-encryption.org/v1) with the post-quantum hybrid key type:
-ML-KEM-768 + X25519 to wrap the file key and ChaCha20-Poly1305 for the
-text, so files open with `age` 1.3 or later and keys from
-`age-keygen -pq` work. The key will live in `key.txt` next to the
-settings file; whoever loses it loses the files encrypted to it. Opening
-and saving `.age` files in the console and the app comes next.
+aued opens and saves files encrypted in the age format
+(age-encryption.org/v1) with the post-quantum hybrid key type: ML-KEM-768 +
+X25519 to wrap the file key and ChaCha20-Poly1305 for the text, so files
+open with `age` 1.3 or later and keys from `age-keygen -pq` work.
+
+- To encrypt a file, save it (Ctrl+S on an untitled one, or Save as) with a
+  name ending in `.age`. The first time, aued makes a key in `key.txt` next
+  to the settings file (readable only by you on Linux and macOS) and says
+  where it is. **Keep a copy of it somewhere safe: without it the files
+  can't be opened.** To use a key you already have, put it in that file
+  (`age-keygen -pq -o key.txt`).
+- Opening an encrypted file decrypts it with that key, whatever its name;
+  the status bar shows `[ENCRYPTED]`. Ctrl+S saves it encrypted again, and
+  once encrypted a document stays encrypted under any name it is saved as.
+  The new file is written beside the old one and then moved over it, so a
+  failed save never leaves half a file.
+- If the key is missing or is not the one the file was encrypted to, aued
+  says so and opens nothing.
+- The text is in plain form in memory and in the clipboard while you edit.
+- The graphical app doesn't open encrypted files yet.
 
 This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
 `encryption` Cargo feature, on by default. It brings about 130 crates,

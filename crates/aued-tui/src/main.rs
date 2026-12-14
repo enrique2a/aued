@@ -7,6 +7,7 @@ mod browser;
 mod clipboard;
 mod tr;
 
+use aued_core::crypt::{self, CryptError, Keys};
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang};
 use aued_core::settings::{self, Settings};
@@ -73,9 +74,11 @@ fn main() -> io::Result<()> {
             }
         }
     }
+    // The key for encrypted (.age) files, next to the settings file.
+    let mut keys = Keys::new(settings_path.as_deref().map(crypt::key_path));
     let mut buffer = match file_arg {
         None => Buffer::new(),
-        Some(file_arg) => load_file(Path::new(&file_arg)).unwrap_or_else(|msg| {
+        Some(file_arg) => load_file(Path::new(&file_arg), &mut keys).unwrap_or_else(|msg| {
             eprintln!("{program}: {msg}");
             std::process::exit(1);
         }),
@@ -94,6 +97,7 @@ fn main() -> io::Result<()> {
     let result = run(
         &mut terminal,
         &mut buffer,
+        &mut keys,
         read_only,
         settings_path.as_deref(),
         look,
@@ -142,25 +146,57 @@ fn short_name(path: &Path) -> String {
     )
 }
 
-/// Saves `buffer` to `path` and returns the status-bar message.
-fn save_to(buffer: &mut Buffer, path: &Path) -> String {
-    match buffer.save_as(path) {
-        Ok(()) => tf("saved-as", &[("file", &short_name(path))]),
-        Err(e) => tf("save-failed", &[("error", &e.to_string())]),
+/// Saves `buffer` to `path` and returns the status-bar message. A name
+/// ending in `.age` saves it encrypted (see [`Buffer::save_as_with`]).
+fn save_to(buffer: &mut Buffer, path: &Path, keys: &mut Keys) -> String {
+    let file = short_name(path);
+    match buffer.save_as_with(path, keys) {
+        Ok(true) => {
+            let key = keys.path().map(|p| p.display().to_string());
+            tf(
+                "key-created",
+                &[("file", &file), ("path", &key.unwrap_or_default())],
+            )
+        }
+        Ok(false) => tf("saved-as", &[("file", &file)]),
+        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
+    }
+}
+
+/// An error for the status bar: the encryption's reasons translated,
+/// others as the system words them.
+fn error_text(e: &io::Error, keys: &Keys) -> String {
+    match CryptError::of(e) {
+        Some(CryptError::NoKey) => match keys.path() {
+            Some(path) => tf("crypt-no-key", &[("path", &path.display().to_string())]),
+            None => t("crypt-no-key-place"),
+        },
+        Some(CryptError::WrongKey) => t("crypt-wrong-key"),
+        Some(CryptError::NotUtf8) => t("crypt-not-utf8"),
+        Some(CryptError::Unsupported) => t("crypt-unsupported"),
+        Some(_) => t("crypt-damaged"),
+        None => e.to_string(),
     }
 }
 
 /// Loads `path` into a fresh buffer for the "Open" prompt and the command
 /// line. A path that doesn't exist yet gives an empty buffer that will be
 /// created there on the first save. Errors come back as a status message.
-fn load_file(path: &Path) -> Result<Buffer, String> {
+fn load_file(path: &Path, keys: &mut Keys) -> Result<Buffer, String> {
     if path.is_dir() {
         return Err(tf("is-folder", &[("name", &short_name(path))]));
     }
     if !path.exists() {
         return Ok(Buffer::new_with_path(path));
     }
-    Buffer::open(path).map_err(|e| match e.kind() {
+    Buffer::open_with(path, keys).map_err(|e| match e.kind() {
+        _ if CryptError::of(&e).is_some() => tf(
+            "open-failed",
+            &[
+                ("file", &short_name(path)),
+                ("error", &error_text(&e, keys)),
+            ],
+        ),
         io::ErrorKind::InvalidData => tf("open-not-utf8", &[("file", &short_name(path))]),
         _ => tf(
             "open-failed",
@@ -939,6 +975,7 @@ fn switch_language(settings_path: Option<&Path>) -> Option<String> {
 fn run(
     terminal: &mut DefaultTerminal,
     buffer: &mut Buffer,
+    keys: &mut Keys,
     mut read_only: bool,
     settings_path: Option<&Path>,
     look: LineLook,
@@ -1083,11 +1120,14 @@ fn run(
                 frame.render_widget(Paragraph::new(lines), text_area);
 
                 let dirty_marker = if buffer.is_dirty() { "*" } else { "" };
-                let readonly_tag = if read_only {
+                let mut readonly_tag = if read_only {
                     format!(" {}", t("status-read-only-tag"))
                 } else {
                     String::new()
                 };
+                if buffer.is_encrypted() {
+                    readonly_tag = format!(" {}{readonly_tag}", t("status-encrypted-tag"));
+                }
                 // The read-only hint wins over other status lines, so a blocked
                 // key always explains itself.
                 let read_only_hint = t("read-only-hint");
@@ -1283,7 +1323,7 @@ fn run(
                         confirm_overwrite = Some(path);
                     }
                     PathKind::Missing => {
-                        status = save_to(buffer, &path);
+                        status = save_to(buffer, &path, keys);
                         // On failure, stay in the browser to pick elsewhere.
                         if buffer.path() == Some(path.as_path()) {
                             browser = None;
@@ -1291,7 +1331,7 @@ fn run(
                     }
                 },
                 Action::Message(msg) => status = msg,
-                Action::Open(path) => match load_file(&path) {
+                Action::Open(path) => match load_file(&path, keys) {
                     Ok(new_buffer) => {
                         let name = short_name(&path);
                         status = if path.exists() {
@@ -1372,7 +1412,7 @@ fn run(
 
         if let Some(path) = confirm_overwrite.take() {
             status = match key.code {
-                KeyCode::Char(c) if tr::is_yes(c) => save_to(buffer, &path),
+                KeyCode::Char(c) if tr::is_yes(c) => save_to(buffer, &path, keys),
                 _ => t("not-saved"),
             };
             continue;
@@ -1470,7 +1510,7 @@ fn run(
                 's' | 'S' => {
                     status = match buffer.save() {
                         Ok(()) => t("saved"),
-                        Err(e) => tf("save-failed", &[("error", &e.to_string())]),
+                        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
                     };
                 }
                 'z' | 'Z' | 'y' | 'Y' if read_only => {
@@ -2245,12 +2285,12 @@ mod tests {
         buffer.insert("hola");
 
         let bad = dir.join("missing_folder").join("x.txt");
-        assert!(save_to(&mut buffer, &bad).starts_with("Save failed"));
+        assert!(save_to(&mut buffer, &bad, &mut Keys::new(None)).starts_with("Save failed"));
         assert_eq!(buffer.path(), None);
         assert!(buffer.is_dirty());
 
         let good = dir.join("x.txt");
-        assert!(save_to(&mut buffer, &good).starts_with("Saved as"));
+        assert!(save_to(&mut buffer, &good, &mut Keys::new(None)).starts_with("Saved as"));
         assert_eq!(buffer.path(), Some(good.as_path()));
         assert!(!buffer.is_dirty());
         assert_eq!(std::fs::read_to_string(&good).unwrap(), "hola");
@@ -2262,7 +2302,7 @@ mod tests {
         let dir = temp_dir("load_existing");
         let path = dir.join("texto.txt");
         std::fs::write(&path, "café ñ 你好 🙂").unwrap();
-        let mut buffer = load_file(&path).expect("should open");
+        let mut buffer = load_file(&path, &mut Keys::new(None)).expect("should open");
         assert_eq!(buffer.text(), "café ñ 你好 🙂");
         assert_eq!(buffer.path(), Some(path.as_path()));
         assert!(!buffer.is_dirty());
@@ -2274,7 +2314,8 @@ mod tests {
     fn load_file_missing_path_gives_a_new_named_buffer() {
         let dir = temp_dir("load_missing");
         let path = dir.join("nuevo.txt");
-        let buffer = load_file(&path).expect("missing file should give a new buffer");
+        let buffer =
+            load_file(&path, &mut Keys::new(None)).expect("missing file should give a new buffer");
         assert_eq!(buffer.text(), "");
         assert_eq!(buffer.path(), Some(path.as_path()));
         assert!(!path.exists(), "nothing is written until the first save");
@@ -2284,13 +2325,54 @@ mod tests {
     #[test]
     fn load_file_refuses_folders_and_binary_files() {
         let dir = temp_dir("load_errors");
-        let err = load_file(&dir).err().expect("folder should fail");
+        let err = load_file(&dir, &mut Keys::new(None))
+            .err()
+            .expect("folder should fail");
         assert!(err.ends_with("is a folder"), "{err}");
 
         let binary = dir.join("image.bin");
         std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x80]).unwrap();
-        let err = load_file(&binary).err().expect("binary should fail");
+        let err = load_file(&binary, &mut Keys::new(None))
+            .err()
+            .expect("binary should fail");
         assert!(err.ends_with("not a UTF-8 text file"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_age_name_saves_encrypted_and_opens_again_with_the_key() {
+        let dir = temp_dir("age_save");
+        let mut keys = Keys::new(Some(dir.join("key.txt")));
+        let mut buffer = Buffer::new();
+        buffer.insert("hola");
+        let path = dir.join("nota.age");
+
+        let msg = save_to(&mut buffer, &path, &mut keys);
+        assert!(msg.starts_with("Saved encrypted as nota.age"), "{msg}");
+        assert!(msg.contains("key.txt"), "{msg}");
+        assert!(buffer.is_encrypted());
+        let msg = save_to(&mut buffer, &dir.join("otra.age"), &mut keys);
+        assert!(
+            msg.starts_with("Saved as otra.age"),
+            "the key exists: {msg}"
+        );
+
+        let opened = load_file(&path, &mut keys).expect("should open");
+        assert_eq!(opened.text(), "hola");
+        assert!(opened.is_encrypted());
+
+        let err = load_file(&path, &mut Keys::new(Some(dir.join("none.txt"))))
+            .err()
+            .unwrap();
+        assert!(
+            err.starts_with("Can't open nota.age: there is no key at"),
+            "{err}"
+        );
+        let err = load_file(&path, &mut Keys::new(None)).err().unwrap();
+        assert!(
+            err.ends_with("no settings folder to keep a key in"),
+            "{err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

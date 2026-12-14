@@ -44,6 +44,7 @@ settings-no-folder = no settings folder (HOME is not set)
 
 status-untitled = [Untitled]
 status-read-only-tag = [READ-ONLY]
+status-encrypted-tag = [ENCRYPTED]
 status-help-hint = F10/Ctrl+H help
 status-mark = -- MARK --  Ctrl+C copy  F8/Ctrl+K cancel
 
@@ -85,6 +86,13 @@ new-file = New file { $file }
 kept-current-file = Kept the current file
 is-folder = { $name } is a folder
 open-not-utf8 = Can't open { $file }: not a UTF-8 text file
+crypt-no-key = there is no key at { $path }
+crypt-no-key-place = there is no settings folder to keep a key in
+crypt-wrong-key = it was encrypted to another key
+crypt-damaged = the encrypted file is damaged
+crypt-not-utf8 = the decrypted text is not UTF-8
+crypt-unsupported = this build of aued can't open encrypted files
+key-created = Saved encrypted as { $file }. New key made at { $path }: keep a copy of it; without it the file can't be opened
 open-failed = Can't open { $file }: { $error }
 
 ## Editing

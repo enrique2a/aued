@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use ropey::Rope;
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
+use crate::crypt::{self, Keys};
+
 /// A recorded change, kept so it can be inverted for undo/redo.
 ///
 /// `cursor_before` is the cursor position to restore on undo. It can't be
@@ -81,6 +83,9 @@ pub struct Buffer {
     /// Whether the next single-char edit may merge into the top undo step.
     /// Closed by cursor movement, undo/redo, saving and larger edits.
     group_open: bool,
+    /// The public keys the file is saved encrypted to; `None` for a plain
+    /// file. Once encrypted, a buffer is always saved encrypted.
+    encrypt_to: Option<Vec<String>>,
 }
 
 impl Buffer {
@@ -95,17 +100,40 @@ impl Buffer {
             redo_stack: Vec::new(),
             saved_at: Some(0),
             group_open: false,
+            encrypt_to: None,
         }
     }
 
-    /// Reads a UTF-8 file from disk into a new buffer.
+    /// Reads a UTF-8 file from disk into a new buffer. An encrypted
+    /// (age) file fails with [`crypt::CryptError::NoKey`]: use
+    /// [`Buffer::open_with`] to open those.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        Self::open_with(path, &mut Keys::new(None))
+    }
+
+    /// Reads a UTF-8 file, or an age file decrypted with `keys`, into a
+    /// new buffer. A decrypted file is saved encrypted again, to the same
+    /// key. Text that isn't UTF-8 fails with `InvalidData`; problems with
+    /// the encryption carry a [`crypt::CryptError`].
+    pub fn open_with(path: impl AsRef<Path>, keys: &mut Keys) -> io::Result<Self> {
         let path = path.as_ref();
-        let text = fs::read_to_string(path)?;
+        let bytes = fs::read(path)?;
         let mut buffer = Self::new();
+        let text = if crypt::is_age(&bytes) {
+            let (text, public) = decrypt_file(&bytes, keys)?;
+            buffer.encrypt_to = Some(vec![public]);
+            text
+        } else {
+            String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+        };
         buffer.rope = Rope::from_str(&text);
         buffer.path = Some(path.to_path_buf());
         Ok(buffer)
+    }
+
+    /// Whether the buffer is saved encrypted.
+    pub fn is_encrypted(&self) -> bool {
+        self.encrypt_to.is_some()
     }
 
     /// Creates a new, empty, unsaved buffer already associated with `path`,
@@ -130,10 +158,40 @@ impl Buffer {
         self.save_as(path)
     }
 
-    /// Writes the buffer to `path` and adopts it as the buffer's path.
+    /// Like [`Buffer::save_as`], but a name ending in `.age` saves the
+    /// buffer encrypted to the key in `keys`, which is made first if there
+    /// is none yet. Returns whether the key was just made, so the user
+    /// can be told to keep a copy of it.
+    pub fn save_as_with(&mut self, path: impl AsRef<Path>, keys: &mut Keys) -> io::Result<bool> {
+        let path = path.as_ref();
+        let wants_age = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("age"));
+        if !wants_age || self.is_encrypted() {
+            self.save_as(path)?;
+            return Ok(false);
+        }
+        let (public, created) = own_public_key(keys)?;
+        self.encrypt_to = Some(vec![public]);
+        if let Err(e) = self.save_as(path) {
+            self.encrypt_to = None;
+            return Err(e);
+        }
+        Ok(created)
+    }
+
+    /// Writes the buffer to `path` and adopts it as the buffer's path. An
+    /// encrypted buffer is written to a temporary file next to `path` and
+    /// then moved over it, so a failure never leaves half a file.
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         let path = path.as_ref();
-        fs::write(path, self.rope.to_string())?;
+        match &self.encrypt_to {
+            None => fs::write(path, self.rope.to_string())?,
+            Some(recipients) => {
+                let bytes = encrypt_text(&self.rope.to_string(), recipients)?;
+                write_replacing(path, &bytes)?;
+            }
+        }
         self.path = Some(path.to_path_buf());
         self.saved_at = Some(self.undo_stack.len());
         self.group_open = false;
@@ -867,6 +925,63 @@ impl Default for Buffer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The text in an age file, and the public key of the key that opened it.
+#[cfg(feature = "encryption")]
+fn decrypt_file(bytes: &[u8], keys: &mut Keys) -> io::Result<(String, String)> {
+    let key = keys.key()?;
+    Ok((crypt::decrypt(bytes, key)?, key.public()))
+}
+
+#[cfg(not(feature = "encryption"))]
+fn decrypt_file(_bytes: &[u8], _keys: &mut Keys) -> io::Result<(String, String)> {
+    Err(crypt::CryptError::Unsupported.into())
+}
+
+#[cfg(feature = "encryption")]
+fn encrypt_text(text: &str, recipients: &[String]) -> io::Result<Vec<u8>> {
+    crypt::encrypt(text, recipients)
+}
+
+#[cfg(not(feature = "encryption"))]
+fn encrypt_text(_text: &str, _recipients: &[String]) -> io::Result<Vec<u8>> {
+    Err(crypt::CryptError::Unsupported.into())
+}
+
+/// The public key to encrypt a new file to, the key made first if needed.
+#[cfg(feature = "encryption")]
+fn own_public_key(keys: &mut Keys) -> io::Result<(String, bool)> {
+    let (key, created) = keys.key_or_create()?;
+    Ok((key.public(), created))
+}
+
+#[cfg(not(feature = "encryption"))]
+fn own_public_key(_keys: &mut Keys) -> io::Result<(String, bool)> {
+    Err(crypt::CryptError::Unsupported.into())
+}
+
+/// Writes `bytes` to a temporary file beside `path`, then moves it over
+/// `path`, keeping an existing file's permissions.
+fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut temp_name = std::ffi::OsString::from(".");
+    temp_name.push(name);
+    temp_name.push(".aued-tmp");
+    let temp = path.with_file_name(temp_name);
+    let result = (|| {
+        let mut file = fs::File::create(&temp)?;
+        io::Write::write_all(&mut file, bytes)?;
+        file.sync_all()?;
+        if let Ok(meta) = fs::metadata(path) {
+            fs::set_permissions(&temp, meta.permissions())?;
+        }
+        fs::rename(&temp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 #[cfg(test)]
@@ -1789,5 +1904,141 @@ mod tests {
         buf.move_left(1);
         buf.delete_backward(1);
         assert_eq!(buf.text(), "a");
+    }
+
+    #[cfg(feature = "encryption")]
+    mod encrypted {
+        use super::*;
+        use crate::crypt::CryptError;
+
+        /// A folder with a settings-like place for the key.
+        fn folder(name: &str) -> PathBuf {
+            let dir = temp_path(name);
+            fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        fn reason(e: io::Error) -> Option<CryptError> {
+            CryptError::of(&e)
+        }
+
+        #[test]
+        fn a_name_ending_in_age_saves_encrypted_and_makes_the_key_once() {
+            let dir = folder("enc_new");
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            let mut buffer = Buffer::new();
+            buffer.insert("secreto 秘密");
+            let path = dir.join("notes.txt.age");
+
+            assert!(buffer.save_as_with(&path, &mut keys).unwrap(), "made");
+            assert!(buffer.is_encrypted());
+            assert!(!buffer.is_dirty());
+            let bytes = fs::read(&path).unwrap();
+            assert!(crypt::is_age(&bytes));
+            assert!(!String::from_utf8_lossy(&bytes).contains("secreto"));
+            assert!(dir.join("key.txt").exists());
+
+            // Opened again with a fresh holder, as on the next start.
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            let mut opened = Buffer::open_with(&path, &mut keys).unwrap();
+            assert_eq!(opened.text(), "secreto 秘密");
+            assert!(opened.is_encrypted());
+            assert!(!opened.is_dirty());
+
+            // Ctrl+S keeps it encrypted, and leaves no temporary file.
+            opened.move_document_end();
+            opened.insert("!");
+            opened.save().unwrap();
+            assert!(crypt::is_age(&fs::read(&path).unwrap()));
+            let names: Vec<_> = fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(names.len(), 2, "the key and the file: {names:?}");
+            let again = Buffer::open_with(&path, &mut keys).unwrap();
+            assert_eq!(again.text(), "secreto 秘密!");
+
+            // Another .age name: the same key, not a new one.
+            let mut other = Buffer::new();
+            let made = other
+                .save_as_with(dir.join("other.age"), &mut keys)
+                .unwrap();
+            assert!(!made);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn once_encrypted_it_stays_encrypted_under_any_name() {
+            let dir = folder("enc_stays");
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            let mut buffer = Buffer::new();
+            buffer.insert("x");
+            buffer.save_as_with(dir.join("a.age"), &mut keys).unwrap();
+            buffer.save_as_with(dir.join("b.txt"), &mut keys).unwrap();
+            assert!(crypt::is_age(&fs::read(dir.join("b.txt")).unwrap()));
+
+            // A plain buffer under a plain name stays plain.
+            let mut plain = Buffer::new();
+            plain.insert("y");
+            assert!(!plain.save_as_with(dir.join("c.txt"), &mut keys).unwrap());
+            assert_eq!(fs::read_to_string(dir.join("c.txt")).unwrap(), "y");
+            assert!(!plain.is_encrypted());
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn opening_says_why_it_failed() {
+            let dir = folder("enc_fail");
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            let mut buffer = Buffer::new();
+            buffer.insert("x");
+            let path = dir.join("a.age");
+            buffer.save_as_with(&path, &mut keys).unwrap();
+
+            let no_file = Keys::new(Some(dir.join("missing.txt")));
+            assert_eq!(
+                reason(Buffer::open_with(&path, &mut { no_file }).err().unwrap()),
+                Some(CryptError::NoKey)
+            );
+            assert_eq!(
+                reason(Buffer::open(&path).err().unwrap()),
+                Some(CryptError::NoKey),
+                "no keys at all"
+            );
+            let other = dir.join("other-key.txt");
+            crypt::Key::generate().save_new(&other).unwrap();
+            assert_eq!(
+                reason(
+                    Buffer::open_with(&path, &mut Keys::new(Some(other)))
+                        .err()
+                        .unwrap()
+                ),
+                Some(CryptError::WrongKey)
+            );
+
+            // Plain text that isn't UTF-8 is not an encryption problem.
+            fs::write(dir.join("latin1.txt"), [0xe9]).unwrap();
+            let e = Buffer::open_with(dir.join("latin1.txt"), &mut keys)
+                .err()
+                .unwrap();
+            assert_eq!(e.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(reason(e), None);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
+        fn without_a_place_for_the_key_a_new_age_file_fails_unencrypted() {
+            let dir = folder("enc_nowhere");
+            let mut keys = Keys::new(None);
+            let mut buffer = Buffer::new();
+            buffer.insert("x");
+            let e = buffer
+                .save_as_with(dir.join("a.age"), &mut keys)
+                .unwrap_err();
+            assert_eq!(reason(e), Some(CryptError::NoKey));
+            assert!(!buffer.is_encrypted());
+            assert!(!dir.join("a.age").exists(), "nothing written in plain");
+            fs::remove_dir_all(&dir).unwrap();
+        }
     }
 }

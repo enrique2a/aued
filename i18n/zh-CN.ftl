@@ -44,6 +44,7 @@ settings-no-folder = 没有设置文件夹（未设置 HOME）
 
 status-untitled = [未命名]
 status-read-only-tag = [只读]
+status-encrypted-tag = [已加密]
 status-help-hint = F10/Ctrl+H 帮助
 status-mark = -- 标记 --  Ctrl+C 复制  F8/Ctrl+K 取消
 
@@ -85,6 +86,13 @@ new-file = 新文件 { $file }
 kept-current-file = 保留当前文件
 is-folder = { $name } 是一个文件夹
 open-not-utf8 = 无法打开 { $file }：不是 UTF-8 文本文件
+crypt-no-key = { $path } 没有密钥
+crypt-no-key-place = 没有可存放密钥的设置文件夹
+crypt-wrong-key = 它是用另一个密钥加密的
+crypt-damaged = 加密文件已损坏
+crypt-not-utf8 = 解密后的文本不是 UTF-8
+crypt-unsupported = 此版本的 aued 无法打开加密文件
+key-created = 已加密保存为 { $file }。新密钥已创建于 { $path }：请保留一份副本，没有它就无法打开此文件
 open-failed = 无法打开 { $file }：{ $error }
 
 ## 编辑

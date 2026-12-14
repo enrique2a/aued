@@ -10,6 +10,8 @@
 //! [`is_age`] is always here, so a build without the `encryption` feature
 //! can still tell an encrypted file from a damaged one.
 
+use std::fmt;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The first line of every age file.
@@ -25,12 +27,122 @@ pub fn key_path(settings: &Path) -> PathBuf {
     settings.with_file_name("key.txt")
 }
 
+/// Why encrypting or decrypting failed. It travels inside an
+/// [`io::Error`] (kind `InvalidData`); [`CryptError::of`] gets it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CryptError {
+    /// The file was not encrypted to this key.
+    WrongKey,
+    /// The file is not a valid age file, or it was changed or cut.
+    Damaged,
+    /// The decrypted text is not UTF-8.
+    NotUtf8,
+    /// A public key to encrypt to is not an `age1pq1…` key.
+    BadRecipient,
+    /// The key file holds no usable `AGE-SECRET-KEY-PQ-1…` line.
+    BadKey,
+    /// There is no key file (or no place for one) to open the file with.
+    NoKey,
+    /// This build has no encryption (the `encryption` feature is off).
+    Unsupported,
+}
+
+impl CryptError {
+    /// The reason inside `error`, if it came from here.
+    pub fn of(error: &io::Error) -> Option<Self> {
+        error.get_ref()?.downcast_ref::<Self>().copied()
+    }
+}
+
+impl fmt::Display for CryptError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::WrongKey => "the file was not encrypted to this key",
+            Self::Damaged => "the encrypted file is damaged",
+            Self::NotUtf8 => "the decrypted text is not UTF-8",
+            Self::BadRecipient => "not a post-quantum age public key",
+            Self::BadKey => "no post-quantum age key found",
+            Self::NoKey => "there is no key to open it with",
+            Self::Unsupported => "this build can't open encrypted files",
+        })
+    }
+}
+
+impl std::error::Error for CryptError {}
+
+impl From<CryptError> for io::Error {
+    fn from(error: CryptError) -> Self {
+        io::Error::new(io::ErrorKind::InvalidData, error)
+    }
+}
+
+/// The key, read from its file when first needed and kept from then on.
+/// A front end makes one at start with [`key_path`].
+pub struct Keys {
+    path: Option<PathBuf>,
+    #[cfg(feature = "encryption")]
+    key: Option<Key>,
+}
+
+impl Keys {
+    /// Keys from the file at `path`; `None` where there is no place for
+    /// one (no settings folder), so encrypted files can't be opened.
+    pub fn new(path: Option<PathBuf>) -> Self {
+        Self {
+            path,
+            #[cfg(feature = "encryption")]
+            key: None,
+        }
+    }
+
+    /// Where the key file is (or would be).
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// The key, read from its file the first time. No file gives
+    /// [`CryptError::NoKey`].
+    #[cfg(feature = "encryption")]
+    pub fn key(&mut self) -> io::Result<&Key> {
+        if self.key.is_none() {
+            let path = self.path.as_deref().ok_or(CryptError::NoKey)?;
+            let key = Key::load(path).map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound => CryptError::NoKey.into(),
+                _ => e,
+            })?;
+            self.key = Some(key);
+        }
+        Ok(self.key.as_ref().expect("just loaded"))
+    }
+
+    /// The key, made and saved first if there is none yet; `true` when it
+    /// was just made, so the user can be told to keep a copy.
+    #[cfg(feature = "encryption")]
+    pub fn key_or_create(&mut self) -> io::Result<(&Key, bool)> {
+        let missing = match self.key() {
+            Ok(_) => false,
+            Err(e) if CryptError::of(&e) == Some(CryptError::NoKey) => true,
+            Err(e) => return Err(e),
+        };
+        let created = match (&self.path, missing) {
+            (Some(path), true) => {
+                let key = Key::generate();
+                key.save_new(path)?;
+                self.key = Some(key);
+                true
+            }
+            (None, true) => return Err(CryptError::NoKey.into()),
+            _ => false,
+        };
+        Ok((self.key.as_ref().expect("loaded or made"), created))
+    }
+}
+
 #[cfg(feature = "encryption")]
 pub use with_age::*;
 
 #[cfg(feature = "encryption")]
 mod with_age {
-    use std::fmt;
     use std::fs;
     use std::io::{self, Read, Write};
     use std::iter;
@@ -39,48 +151,7 @@ mod with_age {
     use age::pq;
     use age::secrecy::ExposeSecret;
 
-    /// Why encrypting or decrypting failed. It travels inside an
-    /// [`io::Error`] (kind `InvalidData`); [`CryptError::of`] gets it back.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum CryptError {
-        /// The file was not encrypted to this key.
-        WrongKey,
-        /// The file is not a valid age file, or it was changed or cut.
-        Damaged,
-        /// The decrypted text is not UTF-8.
-        NotUtf8,
-        /// A public key to encrypt to is not an `age1pq1…` key.
-        BadRecipient,
-        /// The key file holds no usable `AGE-SECRET-KEY-PQ-1…` line.
-        BadKey,
-    }
-
-    impl CryptError {
-        /// The reason inside `error`, if it came from here.
-        pub fn of(error: &io::Error) -> Option<Self> {
-            error.get_ref()?.downcast_ref::<Self>().copied()
-        }
-    }
-
-    impl fmt::Display for CryptError {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str(match self {
-                Self::WrongKey => "the file was not encrypted to this key",
-                Self::Damaged => "the encrypted file is damaged",
-                Self::NotUtf8 => "the decrypted text is not UTF-8",
-                Self::BadRecipient => "not a post-quantum age public key",
-                Self::BadKey => "no post-quantum age key found",
-            })
-        }
-    }
-
-    impl std::error::Error for CryptError {}
-
-    impl From<CryptError> for io::Error {
-        fn from(error: CryptError) -> Self {
-            io::Error::new(io::ErrorKind::InvalidData, error)
-        }
-    }
+    use super::CryptError;
 
     /// A post-quantum age key: the secret that opens files, and the
     /// public key they are encrypted to.
