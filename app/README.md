@@ -8,7 +8,9 @@ come from the same `i18n/*.ftl` files as the console, through the library.
 Work in progress. What works:
 
 - Tabs, like a browser's: each holds one file with its own cursor,
-  selection, undo history and scroll position. Ctrl+T or + for a new tab,
+  selection, undo history and scroll position. Ctrl+T, + or a
+  double-click on the strip's empty space for a new tab, right after the
+  active one,
   Ctrl+O to open, Ctrl+W or × to close (asking first if there are unsaved
   changes; the middle button closes too), Ctrl+Tab and Ctrl+Shift+Tab or a
   click to switch, and drag to reorder (a long press first on phones). A

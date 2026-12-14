@@ -28,7 +28,7 @@ class TabInfo {
 }
 
 /// The tabs across the top, like a browser's: click to switch, × to close,
-/// drag to reorder, + for a new tab. Scrolls sideways when there are more
+/// drag to reorder, + or a double-click on the empty space for a new tab. Scrolls sideways when there are more
 /// tabs than fit, keeping the active one in view.
 class TabStrip extends StatefulWidget {
   const TabStrip({
@@ -82,6 +82,28 @@ class _TabStripState extends State<TabStrip> {
   // itself switches at once rather than waiting to see if one follows.
   int? _lastTap;
   DateTime _lastTapAt = DateTime(0);
+
+  // The last press on the strip's empty space and when: a second one
+  // soon after is a double-click there, which opens a new tab.
+  DateTime _blankAt = DateTime(0);
+
+  void _blankDown(PointerDownEvent event) {
+    final onTab = _keys.values.any((key) {
+      final box = key.currentContext?.findRenderObject();
+      return box is RenderBox &&
+          box.attached &&
+          box.paintBounds.contains(box.globalToLocal(event.position));
+    });
+    final now = DateTime.now();
+    if (onTab) {
+      _blankAt = DateTime(0);
+    } else if (now.difference(_blankAt) <= kDoubleTapTimeout) {
+      _blankAt = DateTime(0);
+      widget.onNew();
+    } else {
+      _blankAt = now;
+    }
+  }
 
   void _tapped(int index) {
     final id = widget.tabs[index].id;
@@ -161,43 +183,55 @@ class _TabStripState extends State<TabStrip> {
         child: Row(
           children: [
             Expanded(
-              child: ReorderableListView.builder(
-                scrollController: _scroll,
-                scrollDirection: Axis.horizontal,
-                buildDefaultDragHandles: false,
-                itemCount: widget.tabs.length,
-                onReorderItem: (from, to) {
-                  if (to != from) widget.onMove(from, to);
-                },
-                proxyDecorator: (child, index, animation) =>
-                    Material(elevation: 4, color: scheme.surface, child: child),
-                itemBuilder: (context, i) {
-                  final tab = widget.tabs[i];
-                  final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
-                  final child = _Tab(
-                    key: key,
-                    index: i,
-                    info: tab,
-                    active: i == widget.active,
-                    tr: widget.tr,
-                    onSelect: () => _tapped(i),
-                    onClose: () => widget.onClose(i),
-                    onMenu: widget.onMenu == null
-                        ? null
-                        : (at) => widget.onMenu!(i, at),
-                  );
-                  return KeyedSubtree(
-                    key: ValueKey(tab.id),
-                    // A mouse drags a tab at once; a finger needs a long
-                    // press, so a swipe still scrolls the strip.
-                    child: touchPlatform
-                        ? ReorderableDelayedDragStartListener(
-                            index: i,
-                            child: child,
-                          )
-                        : ReorderableDragStartListener(index: i, child: child),
-                  );
-                },
+              // A double-click on the space after the tabs: a new tab.
+              child: Listener(
+                key: const Key('tab-strip-space'),
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: _blankDown,
+                child: ReorderableListView.builder(
+                  scrollController: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  buildDefaultDragHandles: false,
+                  itemCount: widget.tabs.length,
+                  onReorderItem: (from, to) {
+                    if (to != from) widget.onMove(from, to);
+                  },
+                  proxyDecorator: (child, index, animation) => Material(
+                    elevation: 4,
+                    color: scheme.surface,
+                    child: child,
+                  ),
+                  itemBuilder: (context, i) {
+                    final tab = widget.tabs[i];
+                    final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
+                    final child = _Tab(
+                      key: key,
+                      index: i,
+                      info: tab,
+                      active: i == widget.active,
+                      tr: widget.tr,
+                      onSelect: () => _tapped(i),
+                      onClose: () => widget.onClose(i),
+                      onMenu: widget.onMenu == null
+                          ? null
+                          : (at) => widget.onMenu!(i, at),
+                    );
+                    return KeyedSubtree(
+                      key: ValueKey(tab.id),
+                      // A mouse drags a tab at once; a finger needs a long
+                      // press, so a swipe still scrolls the strip.
+                      child: touchPlatform
+                          ? ReorderableDelayedDragStartListener(
+                              index: i,
+                              child: child,
+                            )
+                          : ReorderableDragStartListener(
+                              index: i,
+                              child: child,
+                            ),
+                    );
+                  },
+                ),
               ),
             ),
             if (widget.onList case final onList?)

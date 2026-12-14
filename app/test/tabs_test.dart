@@ -105,7 +105,8 @@ void main() {
     expect(ws.tabCount, 3);
     await press(tester, LogicalKeyboardKey.enter);
     expect(ws.text, '\n');
-    expect(find.byKey(const Key('tab-dirty-2')), findsOneWidget);
+    // It went right after a.txt, the active tab.
+    expect(find.byKey(const Key('tab-dirty-1')), findsOneWidget);
     expect(find.byKey(const Key('tab-dirty-0')), findsNothing);
   });
 
@@ -315,6 +316,52 @@ void main() {
       expect(ws.tabCount, 3);
       expect(find.byKey(const Key('open-files')), findsOneWidget);
       expect(find.byKey(const Key('open-file-3')), findsNothing);
+    });
+  });
+
+  group('a new tab', () {
+    Future<void> doubleClickSpace(WidgetTester tester) async {
+      // Near the right end of the strip, past the tabs.
+      final strip = tester.getRect(find.byKey(const Key('tab-strip-space')));
+      final at = Offset(strip.right - 10, strip.center.dy);
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(at);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a double-click on the empty space opens one after the '
+        'active tab', (tester) async {
+      ws.open('${dir.path}/a.txt');
+      ws.open('${dir.path}/b.txt');
+      await show(tester);
+      await tester.tap(find.byKey(const Key('tab-0')));
+      await tester.pumpAndSettle();
+      await doubleClickSpace(tester);
+      expect(names(), ['a.txt', '[Untitled]', 'b.txt']);
+      expect(ws.activeTab, 1);
+
+      // One click there does nothing.
+      final strip = tester.getRect(find.byKey(const Key('tab-strip-space')));
+      await tester.tapAt(Offset(strip.right - 10, strip.center.dy));
+      await tester.pump(const Duration(seconds: 1));
+      expect(ws.tabCount, 3);
+    });
+
+    testWidgets('Ctrl+T and + open it after the active tab too', (
+      tester,
+    ) async {
+      ws.open('${dir.path}/a.txt');
+      ws.open('${dir.path}/b.txt');
+      await show(tester);
+      await tester.tap(find.byKey(const Key('tab-0')));
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.keyT, ctrl: true);
+      expect(names(), ['a.txt', '[Untitled]', 'b.txt']);
+      await tester.tap(find.byKey(const Key('tab-new')));
+      await tester.pumpAndSettle();
+      expect(names(), ['a.txt', '[Untitled]', '[Untitled]', 'b.txt']);
+      expect(ws.activeTab, 2);
     });
   });
 

@@ -584,7 +584,8 @@ pub unsafe extern "C" fn aued_tab_switch(ws: *mut Workspace, index: usize) -> bo
     with_ws(ws, false, |ws| ws.switch_to(index))
 }
 
-/// Adds an empty tab at the end, makes it active and returns its index.
+/// Adds an empty tab right after the active one, makes it active and
+/// returns its index.
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_new(ws: *mut Workspace) -> usize {
     with_ws(ws, 0, |ws| ws.new_tab())
@@ -1627,9 +1628,10 @@ mod tests {
             assert_eq!(take(aued_doc_text(ws)), "BBB");
             assert!(!aued_tab_move(ws, 0, 3));
 
-            assert_eq!(aued_tab_new(ws), 3);
+            assert_eq!(aued_tab_new(ws), 1, "right after the active tab");
             assert_eq!(aued_tab_count(ws), 4);
-            aued_tab_close(ws, 3);
+            assert_eq!(take(aued_doc_text(ws)), "");
+            aued_tab_close(ws, 1);
             aued_tab_close(ws, 99);
             assert_eq!(aued_tab_count(ws), 3);
             aued_workspace_free(ws);

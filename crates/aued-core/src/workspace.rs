@@ -184,12 +184,14 @@ impl Workspace {
             .position(|b| b.path().is_some_and(|p| same_file_key(p) == wanted))
     }
 
-    /// Adds an empty, untitled tab after the others and makes it active.
+    /// Adds an empty, untitled tab right after the active one, as VS Code
+    /// does, and makes it active.
     pub fn new_tab(&mut self) -> usize {
         let id = self.fresh_id();
-        self.buffers.push(Buffer::new());
-        self.tabs.push(TabMeta::new(id));
-        self.active = self.buffers.len() - 1;
+        let at = self.active + 1;
+        self.buffers.insert(at, Buffer::new());
+        self.tabs.insert(at, TabMeta::new(id));
+        self.active = at;
         self.active
     }
 
@@ -487,12 +489,23 @@ mod tests {
     }
 
     #[test]
-    fn new_tab_adds_an_empty_active_tab_at_the_end() {
+    fn new_tab_adds_an_empty_active_tab_after_the_active_one() {
         let mut ws = Workspace::new();
+        ws.active_mut().insert("a");
         assert_eq!(ws.new_tab(), 1);
         assert_eq!(ws.active_index(), 1);
         assert_eq!(ws.active().text(), "");
         assert_eq!(ws.len(), 2);
+        ws.active_mut().insert("c");
+
+        // From the first tab: between it and the next, which keep their ids.
+        let (first, last) = (ws.id(0), ws.id(1));
+        ws.switch_to(0);
+        assert_eq!(ws.new_tab(), 1);
+        ws.active_mut().insert("b");
+        assert_eq!(order(&ws), "abc");
+        assert_eq!((ws.id(0), ws.id(2)), (first, last));
+        assert!(ws.id(1) != first && ws.id(1) != last);
     }
 
     #[test]

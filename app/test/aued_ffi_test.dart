@@ -112,8 +112,8 @@ void main() {
     expect(ws.tabIsDirty(2), isFalse);
     expect(ws.moveTab(2, 0), isTrue);
     expect(ws.activeTab, 0);
-    expect(ws.newTab(), 3);
-    ws.closeTab(3);
+    expect(ws.newTab(), 1, reason: 'right after the active tab');
+    ws.closeTab(1);
     expect(ws.tabCount, 3);
   });
 
