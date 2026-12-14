@@ -321,6 +321,61 @@ void main() {
     expect(clipboard, 'dos');
   });
 
+  testWidgets('the menu copies the word and the line right-clicked', (
+    tester,
+  ) async {
+    final s = await show(tester, 'uno dos\n\ntres');
+    Future<void> menu(Offset at) async {
+      final g = await tester.startGesture(
+        at,
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+    }
+
+    await menu(onText(tester, s, 5));
+    await tester.tap(find.byKey(const Key('context-copy-word')));
+    await tester.pumpAndSettle();
+    expect((clipboard, status()), ('dos', 'Copied word'));
+
+    await menu(onText(tester, s, 1));
+    await tester.tap(find.byKey(const Key('context-copy-line')));
+    await tester.pumpAndSettle();
+    expect((clipboard, status()), ('uno dos\n', 'Copied line'));
+
+    // The empty line: no word there, but a line.
+    await menu(Offset(s.textLeft + 2, TabStrip.height + 21 + 10));
+    expect(enabled(tester, 'context-copy-word'), isFalse);
+    expect(enabled(tester, 'context-copy-line'), isTrue);
+    await tester.tap(find.byKey(const Key('context-copy-line')));
+    await tester.pumpAndSettle();
+    expect(clipboard, '\n');
+
+    // A locked tab copies all the same.
+    ws.setTabReadOnly(0, true);
+    await menu(onText(tester, s, 1));
+    expect(enabled(tester, 'context-copy-word'), isTrue);
+    await tester.tap(find.byKey(const Key('context-copy-word')));
+    await tester.pumpAndSettle();
+    expect(clipboard, 'uno');
+  });
+
+  testWidgets('a long press, then Copy word', (tester) async {
+    final s = await show(tester, 'uno dos');
+    final g = await tester.startGesture(
+      onText(tester, s, 1),
+      kind: PointerDeviceKind.touch,
+    );
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 50));
+    await g.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('context-copy-word')));
+    await tester.pumpAndSettle();
+    expect(clipboard, 'uno');
+  });
+
   testWidgets('in a locked tab the menu only copies and selects', (
     tester,
   ) async {

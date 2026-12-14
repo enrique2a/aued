@@ -776,6 +776,18 @@ class EditorViewState extends State<EditorView>
   /// Alt+W: the current or next word.
   void _copyWord() => _copy(_ws.copyWord(), 'copied-word', 'no-word');
 
+  /// The word at `pos`, as the context menu's Copy word: from its start,
+  /// since at a word's end Alt+W takes the next one.
+  void _copyWordAt(int pos) {
+    final range = _ws.wordRangeAt(pos);
+    if (range == null) return _copyWord();
+    final cursor = _ws.cursor;
+    _ws.cursor = range.$1;
+    final text = _ws.copyWord();
+    _ws.cursor = cursor;
+    _copy(text, 'copied-word', 'no-word');
+  }
+
   /// Alt+L, Alt+↑ and Alt+↓: the current (0), previous (-1) or next (1)
   /// line.
   void _copyLine(int offset) => switch (offset) {
@@ -1475,9 +1487,12 @@ class EditorViewState extends State<EditorView>
   }
 
   /// The menu of a right-click or a long press, at `at` (global): undo,
-  /// redo, cut, copy, paste and select all, greyed when they can't act.
-  Future<void> _showContextMenu(Offset at) async {
+  /// redo, cut, copy, the word or line under it, paste and the
+  /// selections, greyed when they can't act.
+  /// `word` is where the click or press was, whose word Copy word takes.
+  Future<void> _showContextMenu(Offset at, {int? word}) async {
     final tr = widget.tr;
+    final wordAt = word ?? _ws.cursor;
     final editable = !_readOnly;
     final selected = _hasSelection;
     final overlay =
@@ -1523,6 +1538,20 @@ class EditorViewState extends State<EditorView>
           tr('context-copy-line-number'),
           '',
           _copyLineNumber,
+        ),
+        _menuItem(
+          'context-copy-word',
+          tr('panel-copy-word'),
+          'Alt+W',
+          () => _copyWordAt(wordAt),
+          enabled: _ws.wordRangeAt(wordAt) != null,
+        ),
+        _menuItem(
+          'context-copy-line',
+          tr('panel-copy-line'),
+          'Alt+L',
+          () => _copyLine(0),
+          enabled: _ws.lengthChars > 0,
         ),
         _menuItem(
           'context-paste',
@@ -2197,21 +2226,22 @@ class EditorViewState extends State<EditorView>
       _ws.cursor = pos;
       _moved();
     }
-    _showContextMenu(at);
+    _showContextMenu(at, word: pos);
   }
 
   /// A finger held still: selects the word under it, then the menu.
   void _onLongPress(Offset at) {
     if (_pointer == null || _touchScrolling || !mounted) return;
     _longPressed = true;
-    final range = _ws.wordRangeAt(_positionAt(_downAt));
+    final pressed = _positionAt(_downAt);
+    final range = _ws.wordRangeAt(pressed);
     if (range != null) {
       _ws.setMark(range.$1);
       _ws.cursor = range.$2;
       _temporaryMark = true;
       _moved();
     }
-    _showContextMenu(at);
+    _showContextMenu(at, word: pressed);
   }
 
   void _onPointerMove(PointerMoveEvent e) {
