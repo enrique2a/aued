@@ -1,5 +1,10 @@
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
-import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
+import 'package:flutter/gestures.dart'
+    show
+        GestureBinding,
+        PointerScrollEvent,
+        PointerSignalEvent,
+        kDoubleTapTimeout;
 import 'package:material_ui/material_ui.dart';
 
 import 'editor_app.dart' show Translate;
@@ -32,8 +37,11 @@ class TabInfo {
 }
 
 /// The tabs across the top, like a browser's: click to switch, × to close,
-/// drag to reorder, + or a double-click on the empty space for a new tab. Scrolls sideways when there are more
-/// tabs than fit, keeping the active one in view.
+/// drag to reorder, + or a double-click on the empty space for a new tab.
+/// Scrolls sideways when there are more tabs than fit, keeping the active
+/// one in view: with a finger or touchpad, the mouse wheel, or the scroll
+/// bar along its bottom (always there with a mouse; on touch screens it
+/// shows while the tabs move).
 class TabStrip extends StatefulWidget {
   const TabStrip({
     super.key,
@@ -125,6 +133,24 @@ class _TabStripState extends State<TabStrip> {
 
   final Map<int, GlobalKey> _keys = {};
 
+  /// The mouse wheel's up and down move the tabs sideways; a sideways
+  /// wheel, a touchpad or Shift+wheel already do, through the list.
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_scroll.hasClients) return;
+    final delta = event.scrollDelta;
+    if (delta.dx != 0 || delta.dy == 0) return;
+    final position = _scroll.position;
+    final target = (position.pixels + delta.dy).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+    if (target == position.pixels) return;
+    GestureBinding.instance.pointerSignalResolver.register(
+      event,
+      (_) => _scroll.jumpTo(target),
+    );
+  }
+
   @override
   void dispose() {
     _scroll.dispose();
@@ -192,49 +218,58 @@ class _TabStripState extends State<TabStrip> {
                 key: const Key('tab-strip-space'),
                 behavior: HitTestBehavior.translucent,
                 onPointerDown: _blankDown,
-                child: ReorderableListView.builder(
-                  scrollController: _scroll,
-                  scrollDirection: Axis.horizontal,
-                  buildDefaultDragHandles: false,
-                  itemCount: widget.tabs.length,
-                  onReorderItem: (from, to) {
-                    if (to != from) widget.onMove(from, to);
-                  },
-                  proxyDecorator: (child, index, animation) => Material(
-                    elevation: 4,
-                    color: scheme.surface,
-                    child: child,
+                onPointerSignal: _wheel,
+                child: Scrollbar(
+                  key: const Key('tab-scroll-bar'),
+                  controller: _scroll,
+                  scrollbarOrientation: ScrollbarOrientation.bottom,
+                  thumbVisibility: !touchPlatform,
+                  interactive: true,
+                  thickness: touchPlatform ? 4 : 6,
+                  child: ReorderableListView.builder(
+                    scrollController: _scroll,
+                    scrollDirection: Axis.horizontal,
+                    buildDefaultDragHandles: false,
+                    itemCount: widget.tabs.length,
+                    onReorderItem: (from, to) {
+                      if (to != from) widget.onMove(from, to);
+                    },
+                    proxyDecorator: (child, index, animation) => Material(
+                      elevation: 4,
+                      color: scheme.surface,
+                      child: child,
+                    ),
+                    itemBuilder: (context, i) {
+                      final tab = widget.tabs[i];
+                      final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
+                      final child = _Tab(
+                        key: key,
+                        index: i,
+                        info: tab,
+                        active: i == widget.active,
+                        tr: widget.tr,
+                        onSelect: () => _tapped(i),
+                        onClose: () => widget.onClose(i),
+                        onMenu: widget.onMenu == null
+                            ? null
+                            : (at) => widget.onMenu!(i, at),
+                      );
+                      return KeyedSubtree(
+                        key: ValueKey(tab.id),
+                        // A mouse drags a tab at once; a finger needs a long
+                        // press, so a swipe still scrolls the strip.
+                        child: touchPlatform
+                            ? ReorderableDelayedDragStartListener(
+                                index: i,
+                                child: child,
+                              )
+                            : ReorderableDragStartListener(
+                                index: i,
+                                child: child,
+                              ),
+                      );
+                    },
                   ),
-                  itemBuilder: (context, i) {
-                    final tab = widget.tabs[i];
-                    final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
-                    final child = _Tab(
-                      key: key,
-                      index: i,
-                      info: tab,
-                      active: i == widget.active,
-                      tr: widget.tr,
-                      onSelect: () => _tapped(i),
-                      onClose: () => widget.onClose(i),
-                      onMenu: widget.onMenu == null
-                          ? null
-                          : (at) => widget.onMenu!(i, at),
-                    );
-                    return KeyedSubtree(
-                      key: ValueKey(tab.id),
-                      // A mouse drags a tab at once; a finger needs a long
-                      // press, so a swipe still scrolls the strip.
-                      child: touchPlatform
-                          ? ReorderableDelayedDragStartListener(
-                              index: i,
-                              child: child,
-                            )
-                          : ReorderableDragStartListener(
-                              index: i,
-                              child: child,
-                            ),
-                    );
-                  },
                 ),
               ),
             ),

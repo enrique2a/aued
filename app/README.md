@@ -8,17 +8,19 @@ come from the same `i18n/*.ftl` files as the console, through the library.
 Work in progress. What works:
 
 - Tabs, like a browser's: each holds one file with its own cursor,
-  selection, undo history and scroll position. Ctrl+T, + or a
-  double-click on the strip's empty space for a new tab, right after the
-  active one,
+  selection, undo history and scroll position. Ctrl+T, + or a double-click
+  on the strip's empty space for a new tab, right after the active one,
   Ctrl+O to open, Ctrl+W or × to close (asking first if there are unsaved
   changes; the middle button closes too), Ctrl+Tab and Ctrl+Shift+Tab or a
   click to switch, and drag to reorder (a long press first on phones). A
-  dot marks unsaved tabs; the strip scrolls when there are many. Opening a
-  file that is already open switches to its tab, and a file opened from an
-  empty untitled tab takes its place. Closing the window, Ctrl+Q or Quit
-  in the File menu asks first if anything is unsaved (iOS has no Quit:
-  apps there don't close themselves).
+  dot marks unsaved tabs; the strip scrolls when there are many: with a
+  finger or touchpad, the mouse wheel (up and down move it sideways), or
+  the scroll bar along its bottom (always there with a mouse; on touch
+  screens it shows while the tabs move). Opening a file that is already
+  open switches to its tab, and a file opened from an empty untitled tab
+  takes its place. Closing the window, Ctrl+Q or Quit in the File menu
+  asks first if anything is unsaved (iOS has no Quit: apps there don't
+  close themselves).
 - A double-click on a tab, or Rename… in its menu, renames it: an
   untitled tab takes the name (shown on the tab and offered by Save as),
   and a tab with a file has the file renamed in its folder, its unsaved
