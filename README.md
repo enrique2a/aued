@@ -113,15 +113,17 @@ aued opens and saves files encrypted in the age format
 
 - To encrypt a file, save it with a name ending in `.age` (Save as, or
   Ctrl+S on an untitled file or one started as `aued notes.age`). The
-  console asks: `1` = my key, `2` = a password.
+  console asks `1` = my key, `2` = a password; the app asks the same in
+  a dialog (where `1` and `2` work too).
 - With the key: the first time, aued makes a key in `key.txt` next
   to the settings file (readable only by you on Linux and macOS) and says
   where it is. **Keep a copy of it somewhere safe: without it the files
   can't be opened.** To use a key you already have, put it in that file
   (`age-keygen -pq -o key.txt`).
-- With a password: type it twice (it shows as `*`). **If you lose it, the
-  file can't be opened.** Opening the file asks for it; a wrong one asks
-  again, and Esc opens nothing. aued keeps it in memory while the file is
+- With a password: type it twice (it shows as `*`, or hidden dots in the
+  app, which can show it). **If you lose it, the file can't be opened.**
+  Opening the file asks for it, also for a file named on the command
+  line; a wrong one asks again, and Esc (Cancel) opens nothing. aued keeps it in memory while the file is
   open, so Ctrl+S saves with it again without asking.
 - Opening a file encrypted to the key decrypts it with that key, whatever
   its name; the status bar shows `[ENCRYPTED]`. Ctrl+S saves it encrypted
@@ -132,9 +134,8 @@ aued opens and saves files encrypted in the age format
 - If the key is missing or is not the one the file was encrypted to, aued
   says so and opens nothing.
 - The text is in plain form in memory and in the clipboard while you edit.
-- The graphical app works the same way with the key: Save as with a
-  `.age` name, and the tab (and the list of open files on a phone) shows
-  a key icon. It can't use passwords yet.
+- In the app, an encrypted tab (and the file in the list of open files on
+  a phone) shows a key icon, for the key and for a password alike.
 
 This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
 `encryption` Cargo feature, on by default. It brings about 130 crates,

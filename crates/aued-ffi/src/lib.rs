@@ -57,7 +57,7 @@ use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 2;
+pub const API_VERSION: u32 = 3;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -105,6 +105,10 @@ pub enum AuedStatus {
     BadKey = 12,
     /// An encrypted file whose text isn't UTF-8.
     DecryptedNotUtf8 = 13,
+    /// A file encrypted with a password, opened without one.
+    NeedsPassword = 14,
+    /// The password does not open the file.
+    WrongPassword = 15,
 }
 
 /// A cursor movement for [`aued_doc_move`].
@@ -160,11 +164,9 @@ fn status_of(error: &io::Error) -> AuedStatus {
     if let Some(reason) = CryptError::of(error) {
         return match reason {
             CryptError::NoKey => AuedStatus::NoKey,
-            // No password support here yet: a password file is, as far
-            // as this API can say, not encrypted to the key.
-            CryptError::WrongKey | CryptError::NeedsPassword | CryptError::WrongPassword => {
-                AuedStatus::WrongKey
-            }
+            CryptError::WrongKey => AuedStatus::WrongKey,
+            CryptError::NeedsPassword => AuedStatus::NeedsPassword,
+            CryptError::WrongPassword => AuedStatus::WrongPassword,
             CryptError::Damaged => AuedStatus::Damaged,
             CryptError::NotUtf8 => AuedStatus::DecryptedNotUtf8,
             CryptError::Unsupported => AuedStatus::NoEncryption,
@@ -638,6 +640,26 @@ pub unsafe extern "C" fn aued_tab_open(
     open_with(ws, path, path_len, out_index, |ws, p| ws.open(p))
 }
 
+/// Like `aued_tab_open`, for a file encrypted with a password (which
+/// later saves use again); `aued_tab_open` says `NeedsPassword` for one.
+/// A wrong password gives `WrongPassword`; a plain file opens as usual.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_open_with_password(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    password: *const u8,
+    password_len: usize,
+    out_index: *mut usize,
+) -> AuedStatus {
+    let Some(password) = in_str(password, password_len).filter(|p| !p.is_empty()) else {
+        return invalid("the password is empty or not UTF-8");
+    };
+    open_with(ws, path, path_len, out_index, |ws, p| {
+        ws.open_with_password(p, password)
+    })
+}
+
 /// Like `aued_tab_open`, but a path with nothing there yet opens an empty
 /// tab for it, which the first save creates.
 #[no_mangle]
@@ -655,7 +677,7 @@ unsafe fn open_with(
     path: *const u8,
     path_len: usize,
     out_index: *mut usize,
-    open: fn(&mut Workspace, &Path) -> io::Result<usize>,
+    open: impl FnOnce(&mut Workspace, &Path) -> io::Result<usize>,
 ) -> AuedStatus {
     let Some(path) = in_path(path, path_len) else {
         return invalid("the path is empty or not UTF-8");
@@ -766,6 +788,12 @@ pub unsafe extern "C" fn aued_tab_is_encrypted(ws: *mut Workspace, index: usize)
     with_ws(ws, false, |ws| ws.is_encrypted(index))
 }
 
+/// Whether the tab at `index` is saved encrypted with a password.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_has_password(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.has_password(index))
+}
+
 /// Uses the key next to the settings file at `settings` for encrypted
 /// files (made by the first save to a `.age` name). Until then, encrypted
 /// files can't be opened or made. False for a bad handle or path.
@@ -846,6 +874,52 @@ pub unsafe extern "C" fn aued_doc_save_as(
             Err(e) => status_of(&e),
         }
     })
+}
+
+/// Like `aued_doc_save_as`, but encrypted with `password`, whatever the
+/// name; later saves use it again. A tab encrypted to the key switches to
+/// the password. An empty password is `InvalidArgument`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_save_as_with_password(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    password: *const u8,
+    password_len: usize,
+) -> AuedStatus {
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    let Some(password) = in_str(password, password_len).filter(|p| !p.is_empty()) else {
+        return invalid("the password is empty or not UTF-8");
+    };
+    file_op(ws, |ws| {
+        if Path::new(&path).is_dir() {
+            set_error(format!("{} is a folder", path.display()));
+            return AuedStatus::IsFolder;
+        }
+        match ws.save_active_with_password(&path, password) {
+            Ok(()) => AuedStatus::Ok,
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+/// Whether saving the active tab to `path` should first ask: the key or
+/// a password? True for a `.age` name, unless the tab already has a
+/// password, or `own_path` (Ctrl+S to its file) and it is encrypted to
+/// the key. False for a bad handle or path.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_asks_how_to_encrypt(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    own_path: bool,
+) -> bool {
+    let Some(path) = in_path(path, path_len) else {
+        return false;
+    };
+    with_doc(ws, false, |doc| doc.asks_how_to_encrypt(&path, own_path))
 }
 
 #[no_mangle]
@@ -2074,6 +2148,91 @@ mod tests {
         assert_eq!(kind(&file), 1);
         assert_eq!(kind(&dir.join("b.txt")), 0);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn password_files_save_and_open_with_their_password() {
+        let dir = temp_dir("age-password");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("nota.age").display().to_string();
+        let (pw, wrong) = ("contraseña", "nope");
+        unsafe {
+            let ws = aued_workspace_new();
+            let text = "secreto";
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            assert!(aued_doc_asks_how_to_encrypt(
+                ws,
+                file.as_ptr(),
+                file.len(),
+                false
+            ));
+            let txt = dir.join("nota.txt").display().to_string();
+            assert!(!aued_doc_asks_how_to_encrypt(
+                ws,
+                txt.as_ptr(),
+                txt.len(),
+                false
+            ));
+            assert_eq!(
+                aued_doc_save_as_with_password(ws, file.as_ptr(), file.len(), pw.as_ptr(), 0),
+                AuedStatus::InvalidArgument,
+                "no empty password"
+            );
+            assert_eq!(
+                aued_doc_save_as_with_password(
+                    ws,
+                    file.as_ptr(),
+                    file.len(),
+                    pw.as_ptr(),
+                    pw.len()
+                ),
+                AuedStatus::Ok
+            );
+            assert!(aued_tab_is_encrypted(ws, 0) && aued_tab_has_password(ws, 0));
+            assert!(!aued_tab_has_password(ws, 9));
+            assert!(
+                !aued_doc_asks_how_to_encrypt(ws, file.as_ptr(), file.len(), true),
+                "it has its password"
+            );
+            assert!(crypt::is_password_file(&fs::read(&file).unwrap()));
+            aued_workspace_free(ws);
+
+            let ws = aued_workspace_new();
+            let mut index = 9;
+            assert_eq!(
+                aued_tab_open(ws, file.as_ptr(), file.len(), &mut index),
+                AuedStatus::NeedsPassword
+            );
+            assert_eq!(
+                aued_tab_open_with_password(
+                    ws,
+                    file.as_ptr(),
+                    file.len(),
+                    wrong.as_ptr(),
+                    wrong.len(),
+                    &mut index
+                ),
+                AuedStatus::WrongPassword
+            );
+            assert_eq!(
+                aued_tab_open_with_password(
+                    ws,
+                    file.as_ptr(),
+                    file.len(),
+                    pw.as_ptr(),
+                    pw.len(),
+                    &mut index
+                ),
+                AuedStatus::Ok
+            );
+            assert_eq!(index, 0);
+            assert_eq!(take(aued_doc_text(ws)), "secreto");
+            assert!(aued_tab_has_password(ws, 0));
+            assert_eq!(aued_doc_save(ws), AuedStatus::Ok);
+            assert!(crypt::is_password_file(&fs::read(&file).unwrap()));
+            aued_workspace_free(ws);
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

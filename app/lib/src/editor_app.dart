@@ -44,6 +44,8 @@ String fileErrorText(Translate tr, AuedFileException e, {String? keyPath}) =>
       AuedStatus.noEncryption => tr('crypt-unsupported'),
       AuedStatus.badKey => tr('crypt-bad-key', {'path': keyPath ?? ''}),
       AuedStatus.decryptedNotUtf8 => tr('crypt-not-utf8'),
+      AuedStatus.needsPassword => tr('crypt-needs-password'),
+      AuedStatus.wrongPassword => tr('crypt-wrong-password'),
       _ => e.message,
     };
 
@@ -51,8 +53,15 @@ String fileErrorText(Translate tr, AuedFileException e, {String? keyPath}) =>
 /// doesn't exist yet gets a tab and is created by the first save. The
 /// first one that opened is shown. `-r` or `--read-only` (anywhere) locks
 /// them, or the empty tab if no file is named, as in the console. Returns
-/// the message for the first file that failed, if any.
-String? openFiles(Workspace ws, Translate tr, List<String> args) {
+/// the message for the first file that failed, if any. Files encrypted
+/// with a password go to `needPassword`, to ask for once the editor
+/// shows; without it they fail like the others.
+String? openFiles(
+  Workspace ws,
+  Translate tr,
+  List<String> args, {
+  List<String>? needPassword,
+}) {
   final readOnly = args.any((a) => a == '-r' || a == '--read-only');
   final paths = args.where((a) => a != '-r' && a != '--read-only');
   String? message;
@@ -63,6 +72,10 @@ String? openFiles(Workspace ws, Translate tr, List<String> args) {
       first ??= ws.tabId(index);
       if (readOnly) ws.setTabReadOnly(index, true);
     } on AuedFileException catch (e) {
+      if (e.status == AuedStatus.needsPassword && needPassword != null) {
+        needPassword.add(path);
+        continue;
+      }
       message ??= openErrorMessage(tr, path, e, keyPath: ws.keyPath);
     }
   }
@@ -138,9 +151,13 @@ class AuedApp extends StatefulWidget {
     required this.workspace,
     required this.lang,
     this.message,
+    this.askPasswords = const [],
     this.window,
     this.storage,
   });
+
+  /// Files from the command line that need their password.
+  final List<String> askPasswords;
 
   /// The desktop window, to size from the menu; its size is saved.
   final WindowControl? window;
@@ -227,6 +244,7 @@ class _AuedAppState extends State<AuedApp> {
     tr: _tr,
     lang: _lang,
     message: widget.message,
+    askPasswords: widget.askPasswords,
     window: widget.window,
     storage: widget.storage,
     recent: _recent,
@@ -256,6 +274,7 @@ class EditorApp extends StatefulWidget {
     required this.tr,
     this.lang = 'en',
     this.message,
+    this.askPasswords = const [],
     this.autofocus = true,
     this.themeMode = ThemeMode.system,
     this.languageChoice,
@@ -293,6 +312,9 @@ class EditorApp extends StatefulWidget {
 
   /// A message for the status line, such as an error from opening a file.
   final String? message;
+
+  /// Files from the command line that need their password.
+  final List<String> askPasswords;
   final bool autofocus;
 
   /// The theme without a saved choice.
@@ -342,6 +364,7 @@ class _EditorAppState extends State<EditorApp> {
           tr: widget.tr,
           lang: widget.lang,
           message: widget.message,
+          askPasswords: widget.askPasswords,
           autofocus: widget.autofocus,
           languageChoice: widget.languageChoice,
           window: widget.window,

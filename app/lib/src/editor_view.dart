@@ -25,6 +25,7 @@ import 'help_dialog.dart';
 import 'menus.dart';
 import 'move_pad.dart';
 import 'open_files.dart';
+import 'password_dialogs.dart';
 import 'paths.dart';
 import 'preferences.dart';
 import 'window.dart';
@@ -49,6 +50,7 @@ class EditorView extends StatefulWidget {
     required this.tr,
     this.lang = 'en',
     this.message,
+    this.askPasswords = const [],
     this.autofocus = true,
     this.languageChoice,
     this.window,
@@ -94,6 +96,10 @@ class EditorView extends StatefulWidget {
 
   /// A first message for the status line, such as an error from opening.
   final String? message;
+
+  /// Files from the command line encrypted with a password: each is
+  /// asked for, and opened, once the editor is on screen.
+  final List<String> askPasswords;
   final bool autofocus;
 
   @override
@@ -277,6 +283,14 @@ class EditorViewState extends State<EditorView>
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
+    if (widget.askPasswords.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        for (final path in widget.askPasswords) {
+          if (!mounted) return;
+          await _openWithPassword(path);
+        }
+      });
+    }
   }
 
   @override
@@ -625,9 +639,17 @@ class EditorViewState extends State<EditorView>
 
   /// Ctrl+S: saves a file that has a name; an untitled one goes to Save
   /// as.
-  void _save() {
-    if (_ws.tabPath(_ws.activeTab) == null) {
+  Future<void> _save() async {
+    final path = _ws.tabPath(_ws.activeTab);
+    if (path == null) {
       _openSaveAs();
+      return;
+    }
+    // A new file named .age (as from `aued notes.age`): the key or a
+    // password, so it never lands unencrypted.
+    if (_ws.asksHowToEncrypt(path, ownPath: true)) {
+      await _saveEncrypted(path);
+      _focusEditor();
       return;
     }
     try {
@@ -724,7 +746,16 @@ class EditorViewState extends State<EditorView>
     }
   }
 
-  void _saveTo(String path) {
+  Future<void> _saveTo(String path) async {
+    if (_ws.asksHowToEncrypt(path)) {
+      if (await _saveEncrypted(path)) {
+        if (mounted && _browser != null) _closeBrowser();
+      } else if (mounted && _browser != null) {
+        // Stay in the browser to pick another place or name.
+        _fieldFocus.requestFocus();
+      }
+      return;
+    }
     try {
       final keyMade = _ws.saveAs(path);
       _remember(path);
@@ -740,6 +771,45 @@ class EditorViewState extends State<EditorView>
       _fieldFocus.requestFocus();
       _say(widget.tr('save-failed', {'error': _fileError(e)}));
     }
+  }
+
+  /// Asks "the key or a password?" for a `.age` name and saves to `path`
+  /// that way; says how it went. False if not saved (cancelled or
+  /// failed).
+  Future<bool> _saveEncrypted(String path) async {
+    final tr = widget.tr;
+    final file = shortName(path);
+    final how = await askEncryption(context, tr, file);
+    if (!mounted) return false;
+    if (how == null) {
+      _say(tr('not-saved'));
+      return false;
+    }
+    try {
+      if (how == EncryptWith.key) {
+        final keyMade = _ws.saveAs(path);
+        _say(
+          keyMade
+              ? tr('key-created', {'file': file, 'path': _ws.keyPath!})
+              : tr('saved-as', {'file': file}),
+        );
+      } else {
+        final password = await askNewPassword(context, tr, file);
+        if (!mounted) return false;
+        if (password == null) {
+          _say(tr('not-saved'));
+          return false;
+        }
+        _ws.saveAsWithPassword(path, password);
+        _say(tr('saved-with-password', {'file': file}));
+      }
+    } on AuedFileException catch (e) {
+      _say(tr('save-failed', {'error': _fileError(e)}));
+      return false;
+    }
+    _remember(path);
+    setState(() {});
+    return true;
   }
 
   String _fileError(AuedFileException e) =>
@@ -1828,6 +1898,10 @@ class EditorViewState extends State<EditorView>
     try {
       _changeTabs(() => _ws.openOrNew(path));
     } on AuedFileException catch (e) {
+      if (e.status == AuedStatus.needsPassword) {
+        _openWithPassword(path);
+        return;
+      }
       // Stay in the browser so another file can be picked.
       _say(openErrorMessage(widget.tr, path, e, keyPath: _ws.keyPath));
       return;
@@ -1836,6 +1910,43 @@ class EditorViewState extends State<EditorView>
     if (existed) _remember(path);
     final name = shortName(path);
     _say(widget.tr(existed ? 'opened' : 'new-file', {'file': name}));
+  }
+
+  /// Asks for the password of `path` and opens it, asking again after a
+  /// wrong one. Cancelled, the browser (if open) stays to pick another
+  /// file.
+  Future<void> _openWithPassword(String path) async {
+    final tr = widget.tr;
+    final file = shortName(path);
+    var wrong = false;
+    while (true) {
+      final password = await askPassword(context, tr, file, wrong: wrong);
+      if (!mounted) return;
+      if (password == null) {
+        _say(tr('not-opened'));
+        break;
+      }
+      try {
+        _changeTabs(() => _ws.openWithPassword(path, password));
+      } on AuedFileException catch (e) {
+        if (e.status == AuedStatus.wrongPassword) {
+          wrong = true;
+          continue;
+        }
+        _say(openErrorMessage(tr, path, e, keyPath: _ws.keyPath));
+        break;
+      }
+      if (_browser != null) _closeBrowser();
+      _remember(path);
+      _say(tr('opened', {'file': file}));
+      _focusEditor();
+      return;
+    }
+    if (_browser != null) {
+      _fieldFocus.requestFocus();
+    } else {
+      _focusEditor();
+    }
   }
 
   void _remember(String? path) {

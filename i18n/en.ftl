@@ -105,6 +105,18 @@ password-mismatch = The passwords don't match; start again.
 password-wrong = Wrong password; try again.
 saved-with-password = Saved { $file } encrypted with a password
 not-opened = Not opened
+encrypt-title = Encrypt { $file }
+encrypt-how = Open it later with your key (kept in key.txt), or with a password you type.
+encrypt-with-key = My key
+encrypt-with-password = A password
+password-title-new = New password for { $file }
+password-title-open = Password for { $file }
+password-label = Password
+password-label-again = Same password again
+password-lost-warning = If you lose the password, the file can't be opened. A long one (five or six words) is safest.
+password-no-match = The passwords don't match
+password-show = Show password
+password-hide = Hide password
 open-failed = Can't open { $file }: { $error }
 
 ## Editing

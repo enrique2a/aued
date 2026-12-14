@@ -95,11 +95,12 @@ Work in progress. What works:
   changing with it), Light or Dark, applied at once and saved as
   `theme`. The text, line numbers, cursor line, selection and search
   highlights all follow it.
-- Encrypted files: Save as with a name ending in `.age` saves the tab
-  encrypted with the post-quantum age key, made the first time in
-  `key.txt` next to `settings` (the status line says where: keep a copy);
-  encrypted files open with it, show a key icon on their tab and stay
-  encrypted. See "Encrypted files" in the main README.
+- Encrypted files: Save as with a name ending in `.age` asks how to
+  encrypt the tab: with the post-quantum age key, made the first time in
+  `key.txt` next to `settings` (the status line says where: keep a copy),
+  or with a password, typed twice. Encrypted files open with the key or
+  ask for their password (a wrong one asks again), show a key icon on
+  their tab and stay encrypted. See "Encrypted files" in the main README.
 - View ▸ Language: English, Español or 中文, each name in its own
   language; the same choice as in help, applied at once and saved in
   `settings`.

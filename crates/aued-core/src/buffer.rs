@@ -159,6 +159,14 @@ impl Buffer {
         self.encryption.is_some()
     }
 
+    /// Whether saving to `path` should first ask how to encrypt the
+    /// buffer (the key or a password): a `.age` name for a buffer not yet
+    /// encrypted with a password. `already` is true for its own path
+    /// (Ctrl+S), where a buffer encrypted to the key just saves.
+    pub fn asks_how_to_encrypt(&self, path: &Path, already: bool) -> bool {
+        crypt::is_age_name(path) && !self.has_password() && !(already && self.is_encrypted())
+    }
+
     /// Whether the buffer is saved encrypted with a password.
     pub fn has_password(&self) -> bool {
         matches!(self.encryption, Some(Encryption::Password(_)))

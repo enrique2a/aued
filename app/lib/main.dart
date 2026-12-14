@@ -30,7 +30,8 @@ Future<void> main(List<String> args) async {
   // The key for encrypted (.age) files, next to the settings file.
   final settings = lib.settingsPath();
   if (settings != null) workspace.useKey(settings);
-  final message = openFiles(workspace, tr, args);
+  final askPasswords = <String>[];
+  final message = openFiles(workspace, tr, args, needPassword: askPasswords);
 
   // On Linux and Windows the window opens as it was last time; the
   // runner shows it with the first frame, so after this.
@@ -48,6 +49,7 @@ Future<void> main(List<String> args) async {
       workspace: workspace,
       lang: lang,
       message: message,
+      askPasswords: askPasswords,
       window: window,
       storage: Platform.isAndroid ? const Storage() : null,
     ),

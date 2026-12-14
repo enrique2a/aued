@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 2;
+const int apiVersion = 3;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -66,7 +66,13 @@ enum AuedStatus {
   badKey,
 
   /// An encrypted file whose text isn't UTF-8.
-  decryptedNotUtf8;
+  decryptedNotUtf8,
+
+  /// A file encrypted with a password, opened without one.
+  needsPassword,
+
+  /// The password does not open the file.
+  wrongPassword;
 
   static AuedStatus fromCode(int code) =>
       code >= 0 && code < values.length ? values[code] : other;
@@ -353,6 +359,52 @@ class AuedLib {
         ),
         int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Bool>)
       >('aued_doc_save_as');
+  late final _tabOpenWithPassword = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Size>,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Size>,
+        )
+      >('aued_tab_open_with_password');
+  late final _docSaveAsWithPassword = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_doc_save_as_with_password');
+  late final _docAsksHowToEncrypt = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Pointer<Uint8>, Size, Bool),
+        bool Function(Pointer<_Workspace>, Pointer<Uint8>, int, bool)
+      >('aued_doc_asks_how_to_encrypt');
+  late final _tabHasPassword = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_tab_has_password');
   late final _tabIsEncrypted = _lib
       .lookupFunction<
         Bool Function(Pointer<_Workspace>, Size),
@@ -616,6 +668,21 @@ class AuedLib {
     }
   }
 
+  /// Like [_withText] for a password: both copies of its bytes are
+  /// wiped once `f` is done. (The Dart string itself can't be.)
+  T _withSecret<T>(String secret, T Function(Pointer<Uint8>, int) f) {
+    final bytes = utf8.encode(secret);
+    final buf = _bufNew(bytes.length);
+    final native = buf.asTypedList(bytes.length)..setAll(0, bytes);
+    try {
+      return f(buf, bytes.length);
+    } finally {
+      native.fillRange(0, bytes.length, 0);
+      bytes.fillRange(0, bytes.length, 0);
+      _bufFree(buf, bytes.length);
+    }
+  }
+
   /// Runs `f` with zeroed memory for `size` bytes of out values.
   T _withOut<T>(int size, T Function(Pointer<Uint8>) f) {
     final buf = _bufNew(size);
@@ -795,6 +862,22 @@ class Workspace {
   /// Returns the tab's index; throws [AuedFileException].
   int open(String path) => _openWith(_l._tabOpen, path);
 
+  /// Like [open], for a file encrypted with `password`, which later saves
+  /// use again. Throws [AuedFileException] (`wrongPassword`).
+  int openWithPassword(String path, String password) => _l._withOut(8, (out) {
+    final index = out.cast<Size>();
+    _check(
+      _l._withText(
+        path,
+        (p, n) => _l._withSecret(
+          password,
+          (w, wn) => _l._tabOpenWithPassword(_ws, p, n, w, wn, index),
+        ),
+      ),
+    );
+    return index.value;
+  });
+
   /// Like [open], but a path with nothing there yet opens an empty tab
   /// for it, which the first save creates.
   int openOrNew(String path) => _openWith(_l._tabOpenOrNew, path);
@@ -863,6 +946,23 @@ class Workspace {
     return made.value;
   });
 
+  /// Saves the active tab to `path` encrypted with `password`, whatever
+  /// the name; later saves use it again. Throws [AuedFileException].
+  void saveAsWithPassword(String path, String password) => _check(
+    _l._withText(
+      path,
+      (p, n) => _l._withSecret(
+        password,
+        (w, wn) => _l._docSaveAsWithPassword(_ws, p, n, w, wn),
+      ),
+    ),
+  );
+
+  /// Whether saving the active tab to `path` should first ask: the key or
+  /// a password? `ownPath` for Ctrl+S to its own file.
+  bool asksHowToEncrypt(String path, {bool ownPath = false}) =>
+      _l._withText(path, (p, n) => _l._docAsksHowToEncrypt(_ws, p, n, ownPath));
+
   /// Uses the key file next to the settings file at `settings` for
   /// encrypted files. Without it they can't be opened or made.
   void useKey(String settings) =>
@@ -876,6 +976,9 @@ class Workspace {
 
   /// Whether the tab is saved encrypted (a .age file).
   bool tabIsEncrypted(int index) => _l._tabIsEncrypted(_ws, index);
+
+  /// Whether the tab is saved encrypted with a password.
+  bool tabHasPassword(int index) => _l._tabHasPassword(_ws, index);
 
   bool get isDirty => _l._docIsDirty(_ws);
 

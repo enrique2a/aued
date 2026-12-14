@@ -187,13 +187,6 @@ fn save_with_password(buffer: &mut Buffer, path: &Path, password: &str, keys: &K
     }
 }
 
-/// Whether saving `buffer` to `path` first asks how to encrypt it: a
-/// `.age` name for a buffer not yet encrypted with a password. When it
-/// is `already` there (Ctrl+S), a buffer encrypted to the key just saves.
-fn asks_how_to_encrypt(buffer: &Buffer, path: &Path, already: bool) -> bool {
-    crypt::is_age_name(path) && !buffer.has_password() && !(already && buffer.is_encrypted())
-}
-
 /// An error for the status bar: the encryption's reasons translated,
 /// others as the system words them.
 fn error_text(e: &io::Error, keys: &Keys) -> String {
@@ -1403,7 +1396,7 @@ fn run(
                         browser = None;
                         confirm_overwrite = Some(path);
                     }
-                    PathKind::Missing if asks_how_to_encrypt(buffer, &path, false) => {
+                    PathKind::Missing if buffer.asks_how_to_encrypt(&path, false) => {
                         browser = None;
                         encrypt_choice = Some(path);
                     }
@@ -1501,7 +1494,7 @@ fn run(
 
         if let Some(path) = confirm_overwrite.take() {
             status = match key.code {
-                KeyCode::Char(c) if tr::is_yes(c) && asks_how_to_encrypt(buffer, &path, false) => {
+                KeyCode::Char(c) if tr::is_yes(c) && buffer.asks_how_to_encrypt(&path, false) => {
                     encrypt_choice = Some(path);
                     String::new()
                 }
@@ -1657,7 +1650,7 @@ fn run(
                 's' | 'S'
                     if buffer
                         .path()
-                        .is_some_and(|path| asks_how_to_encrypt(buffer, path, true)) =>
+                        .is_some_and(|path| buffer.asks_how_to_encrypt(path, true)) =>
                 {
                     encrypt_choice = buffer.path().map(Path::to_path_buf);
                     status.clear();
@@ -2545,16 +2538,16 @@ mod tests {
         buffer.insert("hola");
         let path = dir.join("nota.age");
 
-        assert!(asks_how_to_encrypt(&buffer, &path, false));
-        assert!(!asks_how_to_encrypt(&buffer, &dir.join("nota.txt"), false));
+        assert!(buffer.asks_how_to_encrypt(&path, false));
+        assert!(!buffer.asks_how_to_encrypt(&dir.join("nota.txt"), false));
         let msg = save_with_password(&mut buffer, &path, "pw", &keys);
         assert_eq!(msg, "Saved nota.age encrypted with a password");
         assert!(buffer.has_password());
         assert!(!dir.join("key.txt").exists(), "no key needed");
         // With its password, no more questions: not on Ctrl+S, nor on
         // Save as to another .age name.
-        assert!(!asks_how_to_encrypt(&buffer, &path, true));
-        assert!(!asks_how_to_encrypt(&buffer, &dir.join("otra.age"), false));
+        assert!(!buffer.asks_how_to_encrypt(&path, true));
+        assert!(!buffer.asks_how_to_encrypt(&dir.join("otra.age"), false));
 
         let mut keys = keys;
         assert_eq!(
@@ -2583,15 +2576,15 @@ mod tests {
         // `aued nueva.age` for a file not there yet: Ctrl+S asks too, so
         // it never lands unencrypted under an .age name.
         let new = load_file(&path, &mut keys).unwrap();
-        assert!(asks_how_to_encrypt(&new, &path, true));
-        assert!(asks_how_to_encrypt(&new, &dir.join("NUEVA.AGE"), false));
+        assert!(new.asks_how_to_encrypt(&path, true));
+        assert!(new.asks_how_to_encrypt(&dir.join("NUEVA.AGE"), false));
 
         // Encrypted to the key: Ctrl+S keeps it; Save as may switch.
         let mut keyed = Buffer::new();
         save_to(&mut keyed, &path, &mut keys);
         assert!(keyed.is_encrypted());
-        assert!(!asks_how_to_encrypt(&keyed, &path, true));
-        assert!(asks_how_to_encrypt(&keyed, &dir.join("otra.age"), false));
+        assert!(!keyed.asks_how_to_encrypt(&path, true));
+        assert!(keyed.asks_how_to_encrypt(&dir.join("otra.age"), false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

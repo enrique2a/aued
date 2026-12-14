@@ -105,6 +105,18 @@ password-mismatch = 两次输入的密码不一致，请重新开始。
 password-wrong = 密码错误，请重试。
 saved-with-password = 已用密码加密保存 { $file }
 not-opened = 未打开
+encrypt-title = 加密 { $file }
+encrypt-how = 以后用你的密钥（保存在 key.txt 中）或你输入的密码打开它。
+encrypt-with-key = 我的密钥
+encrypt-with-password = 密码
+password-title-new = { $file } 的新密码
+password-title-open = { $file } 的密码
+password-label = 密码
+password-label-again = 再次输入相同的密码
+password-lost-warning = 如果忘记密码，文件将无法打开。较长的密码（五六个词）最安全。
+password-no-match = 两次输入的密码不一致
+password-show = 显示密码
+password-hide = 隐藏密码
 open-failed = 无法打开 { $file }：{ $error }
 
 ## 编辑

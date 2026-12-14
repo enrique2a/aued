@@ -106,6 +106,18 @@ password-mismatch = Las contraseñas no coinciden; empieza de nuevo.
 password-wrong = Contraseña incorrecta; inténtalo de nuevo.
 saved-with-password = Guardado { $file } cifrado con contraseña
 not-opened = No se abrió
+encrypt-title = Cifrar { $file }
+encrypt-how = Ábrelo después con tu clave (guardada en key.txt) o con una contraseña que escribas.
+encrypt-with-key = Mi clave
+encrypt-with-password = Una contraseña
+password-title-new = Nueva contraseña para { $file }
+password-title-open = Contraseña de { $file }
+password-label = Contraseña
+password-label-again = La misma contraseña otra vez
+password-lost-warning = Si pierdes la contraseña, el archivo no se podrá abrir. Una larga (cinco o seis palabras) es lo más seguro.
+password-no-match = Las contraseñas no coinciden
+password-show = Mostrar contraseña
+password-hide = Ocultar contraseña
 open-failed = No se puede abrir { $file }: { $error }
 
 ## Edición
