@@ -12,7 +12,12 @@ import 'ask.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
 import 'editor_app.dart'
-    show EditorStyle, LanguageChoice, Translate, openErrorMessage;
+    show
+        EditorStyle,
+        LanguageChoice,
+        Translate,
+        openErrorMessage,
+        themeSettings;
 import 'find_bar.dart';
 import 'edit_panel.dart';
 import 'help_dialog.dart';
@@ -49,6 +54,8 @@ class EditorView extends StatefulWidget {
     this.recent,
     this.preferences,
     this.remoteSession = false,
+    this.themeMode = ThemeMode.system,
+    this.onThemeMode,
   });
 
   /// The app's settings, as whether the edit panel shows; null keeps
@@ -58,6 +65,11 @@ class EditorView extends StatefulWidget {
   /// Running over remote desktop, perhaps from a phone: the edit panel
   /// is on unless the menu turned it off.
   final bool remoteSession;
+
+  /// The theme chosen in View ▸ Theme, and how to choose another; without
+  /// `onThemeMode` the menu has no Theme.
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode>? onThemeMode;
 
   /// The recently used files: Open recent in the menu, and files opened
   /// or saved go first in it. Null for none.
@@ -3061,6 +3073,17 @@ class EditorViewState extends State<EditorView>
           _toggleLineHighlight,
           checked: _lineHighlight,
         ),
+        if (widget.onThemeMode case final onThemeMode?)
+          MenuGroup('menu-theme', tr('menu-theme'), [
+            for (final MapEntry(key: mode, value: name)
+                in themeSettings.entries)
+              MenuCommand(
+                'theme-$name',
+                tr('theme-$name'),
+                () => onThemeMode(mode),
+                checked: mode == widget.themeMode,
+              ),
+          ]),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         // Phones make room for their own keyboard.
         if (!touchPlatform)

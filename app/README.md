@@ -91,6 +91,10 @@ Work in progress. What works:
   showing while scrolling on touch screens; drag its thumb, or press the
   track to move a screen). How far it scrolls comes from the widest line
   in view, so a big file stays fast. Saved as `word_wrap`.
+- View ▸ Theme: System (the default: light or dark as the system is,
+  changing with it), Light or Dark, applied at once and saved as
+  `theme`. The text, line numbers, cursor line, selection and search
+  highlights all follow it.
 - Zoom: Ctrl++ (or Ctrl+=, or Ctrl+Shift+0 where Shift+0 types "=", as on
   Spanish keyboards) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes
@@ -151,7 +155,7 @@ Work in progress. What works:
   after asking once for "All files access"; without it they use the
   app's own folder, and say so. The settings live in the app's folder.
 
-The look is Material 3, light or dark as the system is set. Linux and
+The look is Material 3, light or dark as chosen in View ▸ Theme. Linux and
 Windows desktops and Android are set up; the touch layout for phones
 comes next.
 

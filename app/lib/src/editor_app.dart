@@ -215,9 +215,16 @@ class _AuedAppState extends State<AuedApp> {
   );
 }
 
-/// The app: a Material shell, light or dark as the system is, around the
-/// editor.
-class EditorApp extends StatelessWidget {
+/// The settings value for each theme choice.
+const themeSettings = {
+  ThemeMode.system: 'system',
+  ThemeMode.light: 'light',
+  ThemeMode.dark: 'dark',
+};
+
+/// The app: a Material shell around the editor, light or dark as chosen
+/// in View ▸ Theme (saved as `theme`), or as the system is.
+class EditorApp extends StatefulWidget {
   const EditorApp({
     super.key,
     required this.workspace,
@@ -262,7 +269,36 @@ class EditorApp extends StatelessWidget {
   /// A message for the status line, such as an error from opening a file.
   final String? message;
   final bool autofocus;
+
+  /// The theme without a saved choice.
   final ThemeMode themeMode;
+
+  @override
+  State<EditorApp> createState() => _EditorAppState();
+}
+
+class _EditorAppState extends State<EditorApp> {
+  late ThemeMode _themeMode = _savedTheme() ?? widget.themeMode;
+
+  ThemeMode? _savedTheme() {
+    final saved = widget.preferences?['theme'];
+    for (final MapEntry(:key, :value) in themeSettings.entries) {
+      if (value == saved) return key;
+    }
+    return null;
+  }
+
+  @override
+  void didUpdateWidget(EditorApp old) {
+    super.didUpdateWidget(old);
+    // A new starting theme from outside replaces the one in use.
+    if (widget.themeMode != old.themeMode) _themeMode = widget.themeMode;
+  }
+
+  void _setTheme(ThemeMode mode) {
+    setState(() => _themeMode = mode);
+    widget.preferences?['theme'] = themeSettings[mode]!;
+  }
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -270,24 +306,26 @@ class EditorApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: editorTheme(Brightness.light),
     darkTheme: editorTheme(Brightness.dark),
-    themeMode: themeMode,
-    locale: localeFor(lang),
+    themeMode: _themeMode,
+    locale: localeFor(widget.lang),
     supportedLocales: const [Locale('en'), Locale('es'), Locale('zh', 'CN')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     home: Scaffold(
       body: SafeArea(
         child: EditorView(
-          workspace: workspace,
-          tr: tr,
-          lang: lang,
-          message: message,
-          autofocus: autofocus,
-          languageChoice: languageChoice,
-          window: window,
-          storage: storage,
-          recent: recent,
-          preferences: preferences,
-          remoteSession: remoteSession,
+          workspace: widget.workspace,
+          tr: widget.tr,
+          lang: widget.lang,
+          message: widget.message,
+          autofocus: widget.autofocus,
+          languageChoice: widget.languageChoice,
+          window: widget.window,
+          storage: widget.storage,
+          recent: widget.recent,
+          preferences: widget.preferences,
+          remoteSession: widget.remoteSession,
+          themeMode: _themeMode,
+          onThemeMode: _setTheme,
         ),
       ),
     ),
