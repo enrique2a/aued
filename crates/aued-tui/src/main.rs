@@ -175,7 +175,7 @@ fn handle_text_mouse(
     m: MouseEvent,
     buffer: &mut Buffer,
     view: &TextView,
-    scroll: &mut u16,
+    top: &mut Top,
     follow_cursor: &mut bool,
     drag_anchor: &mut Option<usize>,
     last_click: &mut Option<(std::time::Instant, u16, u16)>,
@@ -184,15 +184,17 @@ fn handle_text_mouse(
     let inside = m.row >= area.y && m.row < area.bottom();
     match m.kind {
         MouseEventKind::ScrollUp => {
-            *scroll = scroll.saturating_sub(WHEEL_LINES as u16);
+            *top = rows_back(buffer, view.width, *top, WHEEL_LINES).0;
             *follow_cursor = false;
         }
         MouseEventKind::ScrollDown => {
-            *scroll = scroll.saturating_add(WHEEL_LINES as u16);
+            *top = rows_forward(buffer, view.width, *top, WHEEL_LINES);
             *follow_cursor = false;
         }
         MouseEventKind::Down(MouseButton::Left) if inside => {
-            let pos = view.position_at(m.column, m.row, *scroll as usize);
+            // The rows as they are now: the wheel may have moved them since
+            // the last draw.
+            let pos = build_view(buffer, area, *top).position_at(m.column, m.row);
             let now = std::time::Instant::now();
             let double = last_click.is_some_and(|(t, x, y)| {
                 now.duration_since(t) <= DOUBLE_CLICK && x == m.column && y == m.row
@@ -217,17 +219,18 @@ fn handle_text_mouse(
                 return;
             };
             // Dragging past the top or bottom edge scrolls one line.
+            let height = (area.height as usize).max(1);
             let y = if m.row < area.y {
-                *scroll = scroll.saturating_sub(1);
+                *top = rows_back(buffer, view.width, *top, 1).0;
                 area.y
             } else if m.row >= area.bottom() {
-                let max = view.rows.len().saturating_sub(area.height as usize) as u16;
-                *scroll = (*scroll + 1).min(max);
+                let down = rows_forward(buffer, view.width, *top, 1);
+                *top = clamp_end(buffer, view.width, height, down);
                 area.bottom().saturating_sub(1)
             } else {
                 m.row
             };
-            let pos = view.position_at(m.column, y, *scroll as usize);
+            let pos = build_view(buffer, area, *top).position_at(m.column, y);
             *follow_cursor = true;
             buffer.set_mark(anchor);
             buffer.set_cursor(pos);
@@ -478,54 +481,190 @@ fn wrap_by_width(text: &str, width: usize) -> Vec<String> {
 }
 
 /// One visual (post-wrap) row: its line-number label (only on a line's
-/// first row), its text, and the absolute char offset `text` starts at.
+/// first row), its text, the absolute char offset `text` starts at, and
+/// the line it belongs to.
 struct VisualRow {
     label: Option<usize>,
     text: String,
     abs_start: usize,
+    line: usize,
 }
 
-/// The visual row the cursor is on and its screen column within that row
-/// (the total width of the chars before it on the row). At a wrap point
-/// the cursor shows at the start of the next row.
-fn cursor_cell(buffer: &Buffer, line_start_row: &[usize], rows: &[VisualRow]) -> (usize, usize) {
-    let cursor = buffer.cursor();
-    let (line, _) = buffer.cursor_line_col();
-    let first = line_start_row[line];
-    let end = line_start_row.get(line + 1).copied().unwrap_or(rows.len());
-    let row = (first..end)
-        .rev()
-        .find(|&i| rows[i].abs_start <= cursor)
-        .unwrap_or(first);
-    let col = rows[row]
-        .text
-        .chars()
-        .take(cursor - rows[row].abs_start)
-        .map(char_width)
-        .sum();
-    (row, col)
+/// Where the view starts: a line, and a row of it when it wraps. Unlike a
+/// count of rows from the top of the document, it needs no wrapping of
+/// the lines above it.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Top {
+    line: usize,
+    row: usize,
 }
 
-fn build_visual_rows(buffer: &Buffer, content_width: usize) -> (Vec<usize>, Vec<VisualRow>) {
-    let total_lines = buffer.len_lines();
-    let mut line_start_row = Vec::with_capacity(total_lines);
-    let mut rows = Vec::new();
-    for line_idx in 0..total_lines {
-        line_start_row.push(rows.len());
-        let text = buffer.line_text(line_idx);
-        let line_abs_start = buffer.line_start_char(line_idx);
-        let mut abs_start = line_abs_start;
-        for (i, chunk) in wrap_by_width(&text, content_width).into_iter().enumerate() {
-            let len = chunk.chars().count();
-            rows.push(VisualRow {
-                label: if i == 0 { Some(line_idx + 1) } else { None },
+/// The rows of line `line`, wrapped to `width` columns.
+fn line_rows(buffer: &Buffer, line: usize, width: usize) -> Vec<VisualRow> {
+    let text = buffer.line_text(line);
+    let mut abs_start = buffer.line_start_char(line);
+    wrap_by_width(&text, width)
+        .into_iter()
+        .enumerate()
+        .map(|(i, chunk)| {
+            let row = VisualRow {
+                label: (i == 0).then_some(line + 1),
                 abs_start,
+                line,
                 text: chunk,
-            });
-            abs_start += len;
+            };
+            abs_start += row.text.chars().count();
+            row
+        })
+        .collect()
+}
+
+fn row_count(buffer: &Buffer, line: usize, width: usize) -> usize {
+    wrap_by_width(&buffer.line_text(line), width).len()
+}
+
+/// `top` moved up `n` rows, or as far as the first; and how far it went.
+fn rows_back(buffer: &Buffer, width: usize, top: Top, n: usize) -> (Top, usize) {
+    let mut at = top;
+    let mut moved = 0;
+    while moved < n {
+        if at.row > 0 {
+            let step = at.row.min(n - moved);
+            at.row -= step;
+            moved += step;
+        } else if at.line > 0 {
+            at.line -= 1;
+            at.row = row_count(buffer, at.line, width) - 1;
+            moved += 1;
+        } else {
+            break;
         }
     }
-    (line_start_row, rows)
+    (at, moved)
+}
+
+/// `top` moved down `n` rows, or as far as the document's last row.
+fn rows_forward(buffer: &Buffer, width: usize, top: Top, n: usize) -> Top {
+    let last_line = buffer.len_lines() - 1;
+    let mut at = top;
+    let mut left = n;
+    while left > 0 {
+        let count = row_count(buffer, at.line, width);
+        let here = count - 1 - at.row.min(count - 1);
+        if left <= here {
+            at.row += left;
+            break;
+        }
+        if at.line == last_line {
+            at.row = count - 1;
+            break;
+        }
+        left -= here + 1;
+        at = Top {
+            line: at.line + 1,
+            row: 0,
+        };
+    }
+    at
+}
+
+/// The row the cursor is on. At a wrap point that's the next row, where
+/// the cursor is drawn.
+fn cursor_top(buffer: &Buffer, width: usize) -> Top {
+    let cursor = buffer.cursor();
+    let (line, _) = buffer.cursor_line_col();
+    let rows = line_rows(buffer, line, width);
+    let row = rows
+        .iter()
+        .rposition(|r| r.abs_start <= cursor)
+        .unwrap_or(0);
+    Top { line, row }
+}
+
+/// `top` moved just enough for the cursor to be on a screen `height`
+/// rows high.
+fn follow(buffer: &Buffer, width: usize, height: usize, top: Top) -> Top {
+    let cursor = cursor_top(buffer, width);
+    if cursor < top {
+        return cursor;
+    }
+    // Rows from the top to the cursor, counted up to a screen.
+    let mut distance = 0;
+    let mut at = top;
+    while at.line < cursor.line && distance < height {
+        let count = row_count(buffer, at.line, width);
+        distance += count - at.row.min(count - 1);
+        at = Top {
+            line: at.line + 1,
+            row: 0,
+        };
+    }
+    distance += cursor.row - at.row.min(cursor.row);
+    if distance < height {
+        top
+    } else {
+        rows_back(buffer, width, cursor, height - 1).0
+    }
+}
+
+/// `top`, or one higher so the last row ends the screen rather than
+/// leaving empty rows under it, as far as the document allows.
+fn clamp_end(buffer: &Buffer, width: usize, height: usize, top: Top) -> Top {
+    let last_line = buffer.len_lines() - 1;
+    let last = Top {
+        line: last_line,
+        row: row_count(buffer, last_line, width) - 1,
+    };
+    let end = rows_back(buffer, width, last, height - 1).0;
+    top.min(end)
+}
+
+/// The line numbers' width, and the columns left for text.
+fn text_geometry(buffer: &Buffer, area: ratatui::layout::Rect) -> (usize, usize) {
+    let gutter_width = buffer.len_lines().to_string().len().max(1);
+    let width = (area.width as usize)
+        .saturating_sub(gutter_width + 1)
+        .max(1);
+    (gutter_width, width)
+}
+
+/// The rows around a screen starting at `top`: one screen above it and
+/// two below, enough for ↑/↓, PgUp/PgDn and clicks, so only these lines
+/// are wrapped, however long the document.
+fn build_view(buffer: &Buffer, area: ratatui::layout::Rect, top: Top) -> TextView {
+    let (gutter_width, width) = text_geometry(buffer, area);
+    let height = (area.height as usize).max(1);
+    let (start, above) = rows_back(buffer, width, top, height);
+    let wanted = above + 3 * height;
+    let mut visual: Vec<VisualRow> = Vec::with_capacity(wanted);
+    let mut line = start.line;
+    let mut skip = start.row;
+    let lines = buffer.len_lines();
+    while visual.len() < wanted && line < lines {
+        visual.extend(line_rows(buffer, line, width).into_iter().skip(skip));
+        skip = 0;
+        line += 1;
+    }
+    let at_end = line >= lines && visual.len() <= wanted;
+    visual.truncate(wanted);
+    let rows = visual
+        .iter()
+        .enumerate()
+        .map(|(i, r)| RowSpan {
+            start: r.abs_start,
+            widths: r.text.chars().map(char_width).collect(),
+            last_of_line: visual.get(i + 1).is_none_or(|n| n.label.is_some()),
+        })
+        .collect();
+    TextView {
+        area,
+        gutter_width,
+        width,
+        rows,
+        visual,
+        top_index: above,
+        at_end,
+    }
 }
 
 /// How the cursor's line stands out, as the graphical app's does: its
@@ -689,32 +828,43 @@ struct RowSpan {
 }
 
 /// The text area as last drawn.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct TextView {
     area: ratatui::layout::Rect,
     gutter_width: usize,
+    /// Columns for text.
+    width: usize,
+    /// The rows around the screen ([`build_view`]), as spans and as text.
     rows: Vec<RowSpan>,
+    visual: Vec<VisualRow>,
+    /// Which of them is at the top of the screen.
+    top_index: usize,
+    /// Whether the rows reach the end of the document.
+    at_end: bool,
 }
-
 impl TextView {
-    /// The document position under screen cell (`x`, `y`) with the view
-    /// scrolled to `scroll`. Cells on the line-number gutter map to the
-    /// row's start, cells past a row's text to its end, and cells below
-    /// the last row to the end of the document.
-    fn position_at(&self, x: u16, y: u16, scroll: usize) -> usize {
-        let doc_end = self.rows.last().map_or(0, |r| r.start + r.widths.len());
-        let row = scroll + y.saturating_sub(self.area.y) as usize;
+    /// The document position under screen cell (`x`, `y`). Cells on the
+    /// line-number gutter map to the row's start, cells past a row's text
+    /// to its end, and cells below the last row to the end of the
+    /// document.
+    fn position_at(&self, x: u16, y: u16) -> usize {
+        let row = self.top_index + y.saturating_sub(self.area.y) as usize;
         let Some(span) = self.rows.get(row) else {
-            return doc_end;
+            return self.rows.last().map_or(0, |r| r.start + r.widths.len());
         };
         let col = (x.saturating_sub(self.area.x) as usize).saturating_sub(self.gutter_width + 1);
         span.position_at_col(col)
     }
 
-    /// The visual row showing `pos`. At a wrap point that's the next row,
-    /// matching where the cursor is drawn.
-    fn row_of(&self, pos: usize) -> usize {
-        self.rows.iter().rposition(|r| r.start <= pos).unwrap_or(0)
+    /// The row showing `pos`, if it is among these rows. At a wrap point
+    /// that's the next row, matching where the cursor is drawn.
+    fn row_of(&self, pos: usize) -> Option<usize> {
+        let first = self.rows.first()?;
+        let last = self.rows.last()?;
+        if pos < first.start || (!self.at_end && pos > last.start + last.widths.len()) {
+            return None;
+        }
+        self.rows.iter().rposition(|r| r.start <= pos)
     }
 
     /// Moves `pos` by `delta` visual rows (negative is up), keeping the
@@ -722,7 +872,7 @@ impl TextView {
     /// the new position and the column to remember, or `None` when there
     /// is no row in that direction.
     fn vertical(&self, pos: usize, goal: Option<usize>, delta: isize) -> Option<(usize, usize)> {
-        let row = self.row_of(pos);
+        let row = self.row_of(pos)?;
         let span = self.rows.get(row)?;
         let goal = goal.unwrap_or_else(|| span.col_of(pos));
         let last = self.rows.len() - 1;
@@ -733,7 +883,6 @@ impl TextView {
         Some((self.rows[target].position_at_col(goal), goal))
     }
 }
-
 impl RowSpan {
     /// The position for screen column `col` of this row: the char whose
     /// cells cover it (either half of a double-width char lands on it), or
@@ -806,7 +955,7 @@ fn run(
     let mut help_page: usize = 1;
     let mut clipboard = String::new();
     let mut search: Option<SearchState> = None;
-    let mut scroll: u16 = 0;
+    let mut top = Top::default();
     // False after the wheel scrolls the view away from the cursor; any key
     // brings the view back to it.
     let mut follow_cursor = true;
@@ -883,43 +1032,15 @@ fn run(
                     return;
                 }
 
-                let gutter_width = buffer.len_lines().to_string().len().max(1);
-                let content_width = (text_area.width as usize)
-                    .saturating_sub(gutter_width + 1)
-                    .max(1);
-
-                let (line_start_row, visual_rows) = build_visual_rows(buffer, content_width);
-
-                let (cursor_visual_row, col_in_row) =
-                    cursor_cell(buffer, &line_start_row, &visual_rows);
-
-                let height = text_area.height as usize;
-                if height > 0 && follow_cursor {
-                    if cursor_visual_row < scroll as usize {
-                        scroll = cursor_visual_row as u16;
-                    } else if cursor_visual_row >= scroll as usize + height {
-                        scroll = (cursor_visual_row + 1 - height) as u16;
-                    }
+                let height = (text_area.height as usize).max(1);
+                let (gutter_width, content_width) = text_geometry(buffer, text_area);
+                if follow_cursor {
+                    top = follow(buffer, content_width, height, top);
                 }
-                // The wheel may have asked for more than there is: stop when the
-                // last row reaches the bottom of the screen.
-                scroll = scroll.min(visual_rows.len().saturating_sub(height) as u16);
-
-                view = TextView {
-                    area: text_area,
-                    gutter_width,
-                    rows: visual_rows
-                        .iter()
-                        .enumerate()
-                        .map(|(i, r)| RowSpan {
-                            start: r.abs_start,
-                            widths: r.text.chars().map(char_width).collect(),
-                            last_of_line: visual_rows
-                                .get(i + 1)
-                                .is_none_or(|next| next.label.is_some()),
-                        })
-                        .collect(),
-                };
+                // The wheel may have asked for more than there is: stop when
+                // the last row reaches the bottom of the screen.
+                top = clamp_end(buffer, content_width, height, top);
+                view = build_view(buffer, text_area, top);
 
                 let selection = buffer.selection_range();
                 let highlight = |abs: usize| -> Option<Style> {
@@ -929,7 +1050,9 @@ fn run(
                             if abs >= cs && abs < ce {
                                 return Some(Style::new().add_modifier(Modifier::REVERSED));
                             }
-                            if s.matches.iter().any(|&(ms, me)| abs >= ms && abs < me) {
+                            // The first match ending after `abs`; they are in order.
+                            let i = s.matches.partition_point(|&(_, me)| me <= abs);
+                            if s.matches.get(i).is_some_and(|&(ms, _)| ms <= abs) {
                                 return Some(Style::new().add_modifier(Modifier::UNDERLINED));
                             }
                         }
@@ -940,25 +1063,19 @@ fn run(
                             .then(|| Style::new().add_modifier(Modifier::REVERSED))
                     }
                 };
-                // The rows of the cursor's line.
                 let (cursor_line, _) = buffer.cursor_line_col();
-                let current = line_start_row[cursor_line]
-                    ..line_start_row
-                        .get(cursor_line + 1)
-                        .copied()
-                        .unwrap_or(visual_rows.len());
-                let lines: Vec<Line> = visual_rows
+                let lines: Vec<Line> = view
+                    .visual
                     .iter()
-                    .enumerate()
-                    .skip(scroll as usize)
+                    .skip(view.top_index)
                     .take(height)
-                    .map(|(i, row)| {
+                    .map(|row| {
                         render_row(
                             row,
                             gutter_width,
                             &highlight,
                             look,
-                            current.contains(&i),
+                            row.line == cursor_line,
                             content_width,
                         )
                     })
@@ -1042,10 +1159,13 @@ fn run(
 
                 // After wheel scrolling the cursor may be off screen: then it
                 // isn't drawn at all.
-                if let Some(row_on_screen) = cursor_visual_row
-                    .checked_sub(scroll as usize)
-                    .filter(|&r| r < height)
+                let cursor = buffer.cursor();
+                if let Some(row) = view
+                    .row_of(cursor)
+                    .filter(|&r| r >= view.top_index && r < view.top_index + height)
                 {
+                    let row_on_screen = row - view.top_index;
+                    let col_in_row = view.rows[row].col_of(cursor);
                     let cursor_x = (text_area.x + gutter_width as u16 + 1 + col_in_row as u16)
                         .min(text_area.right().saturating_sub(1));
                     let cursor_y = text_area.y + row_on_screen as u16;
@@ -1096,7 +1216,7 @@ fn run(
                     m,
                     buffer,
                     &view,
-                    &mut scroll,
+                    &mut top,
                     &mut follow_cursor,
                     &mut drag_anchor,
                     &mut last_click,
@@ -1183,7 +1303,7 @@ fn run(
                         browser = None;
                         search = None;
                         goto_input = None;
-                        scroll = 0;
+                        top = Top::default();
                     }
                     // Stay in the browser so another file can be picked.
                     Err(msg) => status = msg,
@@ -1513,7 +1633,12 @@ fn run(
                     KeyCode::PageUp => -page,
                     _ => page,
                 };
-                if let Some((pos, goal)) = view.vertical(buffer.cursor(), goal_col, delta) {
+                // The rows around the cursor as the text is now, which a key
+                // may have changed since the last draw.
+                let height = (view.area.height as usize).max(1);
+                top = follow(buffer, view.width, height, top);
+                let around = build_view(buffer, view.area, top);
+                if let Some((pos, goal)) = around.vertical(buffer.cursor(), goal_col, delta) {
                     buffer.set_cursor(pos);
                     goal_col = Some(goal);
                 }
@@ -1606,12 +1731,87 @@ mod tests {
         assert!(!MOUSE_ON.contains("1003"), "plain movement");
     }
 
+    fn buffer_of(text: &str) -> Buffer {
+        let mut buffer = Buffer::new();
+        buffer.insert(text);
+        buffer
+    }
+
+    #[test]
+    fn rows_move_across_wrapped_lines_and_stop_at_the_ends() {
+        // Width 6: "abcdefghijklm" has 3 rows, "xy" 1, "123456789" 2.
+        let b = buffer_of("abcdefghijklm\nxy\n123456789");
+        let at = |line, row| Top { line, row };
+        assert_eq!(rows_forward(&b, 6, at(0, 0), 2), at(0, 2));
+        assert_eq!(rows_forward(&b, 6, at(0, 1), 2), at(1, 0));
+        assert_eq!(rows_forward(&b, 6, at(0, 0), 4), at(2, 0));
+        assert_eq!(rows_forward(&b, 6, at(1, 0), 99), at(2, 1), "last row");
+        assert_eq!(rows_back(&b, 6, at(2, 1), 2), (at(1, 0), 2));
+        assert_eq!(rows_back(&b, 6, at(1, 0), 1), (at(0, 2), 1));
+        assert_eq!(rows_back(&b, 6, at(1, 0), 99), (at(0, 0), 3), "first row");
+        // The end: the last row ends a 3-row screen.
+        assert_eq!(clamp_end(&b, 6, 3, at(2, 1)), at(1, 0));
+        assert_eq!(clamp_end(&b, 6, 3, at(0, 1)), at(0, 1));
+        assert_eq!(clamp_end(&b, 6, 99, at(2, 0)), at(0, 0));
+    }
+
+    #[test]
+    fn the_view_follows_the_cursor_past_65535_rows() {
+        let text: String = (0..100_000).map(|i| format!("{i}\n")).collect();
+        let mut b = buffer_of(&text);
+        b.move_document_end();
+        let top = follow(&b, 20, 10, Top::default());
+        // The empty line after the last newline is 100000; it is the last
+        // of 10 rows on the screen.
+        assert_eq!(
+            top,
+            Top {
+                line: 99_991,
+                row: 0
+            }
+        );
+        let area = ratatui::layout::Rect::new(0, 0, 27, 10);
+        let view = build_view(&b, area, top);
+        let row = view.row_of(b.cursor()).unwrap();
+        assert_eq!(row - view.top_index, 9);
+        assert_eq!(view.visual[view.top_index].label, Some(99_992));
+
+        // Back to the start, and PgUp from the middle keeps the column.
+        b.move_document_start();
+        assert_eq!(follow(&b, 20, 10, top), Top::default());
+        b.set_cursor(b.line_start_char(70_000) + 2);
+        let top = follow(&b, 20, 10, Top::default());
+        let view = build_view(&b, area, top);
+        let (pos, _) = view.vertical(b.cursor(), None, -9).unwrap();
+        assert_eq!(pos, b.line_start_char(69_991) + 2);
+    }
+
+    #[test]
+    fn drawing_a_big_document_does_not_depend_on_its_size() {
+        // 200 000 lines of 300 chars, 60 MB: the rows of a screen still
+        // take a moment, as only about three screens are wrapped.
+        let line = "x".repeat(299) + "\n";
+        let mut b = buffer_of(&line.repeat(200_000));
+        b.set_cursor(b.line_start_char(150_000));
+        let area = ratatui::layout::Rect::new(0, 0, 120, 40);
+        let started = std::time::Instant::now();
+        let (_, width) = text_geometry(&b, area);
+        let top = follow(&b, width, 40, Top::default());
+        let top = clamp_end(&b, width, 40, top);
+        let view = build_view(&b, area, top);
+        let took = started.elapsed();
+        assert!(view.row_of(b.cursor()).is_some());
+        assert!(view.rows.len() <= 4 * 40);
+        assert!(took < std::time::Duration::from_millis(200), "{took:?}");
+    }
+
     #[test]
     fn the_cursor_row_stands_out() {
         let row = VisualRow {
             label: Some(7),
             text: "abc".to_string(),
             abs_start: 10,
+            line: 6,
         };
         let look = LineLook {
             on: true,
@@ -1683,12 +1883,17 @@ mod tests {
         );
     }
 
+    /// The row (from the document's first) and screen column of the
+    /// cursor at `cursor`, with rows `width` columns wide.
     fn cursor_at(text: &str, cursor: usize, width: usize) -> (usize, usize) {
         let mut buffer = Buffer::new();
         buffer.insert(text);
         buffer.set_cursor(cursor);
-        let (line_start_row, rows) = build_visual_rows(&buffer, width);
-        cursor_cell(&buffer, &line_start_row, &rows)
+        // A 1-digit gutter and its space take 2 columns.
+        let area = ratatui::layout::Rect::new(0, 0, width as u16 + 2, 20);
+        let view = build_view(&buffer, area, Top::default());
+        let row = view.row_of(cursor).unwrap();
+        (row, view.rows[row].col_of(cursor))
     }
 
     #[test]
@@ -1736,62 +1941,49 @@ mod tests {
     }
 
     /// A view of `text` wrapped at 6 columns, with a 1-digit gutter (so
-    /// text starts at x = 2) and the area at y = 0.
+    /// text starts at x = 2) and the area at y = 0, from its first row.
     fn view_of(text: &str) -> TextView {
+        view_from(text, Top::default())
+    }
+
+    fn view_from(text: &str, top: Top) -> TextView {
         let mut buffer = Buffer::new();
         buffer.insert(text);
-        let (_, rows) = build_visual_rows(&buffer, 6);
-        TextView {
-            area: ratatui::layout::Rect::new(0, 0, 8, 3),
-            gutter_width: 1,
-            rows: rows
-                .iter()
-                .enumerate()
-                .map(|(i, r)| RowSpan {
-                    start: r.abs_start,
-                    widths: r.text.chars().map(char_width).collect(),
-                    last_of_line: rows.get(i + 1).is_none_or(|n| n.label.is_some()),
-                })
-                .collect(),
-        }
+        build_view(&buffer, ratatui::layout::Rect::new(0, 0, 8, 20), top)
     }
 
     #[test]
     fn click_maps_screen_cells_to_text_positions() {
         let view = view_of("hola\nmundo largo\n");
         // Rows: "hola" (0..4), "mundo " (5..11), "largo" (11..16), "" (17).
-        assert_eq!(view.position_at(2, 0, 0), 0, "first char");
-        assert_eq!(view.position_at(4, 0, 0), 2, "inside hola");
-        assert_eq!(view.position_at(0, 0, 0), 0, "gutter: row start");
-        assert_eq!(view.position_at(7, 0, 0), 4, "past the text: end of line");
-        assert_eq!(view.position_at(3, 1, 0), 6, "first wrapped row");
+        assert_eq!(view.position_at(2, 0), 0, "first char");
+        assert_eq!(view.position_at(4, 0), 2, "inside hola");
+        assert_eq!(view.position_at(0, 0), 0, "gutter: row start");
+        assert_eq!(view.position_at(7, 0), 4, "past the text: end of line");
+        assert_eq!(view.position_at(3, 1), 6, "first wrapped row");
         assert_eq!(
-            view.position_at(7, 1, 0),
+            view.position_at(7, 1),
             10,
             "end of a wrapped row stays on it"
         );
-        assert_eq!(
-            view.position_at(7, 2, 0),
-            16,
-            "last wrapped row: end of line"
-        );
+        assert_eq!(view.position_at(7, 2), 16, "last wrapped row: end of line");
     }
 
     #[test]
     fn clicks_on_either_half_of_a_wide_char_land_on_it() {
         // Rows of width 6: "a你好" (0..3, cells a|你你|好好) and "世" (3..4).
         let view = view_of("a你好世");
-        assert_eq!(view.position_at(2, 0, 0), 0, "a");
-        assert_eq!(view.position_at(3, 0, 0), 1, "left half of 你");
-        assert_eq!(view.position_at(4, 0, 0), 1, "right half of 你");
-        assert_eq!(view.position_at(5, 0, 0), 2, "left half of 好");
-        assert_eq!(view.position_at(6, 0, 0), 2, "right half of 好");
+        assert_eq!(view.position_at(2, 0), 0, "a");
+        assert_eq!(view.position_at(3, 0), 1, "left half of 你");
+        assert_eq!(view.position_at(4, 0), 1, "right half of 你");
+        assert_eq!(view.position_at(5, 0), 2, "left half of 好");
+        assert_eq!(view.position_at(6, 0), 2, "right half of 好");
         assert_eq!(
-            view.position_at(7, 0, 0),
+            view.position_at(7, 0),
             2,
             "past a wrapped row: its last char"
         );
-        assert_eq!(view.position_at(4, 1, 0), 4, "past the last row: end");
+        assert_eq!(view.position_at(4, 1), 4, "past the last row: end");
     }
 
     /// Presses ↑/↓/PgUp/PgDn (`deltas`) from `start` like the editor does,
@@ -1859,21 +2051,18 @@ mod tests {
         // just check the ends and that the column survives.
         let last_row = view.rows.len() - 1;
         let (pos, _) = view.vertical(2, None, 100).unwrap();
-        assert_eq!(view.row_of(pos), last_row);
+        assert_eq!(view.row_of(pos), Some(last_row));
         let (pos, goal) = view.vertical(pos, Some(2), -100).unwrap();
         assert_eq!((pos, goal), (2, 2));
     }
 
     #[test]
     fn click_accounts_for_scrolling_and_space_below_the_text() {
-        let view = view_of("hola\nmundo largo\n");
-        assert_eq!(view.position_at(2, 0, 2), 11, "scrolled by two rows");
-        assert_eq!(view.position_at(2, 1, 2), 17, "the empty last line");
-        assert_eq!(
-            view.position_at(5, 2, 2),
-            17,
-            "below the text: document end"
-        );
+        // Two rows down: the second row of line 1, "largo".
+        let view = view_from("hola\nmundo largo\n", Top { line: 1, row: 1 });
+        assert_eq!(view.position_at(2, 0), 11, "scrolled by two rows");
+        assert_eq!(view.position_at(2, 1), 17, "the empty last line");
+        assert_eq!(view.position_at(5, 2), 17, "below the text: document end");
     }
 
     #[test]
