@@ -4,8 +4,9 @@ A simple and very lightweight text editor. Pronounced "a-ued".
 
 ## Status
 
-Early development. The console (terminal/SSH) version is being built first;
-a graphical interface (Flutter) will follow in a later phase.
+Early development. The console (terminal/SSH) version works, and the
+graphical app (Flutter) runs on Linux, Windows and Android; macOS and iOS
+are not set up yet.
 
 ## Platforms
 
