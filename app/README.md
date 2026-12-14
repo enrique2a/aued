@@ -69,6 +69,10 @@ Work in progress. What works:
   Tab switches fields, Enter replaces and goes on, Ctrl+A replaces all as
   one undo step. Each tab keeps its own search.
 - Ctrl+G goes to a line.
+- The cursor's line has a soft background across the text and a bold
+  line number, fainter while typing elsewhere (as in the find bar); the
+  selection and search highlights are drawn over it. View ▸ Highlight
+  current line turns it off (saved as `line_highlight`).
 - Word wrap: on at first, lines wrap at the window's width. Alt+Z or
   View ▸ Word wrap turns it off: each line is then one row, and the view
   scrolls sideways to follow the cursor, with Shift+wheel, a trackpad or

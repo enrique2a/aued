@@ -326,6 +326,9 @@ class EditorViewState extends State<EditorView>
       caret: scheme.primary,
       match: scheme.tertiaryContainer.withValues(alpha: 0.6),
       currentMatch: scheme.tertiary.withValues(alpha: 0.45),
+      lineHighlight: scheme.primary.withValues(alpha: 0.07),
+      lineHighlightFaint: scheme.primary.withValues(alpha: 0.035),
+      currentNumber: scheme.onSurface,
     );
   }
 
@@ -1317,6 +1320,30 @@ class EditorViewState extends State<EditorView>
   /// The search marks, for tests.
   @visibleForTesting
   List<double> get searchMarks => _marks;
+
+  // ------------------------------------------------------------ line highlight
+
+  /// Whether the cursor's line is highlighted: View ▸ Highlight current
+  /// line, saved, on at first.
+  late bool _lineHighlight =
+      widget.preferences?.flag(_lineHighlightSetting, orElse: true) ?? true;
+  static const _lineHighlightSetting = 'line_highlight';
+
+  void _toggleLineHighlight() {
+    setState(() => _lineHighlight = !_lineHighlight);
+    widget.preferences?.setFlag(_lineHighlightSetting, _lineHighlight);
+  }
+
+  /// The cursor line's background: fainter while the focus is elsewhere
+  /// (as in the find bar); null when it is off.
+  @visibleForTesting
+  Color? get lineHighlightColor => _lineHighlightColor;
+
+  Color? get _lineHighlightColor => !_lineHighlight
+      ? null
+      : _focus.hasFocus
+      ? _colors.lineHighlight
+      : _colors.lineHighlightFaint;
 
   bool _blocked() {
     if (!_readOnly) return false;
@@ -2875,6 +2902,11 @@ class EditorViewState extends State<EditorView>
           keys: ctrl(LogicalKeyboardKey.keyZ, alt: true),
           checked: _wrap,
         ),
+        item(
+          'menu-line-highlight',
+          _toggleLineHighlight,
+          checked: _lineHighlight,
+        ),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         // Phones make room for their own keyboard.
         if (!touchPlatform)
@@ -3068,6 +3100,8 @@ class EditorViewState extends State<EditorView>
                   ? _search?.matches ?? const []
                   : const [],
               current: _search?.current ?? -1,
+              currentLine: line,
+              highlight: _lineHighlightColor,
             ),
           ),
         ),
@@ -3132,6 +3166,8 @@ class _EditorPainter extends CustomPainter {
     required this.colors,
     required this.textStyle,
     this.scrollX = 0,
+    this.currentLine = -1,
+    this.highlight,
     this.matches = const [],
     this.current = -1,
   });
@@ -3148,6 +3184,11 @@ class _EditorPainter extends CustomPainter {
 
   /// How far the text is scrolled sideways (word wrap off).
   final double scrollX;
+
+  /// The cursor's line: its number stands out, and with `highlight` its
+  /// rows get that background.
+  final int currentLine;
+  final Color? highlight;
   final (int, int)? selection;
   final Rect? caret;
 
@@ -3180,6 +3221,20 @@ class _EditorPainter extends CustomPainter {
         }
       }
 
+      final isCurrent = v.line == currentLine;
+      final band = highlight;
+      if (isCurrent && band != null) {
+        // Every row of the line, the text's whole width, under the rest.
+        canvas.drawRect(
+          Rect.fromLTWH(
+            gutterWidth,
+            v.y,
+            size.width - gutterWidth,
+            v.painter.height,
+          ),
+          Paint()..color = band,
+        );
+      }
       canvas.save();
       canvas.clipRect(text);
       // The first match that ends after the line starts, then on while
@@ -3205,7 +3260,12 @@ class _EditorPainter extends CustomPainter {
       final number = TextPainter(
         text: TextSpan(
           text: '${v.line + 1}',
-          style: textStyle.copyWith(color: colors.gutter),
+          style: isCurrent
+              ? textStyle.copyWith(
+                  color: colors.currentNumber,
+                  fontWeight: FontWeight.bold,
+                )
+              : textStyle.copyWith(color: colors.gutter),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -3233,7 +3293,15 @@ class _Colors {
     required this.caret,
     required this.match,
     required this.currentMatch,
+    this.lineHighlight = const Color(0x123D7EFF),
+    this.lineHighlightFaint = const Color(0x093D7EFF),
+    this.currentNumber = const Color(0xFF1E1E1E),
   });
+
+  /// The cursor's line, with the editor focused or not; and its number.
+  final Color lineHighlight;
+  final Color lineHighlightFaint;
+  final Color currentNumber;
 
   final Color match;
   final Color currentMatch;

@@ -201,6 +201,7 @@ menu-zoom-out = Zoom out
 menu-zoom-reset = Reset zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
 menu-word-wrap = Word wrap
+menu-line-highlight = Highlight current line
 menu-edit-panel = Edit panel
 menu-keyboard-space = Keyboard space…
 keyboard-space-title = Keyboard space

@@ -202,6 +202,7 @@ menu-zoom-out = Alejar
 menu-zoom-reset = Restablecer zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
 menu-word-wrap = Ajuste de línea
+menu-line-highlight = Resaltar línea actual
 menu-edit-panel = Panel de edición
 menu-keyboard-space = Espacio para el teclado…
 keyboard-space-title = Espacio para el teclado

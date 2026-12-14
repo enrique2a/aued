@@ -201,6 +201,7 @@ menu-zoom-out = 缩小
 menu-zoom-reset = 重置缩放（{ $percent }%）
 zoom-level = 缩放 { $percent }%
 menu-word-wrap = 自动换行
+menu-line-highlight = 高亮当前行
 menu-edit-panel = 编辑面板
 menu-keyboard-space = 键盘空间…
 keyboard-space-title = 键盘空间
