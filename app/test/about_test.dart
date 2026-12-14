@@ -48,9 +48,17 @@ void main() {
 
   test('the built-in libraries come with their licenses', () {
     final names = [for (final (name, _) in lib.licenses()) name];
-    expect(names, containsAll(['ropey', 'unicode-normalization']));
+    expect(names, containsAll(['ropey', 'unicode-normalization', 'age']));
     for (final (name, text) in lib.licenses()) {
-      expect(text, contains('Permission'), reason: name);
+      expect(
+        text,
+        anyOf(
+          contains('Permission'),
+          contains('Apache License'),
+          contains('Redistribution'),
+        ),
+        reason: name,
+      );
     }
   });
 
@@ -92,6 +100,7 @@ void main() {
       () => Future<void>.delayed(const Duration(milliseconds: 500)),
     );
     await tester.pumpAndSettle();
-    expect(find.text('ropey'), findsOneWidget);
+    // In alphabetical order, so near the top.
+    expect(find.text('age'), findsOneWidget);
   });
 }

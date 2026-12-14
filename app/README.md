@@ -95,6 +95,11 @@ Work in progress. What works:
   changing with it), Light or Dark, applied at once and saved as
   `theme`. The text, line numbers, cursor line, selection and search
   highlights all follow it.
+- Encrypted files: Save as with a name ending in `.age` saves the tab
+  encrypted with the post-quantum age key, made the first time in
+  `key.txt` next to `settings` (the status line says where: keep a copy);
+  encrypted files open with it, show a key icon on their tab and stay
+  encrypted. See "Encrypted files" in the main README.
 - View ▸ Language: English, Español or 中文, each name in its own
   language; the same choice as in help, applied at once and saved in
   `settings`.
@@ -128,8 +133,8 @@ Work in progress. What works:
 - Help ▸ About aued shows the version (the Rust library's, as in
   Cargo.toml), the author, the license, and the repository's address
   with a Copy link button; Licenses lists Flutter's and the packages'
-  licenses, and those of the Rust crates built into the library (kept in
-  `crates/aued-ffi/licenses`).
+  licenses, and those of the Rust crates built into the library (written
+  to `crates/aued-ffi/licenses/third-party.txt` by `collect.py` there).
 - F10 or Ctrl+H shows help: every key, and the language (English,
   Español, 中文). A new language applies at once and is saved in the same
   `settings` file the console uses.

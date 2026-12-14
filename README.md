@@ -117,13 +117,17 @@ open with `age` 1.3 or later and keys from `age-keygen -pq` work.
 - If the key is missing or is not the one the file was encrypted to, aued
   says so and opens nothing.
 - The text is in plain form in memory and in the clipboard while you edit.
-- The graphical app doesn't open encrypted files yet.
+- The graphical app works the same way: Save as with a `.age` name, and
+  the tab (and the list of open files on a phone) shows a key icon.
 
 This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
 `encryption` Cargo feature, on by default. It brings about 130 crates,
 all under permissive licenses (mostly MIT / Apache-2.0, plus BSD-3-Clause,
 Unicode-3.0 and Unlicense). To build without it:
-`cargo build -p aued-core --no-default-features`.
+`cargo build -p aued-core --no-default-features`. The app lists every
+crate built into its library, with its license, in Help ▸ About ▸
+Licenses; `crates/aued-ffi/licenses/collect.py` writes that list and must
+be run again when a dependency changes.
 
 ## Testing
 

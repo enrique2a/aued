@@ -48,6 +48,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use aued_core::browser::{self, Browser, BrowserError, Row};
+use aued_core::crypt::{self, CryptError};
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
@@ -56,7 +57,7 @@ use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 1;
+pub const API_VERSION: u32 = 2;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -92,6 +93,18 @@ pub enum AuedStatus {
     Other = 6,
     /// Another file has the name asked for.
     AlreadyExists = 7,
+    /// An encrypted file, and no key file to open it with.
+    NoKey = 8,
+    /// An encrypted file made for another key.
+    WrongKey = 9,
+    /// An encrypted file that is damaged or cut short.
+    Damaged = 10,
+    /// This build has no encryption.
+    NoEncryption = 11,
+    /// The key file holds no usable key.
+    BadKey = 12,
+    /// An encrypted file whose text isn't UTF-8.
+    DecryptedNotUtf8 = 13,
 }
 
 /// A cursor movement for [`aued_doc_move`].
@@ -144,6 +157,17 @@ fn set_error(message: impl Into<String>) {
 
 fn status_of(error: &io::Error) -> AuedStatus {
     set_error(error.to_string());
+    if let Some(reason) = CryptError::of(error) {
+        return match reason {
+            CryptError::NoKey => AuedStatus::NoKey,
+            CryptError::WrongKey => AuedStatus::WrongKey,
+            CryptError::Damaged => AuedStatus::Damaged,
+            CryptError::NotUtf8 => AuedStatus::DecryptedNotUtf8,
+            CryptError::Unsupported => AuedStatus::NoEncryption,
+            CryptError::BadKey => AuedStatus::BadKey,
+            CryptError::BadRecipient => AuedStatus::Other,
+        };
+    }
     match error.kind() {
         io::ErrorKind::NotFound => AuedStatus::NotFound,
         io::ErrorKind::PermissionDenied => AuedStatus::PermissionDenied,
@@ -323,27 +347,33 @@ pub extern "C" fn aued_version() -> AuedStr {
     out_str(env!("CARGO_PKG_VERSION").to_string())
 }
 
-/// The libraries built into this one, with the license each is used
-/// under, for the app's license page.
-const LICENSES: &[(&str, &str)] = &[
-    ("ropey", include_str!("../licenses/ropey.txt")),
-    ("str_indices", include_str!("../licenses/str_indices.txt")),
-    ("smallvec", include_str!("../licenses/smallvec.txt")),
-    ("tinyvec", include_str!("../licenses/tinyvec.txt")),
-    (
-        "unicode-normalization",
-        include_str!("../licenses/unicode-normalization.txt"),
-    ),
-    (
-        "unicode-normalization",
-        include_str!("../licenses/unicode-normalization-unicode.txt"),
-    ),
-];
+/// The licenses of the crates built into this library, one entry per
+/// crate, written by `licenses/collect.py` (run it after a dependency
+/// changes): a line `@@ name version: license`, then its text, where
+/// `=apache` stands for [`APACHE`].
+const THIRD_PARTY: &str = include_str!("../licenses/third-party.txt");
+const APACHE: &str = include_str!("../licenses/apache-2.0.txt");
 
-/// [`LICENSES`] as `name\0text\0name\0text…`.
+/// (crate name, license text) for every crate in [`THIRD_PARTY`]; the
+/// file's first lines, before the first entry, are comments.
+fn licenses() -> Vec<(&'static str, &'static str)> {
+    THIRD_PARTY
+        .split("\n@@ ")
+        .skip(1)
+        .map(|entry| {
+            let (header, text) = entry.split_once('\n').unwrap_or((entry, ""));
+            let name = header.split(' ').next().unwrap_or(header);
+            let text = text.trim();
+            (name, if text == "=apache" { APACHE } else { text })
+        })
+        .collect()
+}
+
+/// The licenses as `name\0text\0name\0text…`, for the app's license
+/// page.
 #[no_mangle]
 pub extern "C" fn aued_licenses() -> AuedStr {
-    let parts: Vec<&str> = LICENSES.iter().flat_map(|(n, t)| [*n, *t]).collect();
+    let parts: Vec<&str> = licenses().into_iter().flat_map(|(n, t)| [n, t]).collect();
     out_str(parts.join("\0"))
 }
 
@@ -726,6 +756,39 @@ pub unsafe extern "C" fn aued_tab_rename(
     })
 }
 
+/// Whether the tab at `index` is saved encrypted.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_is_encrypted(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.is_encrypted(index))
+}
+
+/// Uses the key next to the settings file at `settings` for encrypted
+/// files (made by the first save to a `.age` name). Until then, encrypted
+/// files can't be opened or made. False for a bad handle or path.
+#[no_mangle]
+pub unsafe extern "C" fn aued_workspace_use_key(
+    ws: *mut Workspace,
+    settings: *const u8,
+    settings_len: usize,
+) -> bool {
+    let Some(settings) = in_path(settings, settings_len) else {
+        return false;
+    };
+    with_ws(ws, false, |ws| {
+        ws.use_key_file(crypt::key_path(&settings));
+        true
+    })
+}
+
+/// The key file in use, empty if none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_workspace_key_path(ws: *mut Workspace) -> AuedStr {
+    let path = with_ws(ws, None, |ws| {
+        ws.key_path().map(|p| p.display().to_string())
+    });
+    out_str(path.unwrap_or_default())
+}
+
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_is_dirty(ws: *mut Workspace, index: usize) -> bool {
     with_ws(ws, false, |ws| ws.get(index).is_some_and(Buffer::is_dirty))
@@ -751,13 +814,18 @@ pub unsafe extern "C" fn aued_doc_save(ws: *mut Workspace) -> AuedStatus {
 }
 
 /// Saves the active tab to `path`, which becomes its file. Overwrites an
-/// existing file: the app asks first.
+/// existing file: the app asks first. A name ending in `.age` saves it
+/// encrypted, and an encrypted tab stays encrypted; `out_key_made` is set
+/// to whether the key file was just made, so the user can be told to
+/// keep a copy.
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_save_as(
     ws: *mut Workspace,
     path: *const u8,
     path_len: usize,
+    out_key_made: *mut bool,
 ) -> AuedStatus {
+    write(out_key_made, false);
     let Some(path) = in_path(path, path_len) else {
         return invalid("the path is empty or not UTF-8");
     };
@@ -766,8 +834,11 @@ pub unsafe extern "C" fn aued_doc_save_as(
             set_error(format!("{} is a folder", path.display()));
             return AuedStatus::IsFolder;
         }
-        match ws.active_mut().save_as(&path) {
-            Ok(()) => AuedStatus::Ok,
+        match ws.save_active_as(&path) {
+            Ok(made) => {
+                write(out_key_made, made);
+                AuedStatus::Ok
+            }
             Err(e) => status_of(&e),
         }
     })
@@ -1795,12 +1866,15 @@ mod tests {
             assert_eq!(aued_doc_save(ws), AuedStatus::InvalidArgument, "untitled");
             let d = dir.to_str().unwrap();
             assert_eq!(
-                aued_doc_save_as(ws, d.as_ptr(), d.len()),
+                aued_doc_save_as(ws, d.as_ptr(), d.len(), ptr::null_mut()),
                 AuedStatus::IsFolder
             );
             let blocked = dir.join("latin1.txt").join("x.txt");
             let p = blocked.to_str().unwrap();
-            assert_ne!(aued_doc_save_as(ws, p.as_ptr(), p.len()), AuedStatus::Ok);
+            assert_ne!(
+                aued_doc_save_as(ws, p.as_ptr(), p.len(), ptr::null_mut()),
+                AuedStatus::Ok
+            );
             aued_workspace_free(ws);
         }
         let _ = fs::remove_dir_all(&dir);
@@ -1814,7 +1888,10 @@ mod tests {
             let ws = aued_workspace_new();
             insert(ws, "uno");
             let p = path.to_str().unwrap();
-            assert_eq!(aued_doc_save_as(ws, p.as_ptr(), p.len()), AuedStatus::Ok);
+            assert_eq!(
+                aued_doc_save_as(ws, p.as_ptr(), p.len(), ptr::null_mut()),
+                AuedStatus::Ok
+            );
             assert!(!aued_doc_is_dirty(ws));
             assert_eq!(take(aued_tab_path(ws, 0)), p);
             insert(ws, " dos");
@@ -1996,6 +2073,71 @@ mod tests {
     }
 
     #[test]
+    fn encrypted_files_with_the_key_next_to_the_settings() {
+        let dir = temp_dir("age");
+        let settings = dir.join("aued").join("settings").display().to_string();
+        let file = dir.join("nota.age").display().to_string();
+        unsafe {
+            let ws = aued_workspace_new();
+            let text = "secreto";
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            let mut made = true;
+            assert_eq!(
+                aued_doc_save_as(ws, file.as_ptr(), file.len(), &mut made),
+                AuedStatus::NoKey,
+                "no key file in use yet"
+            );
+            assert!(!made);
+            assert!(!aued_tab_is_encrypted(ws, 0));
+            assert_eq!(take(aued_workspace_key_path(ws)), "");
+
+            assert!(aued_workspace_use_key(
+                ws,
+                settings.as_ptr(),
+                settings.len()
+            ));
+            let key = dir.join("aued").join("key.txt").display().to_string();
+            assert_eq!(take(aued_workspace_key_path(ws)), key);
+            assert_eq!(
+                aued_doc_save_as(ws, file.as_ptr(), file.len(), &mut made),
+                AuedStatus::Ok
+            );
+            assert!(made, "the key was made");
+            assert!(aued_tab_is_encrypted(ws, 0));
+            assert!(crypt::is_age(&fs::read(&file).unwrap()));
+            aued_workspace_free(ws);
+
+            let ws = aued_workspace_new();
+            let mut index = 0;
+            assert_eq!(
+                aued_tab_open(ws, file.as_ptr(), file.len(), &mut index),
+                AuedStatus::NoKey
+            );
+            aued_workspace_use_key(ws, settings.as_ptr(), settings.len());
+            assert_eq!(
+                aued_tab_open(ws, file.as_ptr(), file.len(), &mut index),
+                AuedStatus::Ok
+            );
+            assert_eq!(take(aued_doc_text(ws)), "secreto");
+            assert!(aued_tab_is_encrypted(ws, index));
+            aued_workspace_free(ws);
+
+            let other = dir.join("other").join("settings").display().to_string();
+            let ws = aued_workspace_new();
+            aued_workspace_use_key(ws, other.as_ptr(), other.len());
+            let key = dir.join("other").join("key.txt");
+            fs::create_dir_all(key.parent().unwrap()).unwrap();
+            crypt::Key::generate().save_new(&key).unwrap();
+            assert_eq!(
+                aued_tab_open(ws, file.as_ptr(), file.len(), &mut index),
+                AuedStatus::WrongKey
+            );
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn api_version_is_exported() {
         assert_eq!(aued_api_version(), API_VERSION);
     }
@@ -2014,9 +2156,18 @@ mod tests {
         let l = aued_licenses();
         let text = unsafe { std::slice::from_raw_parts(l.ptr, l.len) };
         let parts: Vec<&str> = std::str::from_utf8(text).unwrap().split('\0').collect();
-        assert_eq!(parts.len(), LICENSES.len() * 2);
-        assert_eq!(parts[0], "ropey");
-        assert!(parts[1].contains("Permission is hereby granted"));
+        let entries = licenses();
+        assert_eq!(parts.len(), entries.len() * 2);
+        assert!(entries.len() > 100, "age and what it uses");
+        let text_of = |name: &str| entries.iter().find(|(n, _)| *n == name).map(|e| e.1);
+        assert!(text_of("ropey")
+            .unwrap()
+            .contains("Permission is hereby granted"));
+        assert!(text_of("age").unwrap().starts_with("Apache License"));
+        assert!(text_of("x25519-dalek").unwrap().contains("Redistribution"));
+        for (name, text) in &entries {
+            assert!(!text.is_empty() && !text.contains("\n@@ "), "{name}");
+        }
         unsafe { aued_str_free(l) };
     }
 

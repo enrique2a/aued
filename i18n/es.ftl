@@ -90,6 +90,7 @@ open-not-utf8 = No se puede abrir { $file }: no es un archivo de texto UTF-8
 crypt-no-key = no hay una clave en { $path }
 crypt-no-key-place = no hay carpeta de configuración donde guardar una clave
 crypt-wrong-key = se cifró con otra clave
+crypt-bad-key = el archivo de clave { $path } no contiene una clave válida
 crypt-damaged = el archivo cifrado está dañado
 crypt-not-utf8 = el texto descifrado no es UTF-8
 crypt-unsupported = esta versión de aued no puede abrir archivos cifrados

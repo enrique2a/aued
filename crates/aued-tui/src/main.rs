@@ -172,6 +172,10 @@ fn error_text(e: &io::Error, keys: &Keys) -> String {
             None => t("crypt-no-key-place"),
         },
         Some(CryptError::WrongKey) => t("crypt-wrong-key"),
+        Some(CryptError::BadKey) => match keys.path() {
+            Some(path) => tf("crypt-bad-key", &[("path", &path.display().to_string())]),
+            None => t("crypt-damaged"),
+        },
         Some(CryptError::NotUtf8) => t("crypt-not-utf8"),
         Some(CryptError::Unsupported) => t("crypt-unsupported"),
         Some(_) => t("crypt-damaged"),

@@ -3,6 +3,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use crate::buffer::Buffer;
+use crate::crypt::Keys;
 
 /// A collection of open documents (tabs), with one active at a time.
 ///
@@ -18,6 +19,8 @@ pub struct Workspace {
     tabs: Vec<TabMeta>,
     next_id: u64,
     active: usize,
+    /// The key for encrypted files; none until [`Workspace::use_key_file`].
+    keys: Keys,
 }
 
 /// What the workspace keeps about a tab besides its document.
@@ -49,6 +52,7 @@ impl Workspace {
             tabs: vec![TabMeta::new(0)],
             next_id: 1,
             active: 0,
+            keys: Keys::new(None),
         }
     }
 
@@ -62,8 +66,32 @@ impl Workspace {
             self.active = index;
             return Ok(index);
         }
-        let buffer = Buffer::open(path)?;
+        let buffer = Buffer::open_with(path, &mut self.keys)?;
         Ok(self.add(buffer))
+    }
+
+    /// Uses the key file at `path` for encrypted files, made by the first
+    /// save to a `.age` name if it isn't there yet. Without one, encrypted
+    /// files can't be opened or made.
+    pub fn use_key_file(&mut self, path: PathBuf) {
+        self.keys = Keys::new(Some(path));
+    }
+
+    /// Where the key file is, if one is in use.
+    pub fn key_path(&self) -> Option<&Path> {
+        self.keys.path()
+    }
+
+    /// Saves the active tab to `path`, which becomes its file; a name
+    /// ending in `.age` saves it encrypted (see
+    /// [`Buffer::save_as_with`]). Returns whether the key was just made.
+    pub fn save_active_as(&mut self, path: impl AsRef<Path>) -> io::Result<bool> {
+        self.buffers[self.active].save_as_with(path, &mut self.keys)
+    }
+
+    /// Whether the tab at `index` is saved encrypted.
+    pub fn is_encrypted(&self, index: usize) -> bool {
+        self.buffers.get(index).is_some_and(Buffer::is_encrypted)
     }
 
     /// Like [`Workspace::open`], but if nothing is at `path` yet, opens an
@@ -645,6 +673,36 @@ mod tests {
         ws.rename(0, "other.txt").unwrap();
         assert_eq!(ws.active().path(), Some(dir.join("other.txt").as_path()));
         assert!(!dir.join("other.txt").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(feature = "encryption")]
+    #[test]
+    fn encrypted_files_open_and_save_with_the_workspace_key() {
+        let dir = std::env::temp_dir().join(format!("aued-ws-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut ws = Workspace::new();
+        ws.use_key_file(dir.join("key.txt"));
+        assert_eq!(ws.key_path(), Some(dir.join("key.txt").as_path()));
+
+        ws.active_mut().insert("secret");
+        let path = dir.join("a.age");
+        assert!(ws.save_active_as(&path).unwrap(), "the key was made");
+        assert!(ws.is_encrypted(0));
+
+        let mut other = Workspace::new();
+        let e = other.open(&path).unwrap_err();
+        assert_eq!(
+            crate::crypt::CryptError::of(&e),
+            Some(crate::crypt::CryptError::NoKey),
+            "no key file in use"
+        );
+        other.use_key_file(dir.join("key.txt"));
+        let index = other.open(&path).unwrap();
+        assert_eq!(other.active().text(), "secret");
+        assert!(other.is_encrypted(index));
+        assert!(!other.is_encrypted(99));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

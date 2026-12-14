@@ -10,17 +10,42 @@ import 'storage.dart';
 /// Looks up a translated text: `tr('opened', {'file': name})`.
 typedef Translate = String Function(String key, [Map<String, String> args]);
 
-/// The text shown when opening `path` failed with `e`.
-String openErrorMessage(Translate tr, String path, AuedFileException e) {
+/// The text shown when opening `path` failed with `e`; `keyPath` is the
+/// key file in use, for the encryption's messages.
+String openErrorMessage(
+  Translate tr,
+  String path,
+  AuedFileException e, {
+  String? keyPath,
+}) {
   final name = path
       .split(RegExp(r'[/\\]'))
       .lastWhere((part) => part.isNotEmpty, orElse: () => path);
   return switch (e.status) {
     AuedStatus.notUtf8 => tr('open-not-utf8', {'file': name}),
     AuedStatus.isFolder => tr('is-folder', {'name': name}),
-    _ => tr('open-failed', {'file': name, 'error': e.message}),
+    _ => tr('open-failed', {
+      'file': name,
+      'error': fileErrorText(tr, e, keyPath: keyPath),
+    }),
   };
 }
+
+/// Why a file couldn't be opened or saved: the encryption's reasons
+/// translated, others as the system words them.
+String fileErrorText(Translate tr, AuedFileException e, {String? keyPath}) =>
+    switch (e.status) {
+      AuedStatus.noKey when keyPath != null => tr('crypt-no-key', {
+        'path': keyPath,
+      }),
+      AuedStatus.noKey => tr('crypt-no-key-place'),
+      AuedStatus.wrongKey => tr('crypt-wrong-key'),
+      AuedStatus.damaged => tr('crypt-damaged'),
+      AuedStatus.noEncryption => tr('crypt-unsupported'),
+      AuedStatus.badKey => tr('crypt-bad-key', {'path': keyPath ?? ''}),
+      AuedStatus.decryptedNotUtf8 => tr('crypt-not-utf8'),
+      _ => e.message,
+    };
 
 /// Opens the files named on the command line, each in a tab; a file that
 /// doesn't exist yet gets a tab and is created by the first save. The
@@ -38,7 +63,7 @@ String? openFiles(Workspace ws, Translate tr, List<String> args) {
       first ??= ws.tabId(index);
       if (readOnly) ws.setTabReadOnly(index, true);
     } on AuedFileException catch (e) {
-      message ??= openErrorMessage(tr, path, e);
+      message ??= openErrorMessage(tr, path, e, keyPath: ws.keyPath);
     }
   }
   if (first != null) {

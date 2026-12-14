@@ -89,6 +89,7 @@ open-not-utf8 = 无法打开 { $file }：不是 UTF-8 文本文件
 crypt-no-key = { $path } 没有密钥
 crypt-no-key-place = 没有可存放密钥的设置文件夹
 crypt-wrong-key = 它是用另一个密钥加密的
+crypt-bad-key = 密钥文件 { $path } 中没有可用的密钥
 crypt-damaged = 加密文件已损坏
 crypt-not-utf8 = 解密后的文本不是 UTF-8
 crypt-unsupported = 此版本的 aued 无法打开加密文件

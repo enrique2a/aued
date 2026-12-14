@@ -13,6 +13,7 @@ class TabInfo {
     this.path,
     this.dirty = false,
     this.readOnly = false,
+    this.encrypted = false,
   });
 
   /// The tab's permanent id, so a dragged tab keeps its widget.
@@ -25,6 +26,9 @@ class TabInfo {
 
   /// Locked against edits: shown with a lock.
   final bool readOnly;
+
+  /// Saved encrypted (a .age file): shown with a key.
+  final bool encrypted;
 }
 
 /// The tabs across the top, like a browser's: click to switch, × to close,
@@ -324,6 +328,16 @@ class _Tab extends StatelessWidget {
                     padding: const EdgeInsets.only(right: 6),
                     child: Icon(
                       Icons.lock_outline,
+                      size: 14,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                if (info.encrypted)
+                  Padding(
+                    key: Key('tab-encrypted-$index'),
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Icon(
+                      Icons.vpn_key_outlined,
                       size: 14,
                       color: scheme.onSurfaceVariant,
                     ),

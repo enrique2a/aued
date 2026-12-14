@@ -123,6 +123,8 @@ class _OpenFilesState extends State<_OpenFiles> {
                 leading: Icon(
                   tab.readOnly
                       ? Icons.lock_outline
+                      : tab.encrypted
+                      ? Icons.vpn_key_outlined
                       : Icons.description_outlined,
                 ),
                 title: Row(

@@ -16,6 +16,7 @@ import 'editor_app.dart'
         EditorStyle,
         LanguageChoice,
         Translate,
+        fileErrorText,
         openErrorMessage,
         themeSettings;
 import 'find_bar.dart';
@@ -634,7 +635,7 @@ class EditorViewState extends State<EditorView>
       _remember(_ws.tabPath(_ws.activeTab));
       _say(widget.tr('saved'));
     } on AuedFileException catch (e) {
-      _say(widget.tr('save-failed', {'error': e.message}));
+      _say(widget.tr('save-failed', {'error': _fileError(e)}));
     }
   }
 
@@ -725,16 +726,24 @@ class EditorViewState extends State<EditorView>
 
   void _saveTo(String path) {
     try {
-      _ws.saveAs(path);
+      final keyMade = _ws.saveAs(path);
       _remember(path);
       _closeBrowser();
-      _say(widget.tr('saved-as', {'file': shortName(path)}));
+      final file = shortName(path);
+      _say(
+        keyMade
+            ? widget.tr('key-created', {'file': file, 'path': _ws.keyPath!})
+            : widget.tr('saved-as', {'file': file}),
+      );
     } on AuedFileException catch (e) {
       // Stay in the browser to pick another place.
       _fieldFocus.requestFocus();
-      _say(widget.tr('save-failed', {'error': e.message}));
+      _say(widget.tr('save-failed', {'error': _fileError(e)}));
     }
   }
+
+  String _fileError(AuedFileException e) =>
+      fileErrorText(widget.tr, e, keyPath: _ws.keyPath);
 
   /// Asks before replacing a file: yes saves, no goes back to the
   /// browser to pick another name.
@@ -1820,7 +1829,7 @@ class EditorViewState extends State<EditorView>
       _changeTabs(() => _ws.openOrNew(path));
     } on AuedFileException catch (e) {
       // Stay in the browser so another file can be picked.
-      _say(openErrorMessage(widget.tr, path, e));
+      _say(openErrorMessage(widget.tr, path, e, keyPath: _ws.keyPath));
       return;
     }
     _closeBrowser();
@@ -3198,6 +3207,7 @@ class EditorViewState extends State<EditorView>
       path: path,
       dirty: _ws.tabIsDirty(i),
       readOnly: _ws.tabReadOnly(i),
+      encrypted: _ws.tabIsEncrypted(i),
     );
   }
 

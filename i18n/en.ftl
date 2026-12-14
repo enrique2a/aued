@@ -89,6 +89,7 @@ open-not-utf8 = Can't open { $file }: not a UTF-8 text file
 crypt-no-key = there is no key at { $path }
 crypt-no-key-place = there is no settings folder to keep a key in
 crypt-wrong-key = it was encrypted to another key
+crypt-bad-key = the key file { $path } holds no usable key
 crypt-damaged = the encrypted file is damaged
 crypt-not-utf8 = the decrypted text is not UTF-8
 crypt-unsupported = this build of aued can't open encrypted files

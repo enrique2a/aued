@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 1;
+const int apiVersion = 2;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -48,7 +48,25 @@ enum AuedStatus {
   isFolder,
   invalidArgument,
   other,
-  alreadyExists;
+  alreadyExists,
+
+  /// An encrypted (.age) file, and no key file to open it with.
+  noKey,
+
+  /// An encrypted file made for another key.
+  wrongKey,
+
+  /// An encrypted file that is damaged or cut short.
+  damaged,
+
+  /// A library built without encryption.
+  noEncryption,
+
+  /// The key file holds no usable key.
+  badKey,
+
+  /// An encrypted file whose text isn't UTF-8.
+  decryptedNotUtf8;
 
   static AuedStatus fromCode(int code) =>
       code >= 0 && code < values.length ? values[code] : other;
@@ -327,9 +345,29 @@ class AuedLib {
       >('aued_doc_save');
   late final _docSaveAs = _lib
       .lookupFunction<
-        Int32 Function(Pointer<_Workspace>, Pointer<Uint8>, Size),
-        int Function(Pointer<_Workspace>, Pointer<Uint8>, int)
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Bool>,
+        ),
+        int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Bool>)
       >('aued_doc_save_as');
+  late final _tabIsEncrypted = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_tab_is_encrypted');
+  late final _workspaceUseKey = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Pointer<Uint8>, Size),
+        bool Function(Pointer<_Workspace>, Pointer<Uint8>, int)
+      >('aued_workspace_use_key');
+  late final _workspaceKeyPath = _lib
+      .lookupFunction<
+        _Str Function(Pointer<_Workspace>),
+        _Str Function(Pointer<_Workspace>)
+      >('aued_workspace_key_path');
   late final _docIsDirty = _bool('aued_doc_is_dirty');
 
   // ------------------------------------------------------------ reading
@@ -815,8 +853,29 @@ class Workspace {
   /// for an untitled tab: use [saveAs]).
   void save() => _check(_l._docSave(_ws));
 
-  void saveAs(String path) =>
-      _check(_l._withText(path, (p, n) => _l._docSaveAs(_ws, p, n)));
+  /// Saves the active tab to `path`, which becomes its file. A name
+  /// ending in `.age` saves it encrypted, and an encrypted tab stays
+  /// encrypted. Returns whether the key file was just made (tell the
+  /// user to keep a copy); throws [AuedFileException].
+  bool saveAs(String path) => _l._withOut(8, (out) {
+    final made = out.cast<Bool>();
+    _check(_l._withText(path, (p, n) => _l._docSaveAs(_ws, p, n, made)));
+    return made.value;
+  });
+
+  /// Uses the key file next to the settings file at `settings` for
+  /// encrypted files. Without it they can't be opened or made.
+  void useKey(String settings) =>
+      _l._withText(settings, (p, n) => _l._workspaceUseKey(_ws, p, n));
+
+  /// The key file in use, or null.
+  String? get keyPath {
+    final path = _l._take(_l._workspaceKeyPath(_ws));
+    return path.isEmpty ? null : path;
+  }
+
+  /// Whether the tab is saved encrypted (a .age file).
+  bool tabIsEncrypted(int index) => _l._tabIsEncrypted(_ws, index);
 
   bool get isDirty => _l._docIsDirty(_ws);
 
