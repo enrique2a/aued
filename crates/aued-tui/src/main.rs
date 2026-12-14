@@ -2,6 +2,7 @@ use std::env;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod background;
 mod browser;
 mod clipboard;
 mod tr;
@@ -10,6 +11,7 @@ use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang};
 use aued_core::settings::{self, Settings};
 use aued_core::Buffer;
+use background::Background;
 use browser::{Action, Browser, Mode};
 use crossterm::event::{
     self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
@@ -87,6 +89,7 @@ fn main() -> io::Result<()> {
     let look = line_look(
         settings_path.as_deref().map(Settings::load).as_ref(),
         |name| env::var(name).ok(),
+        background::ask,
     );
     let result = run(
         &mut terminal,
@@ -509,11 +512,17 @@ struct LineLook {
 
 /// The cursor line's look, from the settings shared with the app
 /// (`line_highlight = off` turns it off; `console_background = light` or
-/// `dark` says what the terminal is) and from the terminal: a gray needs
-/// 256 colors (`TERM` with `256color`, or `COLORTERM` truecolor), and
-/// `COLORFGBG` tells a light background (7 or 15) from a dark one; dark
-/// is the usual, so it is assumed when nothing says.
-fn line_look(settings: Option<&Settings>, var: impl Fn(&str) -> Option<String>) -> LineLook {
+/// `dark` says what the terminal is) and from the terminal. A band needs
+/// 256 colors (`TERM` with `256color`, `COLORTERM` truecolor, or Windows
+/// Terminal). Its color is a shade of the background the terminal tells
+/// when `ask`ed; one that doesn't tell gets the light or dark gray that
+/// `COLORFGBG` says, else none, as a wrong guess can hide the text. Where
+/// the terminal isn't asked (Windows), dark is assumed.
+fn line_look(
+    settings: Option<&Settings>,
+    var: impl Fn(&str) -> Option<String>,
+    ask: impl FnOnce() -> Background,
+) -> LineLook {
     let get = |key: &str| settings.and_then(|s| s.get(key));
     if get("line_highlight") == Some("off") {
         return LineLook {
@@ -523,21 +532,31 @@ fn line_look(settings: Option<&Settings>, var: impl Fn(&str) -> Option<String>) 
     }
     let term = var("TERM").unwrap_or_default();
     let colorterm = var("COLORTERM").unwrap_or_default();
+    let true_color = matches!(colorterm.as_str(), "truecolor" | "24bit");
     let colors = term.contains("256color")
         || term.contains("direct")
-        || matches!(colorterm.as_str(), "truecolor" | "24bit")
+        || true_color
         || var("WT_SESSION").is_some();
-    let light = match get("console_background") {
-        Some("light") => true,
-        Some("dark") => false,
-        _ => var("COLORFGBG")
-            .and_then(|v| v.rsplit(';').next().map(str::to_string))
-            .is_some_and(|bg| bg == "7" || bg == "15"),
+    let gray = |light: bool| Color::Indexed(if light { 254 } else { 236 });
+    let band = if !colors {
+        None
+    } else {
+        match get("console_background") {
+            Some("light") => Some(gray(true)),
+            Some("dark") => Some(gray(false)),
+            _ => {
+                let fgbg = var("COLORFGBG")
+                    .and_then(|v| v.rsplit(';').next().map(str::to_string))
+                    .map(|bg| bg == "7" || bg == "15");
+                match ask() {
+                    Background::Color(r, g, b) => Some(background::band((r, g, b), true_color)),
+                    Background::NoAnswer => fgbg.map(gray),
+                    Background::NotAsked => Some(gray(fgbg.unwrap_or(false))),
+                }
+            }
+        }
     };
-    LineLook {
-        on: true,
-        band: colors.then_some(Color::Indexed(if light { 254 } else { 236 })),
-    }
+    LineLook { on: true, band }
 }
 
 /// Renders one visual row as gutter + content, splitting the content into
@@ -1488,41 +1507,51 @@ mod tests {
 
     #[test]
     fn line_look_from_settings_and_terminal() {
-        let dark = LineLook {
-            on: true,
-            band: Some(Color::Indexed(236)),
-        };
-        let light = LineLook {
-            on: true,
-            band: Some(Color::Indexed(254)),
-        };
-        let plain = LineLook {
-            on: true,
-            band: None,
-        };
+        let with = |band: Option<Color>| LineLook { on: true, band };
+        let dark = with(Some(Color::Indexed(236)));
+        let light = with(Some(Color::Indexed(254)));
         let xterm = [("TERM", "xterm-256color")];
-        assert_eq!(line_look(None, env(&xterm)), dark, "dark unless told");
+        let white = || Background::Color(255, 255, 255);
+        let silent = || Background::NoAnswer;
+        let not_asked = || Background::NotAsked;
+        let asked = |_: &str| -> Background { panic!("asked") };
+
+        // A shade of what the terminal tells.
+        assert_eq!(
+            line_look(None, env(&xterm), white),
+            with(Some(background::band((255, 255, 255), false)))
+        );
         assert_eq!(
             line_look(
                 None,
-                env(&[("TERM", "xterm-256color"), ("COLORFGBG", "0;15")])
+                env(&[("TERM", "xterm-256color"), ("COLORTERM", "truecolor")]),
+                || { Background::Color(0, 0, 0) }
+            ),
+            with(Some(Color::Rgb(38, 38, 38)))
+        );
+        // Silent: COLORFGBG, else no band rather than a wrong guess.
+        assert_eq!(line_look(None, env(&xterm), silent), with(None));
+        assert_eq!(
+            line_look(
+                None,
+                env(&[("TERM", "xterm-256color"), ("COLORFGBG", "0;15")]),
+                silent
             ),
             light
         );
+        // Not asked (Windows): COLORFGBG, else dark.
+        assert_eq!(line_look(None, env(&xterm), not_asked), dark);
+        // 16 colors: no band, and no question.
         assert_eq!(
-            line_look(None, env(&[("TERM", "xterm"), ("COLORTERM", "truecolor")])),
-            dark
+            line_look(None, env(&[("TERM", "linux")]), || asked("")),
+            with(None)
         );
-        assert_eq!(
-            line_look(None, env(&[("TERM", "linux")])),
-            plain,
-            "16 colors"
-        );
+        // The setting wins, and the terminal isn't asked.
         let s = Settings::parse("console_background = light\n");
-        assert_eq!(line_look(Some(&s), env(&xterm)), light);
+        assert_eq!(line_look(Some(&s), env(&xterm), || asked("")), light);
         let s = Settings::parse("line_highlight = off\n");
         assert_eq!(
-            line_look(Some(&s), env(&xterm)),
+            line_look(Some(&s), env(&xterm), || asked("")),
             LineLook {
                 on: false,
                 band: None

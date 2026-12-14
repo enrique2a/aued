@@ -64,12 +64,17 @@ into the binary.
 
 The cursor's line number is bold and the others are dim. On terminals with
 256 colors (`TERM` ending in `256color`, or `COLORTERM=truecolor`), the
-cursor's line, every row of it when it wraps, also gets a soft gray
-background; the selection and search matches show on top of it. The gray is
-dark unless `COLORFGBG` says the background is light; set
-`console_background = light` (or `dark`) in the settings file when the
-terminal doesn't say. `line_highlight = off` turns all of this off, in the
-console and in the graphical app alike (View ▸ Highlight current line).
+cursor's line, every row of it when it wraps, also gets a background a
+shade off the terminal's own: a little lighter on a dark background, a
+little darker on a light one. The selection and search matches show on top
+of it. aued asks the terminal for its background color when it starts
+(OSC 11, which GNOME Terminal, xfce4-terminal, Ptyxis, xterm, kitty,
+Konsole, foot and tmux answer, over SSH too). A terminal that doesn't tell
+gets the gray `COLORFGBG` points to, or no background, only the bold
+number. Set `console_background = light` (or `dark`) in the settings file
+to choose the gray yourself. `line_highlight = off` turns all of this off,
+in the console and in the graphical app alike (View ▸ Highlight current
+line).
 
 ## Mouse
 
