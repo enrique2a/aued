@@ -83,6 +83,54 @@ void main() {
       ));
     });
 
+    test('moving goes a twentieth of the screen and stays on it', () {
+      const frame = (x: 560.0, y: 260.0, width: 800.0, height: 600.0);
+      expect(moved(frame, work, 1, 0), (
+        x: 656.0,
+        y: 260.0,
+        width: 800.0,
+        height: 600.0,
+      ));
+      expect(moved(frame, work, 0, -1), (
+        x: 560.0,
+        y: 208.0,
+        width: 800.0,
+        height: 600.0,
+      ));
+      // At the edges it stops.
+      const corner = (x: 10.0, y: 50.0, width: 800.0, height: 600.0);
+      expect(moved(corner, work, -1, -1), (
+        x: 0.0,
+        y: 40.0,
+        width: 800.0,
+        height: 600.0,
+      ));
+      const right = (x: 1100.0, y: 470.0, width: 800.0, height: 600.0);
+      expect(moved(right, work, 1, 1), (
+        x: 1120.0,
+        y: 480.0,
+        width: 800.0,
+        height: 600.0,
+      ));
+    });
+
+    test('centering keeps the size, fitted to the screen', () {
+      const frame = (x: 100.0, y: 100.0, width: 800.0, height: 600.0);
+      expect(centered(frame, work), (
+        x: 560.0,
+        y: 260.0,
+        width: 800.0,
+        height: 600.0,
+      ));
+      const big = (x: 0.0, y: 0.0, width: 3000.0, height: 600.0);
+      expect(centered(big, work), (
+        x: 0.0,
+        y: 260.0,
+        width: 1920.0,
+        height: 600.0,
+      ));
+    });
+
     test('a saved size is centered and fitted to a smaller screen', () {
       expect(savedBox('1000x500', work), (
         x: 460.0,
@@ -198,6 +246,57 @@ void main() {
       expect(ws.text, '\n');
     });
 
+    testWidgets('Center puts the window in the middle; from maximized it '
+        'is restored first', (tester) async {
+      final window = FakeWindow()..maximized = true;
+      await show(tester, window);
+      await pick(tester, 'menu-center-window');
+      expect(window.maximized, isFalse);
+      expect(window.frame, (x: 560.0, y: 260.0, width: 800.0, height: 600.0));
+    });
+
+    testWidgets('the move pad moves the window by its buttons and the '
+        'arrow keys, stays open, and Done gives the text the keys back', (
+      tester,
+    ) async {
+      final window = FakeWindow();
+      await show(tester, window);
+      await pick(tester, 'menu-move-window');
+      expect(find.byKey(const Key('move-pad')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('move-right')));
+      await tester.pumpAndSettle();
+      expect(window.frame.x, 100 + 96);
+      await tester.tap(find.byKey(const Key('move-down')));
+      await tester.pumpAndSettle();
+      expect(window.frame.y, 100 + 52);
+      await tester.tap(find.byKey(const Key('move-left')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('move-up')));
+      await tester.pumpAndSettle();
+      expect(window.frame, (x: 100.0, y: 100.0, width: 800.0, height: 600.0));
+      expect(find.byKey(const Key('move-pad')), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(window.frame.x, 100 + 96);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(window.frame.y, 100 + 52, reason: 'the pad still has the keys');
+
+      await tester.tap(find.byKey(const Key('move-center')));
+      await tester.pumpAndSettle();
+      expect(window.frame, (x: 560.0, y: 260.0, width: 800.0, height: 600.0));
+
+      await tester.tap(find.byKey(const Key('move-done')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('move-pad')), findsNothing);
+      expect(ws.text, '', reason: 'the arrows went to the pad, not the text');
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(ws.text, '\n');
+    });
+
     testWidgets('F11 toggles full screen; Esc leaves it', (tester) async {
       final window = FakeWindow();
       await show(tester, window);
@@ -221,6 +320,7 @@ void main() {
       await show(tester, null);
       await openMenu(tester, 'menu-group-window');
       expect(find.byKey(const Key('menu-maximized')), findsNothing);
+      expect(find.byKey(const Key('menu-move-window')), findsNothing);
       expect(find.byKey(const Key('menu-tab-0')), findsOneWidget);
     });
   });

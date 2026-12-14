@@ -268,6 +268,15 @@ menu-full-screen = Full screen (F11)
 menu-larger = Larger window
 menu-smaller = Smaller window
 menu-fit-screen = Fit window to screen
+menu-center-window = Center window
+menu-move-window = Move window…
+move-title = Move window
+move-up = Up
+move-down = Down
+move-left = Left
+move-right = Right
+move-center = Center
+move-done = Done
 
 ## Android: files in the shared storage
 

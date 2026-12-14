@@ -22,6 +22,7 @@ import 'find_bar.dart';
 import 'edit_panel.dart';
 import 'help_dialog.dart';
 import 'menus.dart';
+import 'move_pad.dart';
 import 'open_files.dart';
 import 'paths.dart';
 import 'preferences.dart';
@@ -2828,10 +2829,13 @@ class EditorViewState extends State<EditorView>
     }
   }
 
-  /// Runs `action` on the window, then reads it again.
+  /// Runs `action` on the window, then reads it again and, unless
+  /// `refocus` is false (the move pad keeps the keys), gives the text
+  /// the keys back.
   Future<void> _onWindow(
-    Future<void> Function(WindowControl w, WindowState s) action,
-  ) async {
+    Future<void> Function(WindowControl w, WindowState s) action, {
+    bool refocus = true,
+  }) async {
     final window = widget.window;
     if (window == null) return;
     try {
@@ -2840,7 +2844,7 @@ class EditorViewState extends State<EditorView>
       return;
     }
     await _readWindow();
-    if (mounted) _focusEditor();
+    if (mounted && refocus) _focusEditor();
   }
 
   void _toggleMaximized() => _onWindow(
@@ -2852,13 +2856,34 @@ class EditorViewState extends State<EditorView>
 
   /// Larger (`step` > 0) or smaller; from maximized or full screen, the
   /// window is first restored.
-  void _resizeWindow(double step) => _onWindow((w, s) async {
+  void _resizeWindow(double step) =>
+      _placeWindow((frame, work) => resized(frame, work, step));
+
+  /// From maximized or full screen, the window is first restored to its
+  /// own size, which `place` then moves.
+  Future<void> _placeWindow(
+    Box Function(Box frame, Box work) place, {
+    bool refocus = true,
+  }) => _onWindow((w, s) async {
     if (s.maximized || s.fullscreen) {
       await w.restore();
       s = await w.state();
     }
-    await w.setBounds(resized(s.frame, s.work, step));
-  });
+    await w.setBounds(place(s.frame, s.work));
+  }, refocus: refocus);
+
+  void _centerWindow() => _placeWindow(centered);
+
+  Future<void> _showMovePad() async {
+    await showMovePad(
+      context,
+      widget.tr,
+      move: (dx, dy) =>
+          _placeWindow((f, w) => moved(f, w, dx, dy), refocus: false),
+      center: () => _placeWindow(centered, refocus: false),
+    );
+    if (mounted) _focusEditor();
+  }
 
   void _fitWindow() => _onWindow((w, s) async {
     if (s.maximized || s.fullscreen) await w.restore();
@@ -3116,6 +3141,8 @@ class EditorViewState extends State<EditorView>
           item('menu-larger', () => _resizeWindow(0.1)),
           item('menu-smaller', () => _resizeWindow(-0.1)),
           item('menu-fit-screen', _fitWindow),
+          item('menu-center-window', _centerWindow),
+          item('menu-move-window', _showMovePad),
           const MenuLine(),
         ],
         for (var i = 0; i < _ws.tabCount; i++)

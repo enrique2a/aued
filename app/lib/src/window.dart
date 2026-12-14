@@ -102,6 +102,30 @@ Box resized(Box frame, Box work, double step) {
   ), work);
 }
 
+/// How far "Move" goes each time, as a part of the screen's size.
+const double moveStep = 0.05;
+
+/// `frame` moved by `dx` and `dy` steps of the screen's size (negative
+/// for left and up), kept inside `work`.
+Box moved(Box frame, Box work, int dx, int dy) => keepInside((
+  x: frame.x + dx * moveStep * work.width,
+  y: frame.y + dy * moveStep * work.height,
+  width: frame.width,
+  height: frame.height,
+), work);
+
+/// `frame` in the middle of `work`, shrunk if it doesn't fit.
+Box centered(Box frame, Box work) {
+  final width = math.min(frame.width, work.width);
+  final height = math.min(frame.height, work.height);
+  return (
+    x: work.x + (work.width - width) / 2,
+    y: work.y + (work.height - height) / 2,
+    width: width,
+    height: height,
+  );
+}
+
 /// A saved size such as "1280x720", centered in `work` and no larger than
 /// it (the screen may be smaller now, as over RDP); null if `saved` isn't
 /// a size.

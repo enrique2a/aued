@@ -145,7 +145,11 @@ Work in progress. What works:
 - On the desktop the Window menu also sizes the window, for when its
   borders can't be dragged (as over RDP): Maximized, Full screen (also
   F11; Esc leaves it), Larger and Smaller window (a tenth of the screen at
-  a time, keeping it on the screen) and Fit window to screen. The window
+  a time, keeping it on the screen), Fit window to screen, Center window
+  (same size, in the middle of the screen) and Move window…, a small pad
+  with large ↑ ↓ ← → buttons (or the arrow keys) that move the window a
+  twentieth of the screen each time, keeping it on the screen, plus
+  Center; it stays open until Done or Esc. The window
   opens at its last size, made to fit if the screen is smaller now, and
   maximized if it was; both are saved in `settings` (`window = 1280x720`,
   `window-maximized = yes`).

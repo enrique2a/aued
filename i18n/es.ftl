@@ -269,6 +269,15 @@ menu-full-screen = Pantalla completa (F11)
 menu-larger = Ventana más grande
 menu-smaller = Ventana más pequeña
 menu-fit-screen = Ajustar ventana a la pantalla
+menu-center-window = Centrar ventana
+menu-move-window = Mover ventana…
+move-title = Mover ventana
+move-up = Arriba
+move-down = Abajo
+move-left = Izquierda
+move-right = Derecha
+move-center = Centrar
+move-done = Listo
 
 ## Android: archivos en el almacenamiento compartido
 

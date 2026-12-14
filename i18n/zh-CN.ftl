@@ -268,6 +268,15 @@ menu-full-screen = 全屏 (F11)
 menu-larger = 放大窗口
 menu-smaller = 缩小窗口
 menu-fit-screen = 窗口适合屏幕
+menu-center-window = 窗口居中
+menu-move-window = 移动窗口…
+move-title = 移动窗口
+move-up = 上
+move-down = 下
+move-left = 左
+move-right = 右
+move-center = 居中
+move-done = 完成
 
 ## Android：共享存储中的文件
 
