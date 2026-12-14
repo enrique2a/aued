@@ -17,9 +17,13 @@ Work in progress. What works:
   empty untitled tab takes its place. Closing the window, Ctrl+Q or Quit
   in the File menu asks first if anything is unsaved (iOS has no Quit:
   apps there don't close themselves).
+- A right-click on a tab shows its menu, acting on that tab: Close,
+  Close others, Close tabs to the right or to the left (asking about each
+  unsaved one; No stops there), Move to start and Move to end.
 - The list button beside + (with the number of tabs), or Open files… in
   the File menu, lists every tab with its folder: tap one to switch, × to
-  close it. On phones it is a sheet from the bottom, and the strip, its
+  close it, a long press for the tab's menu. On phones it is a sheet
+  from the bottom, and the strip, its
   close buttons and the menus are sized for fingers (menus leave out the
   shortcut keys, and the status line the help hint; Help is in the menus).
 - The edit panel, for fingers: a round button over the text opens, in its

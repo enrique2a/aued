@@ -217,6 +217,107 @@ void main() {
     expect(ws.text, '\n');
   });
 
+  group('the tab menu', () {
+    Future<void> open4(WidgetTester tester) async {
+      for (final n in ['a', 'b', 'c', 'd']) {
+        File('${dir.path}/$n.txt').writeAsStringSync(n);
+        ws.open('${dir.path}/$n.txt');
+      }
+      await show(tester);
+    }
+
+    Future<void> menu(WidgetTester tester, int tab, String item) async {
+      final g = await tester.startGesture(
+        tester.getCenter(find.byKey(Key('tab-$tab'))),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key('tab-menu-$item')));
+      await tester.pumpAndSettle();
+    }
+
+    bool enabled(WidgetTester tester, String item) => tester
+        .widget<PopupMenuItem<void Function()>>(
+          find.byKey(Key('tab-menu-$item')),
+        )
+        .enabled;
+
+    testWidgets('closes the tab, the others, those right or left of it', (
+      tester,
+    ) async {
+      await open4(tester);
+      await menu(tester, 1, 'close');
+      expect(names(), ['a.txt', 'c.txt', 'd.txt']);
+      expect(ws.text, 'd', reason: 'the active tab stays');
+
+      await menu(tester, 1, 'close-right');
+      expect(names(), ['a.txt', 'c.txt']);
+      await menu(tester, 1, 'close-left');
+      expect(names(), ['c.txt']);
+    });
+
+    testWidgets('Close others; an unsaved tab asks, and No stops there', (
+      tester,
+    ) async {
+      await open4(tester);
+      await tester.tap(find.byKey(const Key('tab-1')));
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.enter); // b.txt unsaved
+      await menu(tester, 2, 'close-others');
+      // a closed; b asks.
+      expect(question, findsOneWidget);
+      await press(tester, LogicalKeyboardKey.keyN);
+      expect(names(), ['b.txt', 'c.txt', 'd.txt']);
+
+      // Now c.txt is tab 1.
+      await menu(tester, 1, 'close-others');
+      await tester.tap(find.byKey(const Key('yes')));
+      await tester.pumpAndSettle();
+      expect(names(), ['c.txt']);
+    });
+
+    testWidgets('moves a tab to the start or the end', (tester) async {
+      await open4(tester);
+      await menu(tester, 2, 'move-start');
+      expect(names(), ['c.txt', 'a.txt', 'b.txt', 'd.txt']);
+      await menu(tester, 0, 'move-end');
+      expect(names(), ['a.txt', 'b.txt', 'd.txt', 'c.txt']);
+      expect(ws.text, 'd', reason: 'the active tab stays');
+    });
+
+    testWidgets('entries that cannot act are greyed', (tester) async {
+      await open4(tester);
+      final g = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('tab-0'))),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(enabled(tester, 'close-left'), isFalse);
+      expect(enabled(tester, 'move-start'), isFalse);
+      expect(enabled(tester, 'close-right'), isTrue);
+      expect(enabled(tester, 'move-end'), isTrue);
+    });
+
+    testWidgets('a long press in the list of open files shows it', (
+      tester,
+    ) async {
+      await open4(tester);
+      await tester.tap(find.byKey(const Key('tab-list')));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byKey(const Key('open-file-0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('tab-menu-close')));
+      await tester.pumpAndSettle();
+      expect(ws.tabCount, 3);
+      expect(find.byKey(const Key('open-files')), findsOneWidget);
+      expect(find.byKey(const Key('open-file-3')), findsNothing);
+    });
+  });
+
   testWidgets('closing another tab keeps the active one', (tester) async {
     ws.open('${dir.path}/a.txt');
     ws.open('${dir.path}/b.txt');

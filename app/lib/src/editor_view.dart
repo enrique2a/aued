@@ -1833,6 +1833,7 @@ class EditorViewState extends State<EditorView>
       active: () => _ws.activeTab,
       onSelect: _switchTab,
       onClose: _closeTab,
+      onMenu: _showTabMenu,
     );
     if (mounted) _focusEditor();
   }
@@ -1854,8 +1855,83 @@ class EditorViewState extends State<EditorView>
     _changeTabs(_ws.newTab);
   }
 
-  /// Closes a tab, asking first if it has unsaved changes.
-  Future<void> _closeTab(int index) async {
+  /// A tab's menu, from a right-click on it or a long press in the list
+  /// of open files: it acts on that tab, active or not.
+  Future<void> _showTabMenu(int index, Offset at) async {
+    final tr = widget.tr;
+    final count = _ws.tabCount;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final ids = [for (var i = 0; i < count; i++) _ws.tabId(i)];
+    final action = await showMenu<void Function()>(
+      context: context,
+      position: RelativeRect.fromRect(
+        at & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        _menuItem(
+          'tab-menu-close',
+          tr('tab-menu-close'),
+          'Ctrl+W',
+          () => _closeTabs([ids[index]]),
+        ),
+        _menuItem(
+          'tab-menu-close-others',
+          tr('tab-menu-close-others'),
+          '',
+          () => _closeTabs([...ids.take(index), ...ids.skip(index + 1)]),
+          enabled: count > 1,
+        ),
+        _menuItem(
+          'tab-menu-close-right',
+          tr('tab-menu-close-right'),
+          '',
+          () => _closeTabs(ids.skip(index + 1).toList()),
+          enabled: index < count - 1,
+        ),
+        _menuItem(
+          'tab-menu-close-left',
+          tr('tab-menu-close-left'),
+          '',
+          () => _closeTabs(ids.take(index).toList()),
+          enabled: index > 0,
+        ),
+        const PopupMenuDivider(),
+        _menuItem(
+          'tab-menu-move-start',
+          tr('tab-menu-move-start'),
+          '',
+          () => _moveTab(index, 0),
+          enabled: index > 0,
+        ),
+        _menuItem(
+          'tab-menu-move-end',
+          tr('tab-menu-move-end'),
+          '',
+          () => _moveTab(index, count - 1),
+          enabled: index < count - 1,
+        ),
+      ],
+    );
+    if (!mounted) return;
+    _focusEditor();
+    action?.call();
+  }
+
+  /// Closes the tabs with these ids, in order, asking about each with
+  /// unsaved changes; a No stops there, leaving the rest open.
+  Future<void> _closeTabs(List<int> ids) async {
+    for (final id in ids) {
+      final index = _ws.tabIndexOf(id);
+      if (index == null) continue;
+      if (!await _closeTab(index)) return;
+    }
+  }
+
+  /// Closes a tab, asking first if it has unsaved changes. Returns
+  /// whether it closed.
+  Future<bool> _closeTab(int index) async {
     if (_ws.tabIsDirty(index)) {
       final path = _ws.tabPath(index);
       final name = path == null
@@ -1868,12 +1944,13 @@ class EditorViewState extends State<EditorView>
       );
       if (!yes || !mounted) {
         _focusEditor();
-        return;
+        return false;
       }
     }
     if (index == _ws.activeTab) _closeBrowser();
     _changeTabs(() => _ws.closeTab(index));
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
+    return true;
   }
 
   void _moveTab(int from, int to) {
@@ -2571,6 +2648,7 @@ class EditorViewState extends State<EditorView>
           onMove: _moveTab,
           onNew: _newTab,
           onList: _openFiles,
+          onMenu: _showTabMenu,
           trailing: touchPlatform ? AppMenuButton(groups: _menuGroups()) : null,
         ),
         Expanded(

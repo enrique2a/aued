@@ -40,8 +40,12 @@ class TabStrip extends StatefulWidget {
     required this.onMove,
     required this.onNew,
     this.onList,
+    this.onMenu,
     this.trailing,
   });
+
+  /// A right-click on the tab at an index, at a global position: its menu.
+  final void Function(int index, Offset at)? onMenu;
 
   /// After the + button, such as the menu.
   final Widget? trailing;
@@ -153,6 +157,9 @@ class _TabStripState extends State<TabStrip> {
                     tr: widget.tr,
                     onSelect: () => widget.onSelect(i),
                     onClose: () => widget.onClose(i),
+                    onMenu: widget.onMenu == null
+                        ? null
+                        : (at) => widget.onMenu!(i, at),
                   );
                   return KeyedSubtree(
                     key: ValueKey(tab.id),
@@ -201,8 +208,10 @@ class _Tab extends StatelessWidget {
     required this.tr,
     required this.onSelect,
     required this.onClose,
+    this.onMenu,
   });
 
+  final ValueChanged<Offset>? onMenu;
   final int index;
   final TabInfo info;
   final bool active;
@@ -237,6 +246,9 @@ class _Tab extends StatelessWidget {
         onTap: onSelect,
         // The middle button closes, as in browsers.
         onTertiaryTapUp: (_) => onClose(),
+        onSecondaryTapUp: onMenu == null
+            ? null
+            : (details) => onMenu!(details.globalPosition),
         child: ConstrainedBox(
           constraints: BoxConstraints(
             minWidth: touchPlatform ? 120 : 96,

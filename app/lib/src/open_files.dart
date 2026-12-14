@@ -7,7 +7,8 @@ import 'touch.dart';
 
 /// Shows every open tab in a list: a sheet from the bottom on touch
 /// screens, a dialog elsewhere. Tapping a row switches to that tab and
-/// closes the list; × closes the tab and keeps the list open.
+/// closes the list; × closes the tab and keeps the list open; a long
+/// press (or a right-click) opens the tab's menu, `onMenu`.
 ///
 /// `tabs` and `active` are read again after each close, since closing
 /// may be cancelled or move the active tab.
@@ -18,6 +19,7 @@ Future<void> showOpenFiles(
   required int Function() active,
   required ValueChanged<int> onSelect,
   required Future<void> Function(int) onClose,
+  Future<void> Function(int index, Offset at)? onMenu,
 }) {
   Widget list(BuildContext context) => _OpenFiles(
     tr: tr,
@@ -28,6 +30,7 @@ Future<void> showOpenFiles(
       onSelect(i);
     },
     onClose: onClose,
+    onMenu: onMenu,
   );
   if (touchPlatform) {
     return showModalBottomSheet<void>(
@@ -63,8 +66,10 @@ class _OpenFiles extends StatefulWidget {
     required this.active,
     required this.onSelect,
     required this.onClose,
+    this.onMenu,
   });
 
+  final Future<void> Function(int index, Offset at)? onMenu;
   final Translate tr;
   final List<TabInfo> Function() tabs;
   final int Function() active;
@@ -78,6 +83,11 @@ class _OpenFiles extends StatefulWidget {
 class _OpenFilesState extends State<_OpenFiles> {
   Future<void> _close(int i) async {
     await widget.onClose(i);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _menu(int i, Offset at) async {
+    await widget.onMenu?.call(i, at);
     if (mounted) setState(() {});
   }
 
@@ -106,7 +116,7 @@ class _OpenFilesState extends State<_OpenFiles> {
             itemBuilder: (context, i) {
               final tab = tabs[i];
               final path = tab.path;
-              return ListTile(
+              final tile = ListTile(
                 key: Key('open-file-$i'),
                 selected: i == active,
                 selectedTileColor: scheme.secondaryContainer,
@@ -150,6 +160,12 @@ class _OpenFilesState extends State<_OpenFiles> {
                   onPressed: () => _close(i),
                 ),
                 onTap: () => widget.onSelect(i),
+              );
+              if (widget.onMenu == null) return tile;
+              return GestureDetector(
+                onLongPressStart: (d) => _menu(i, d.globalPosition),
+                onSecondaryTapUp: (d) => _menu(i, d.globalPosition),
+                child: tile,
               );
             },
           ),
