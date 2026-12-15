@@ -354,7 +354,7 @@ class EditorViewState extends State<EditorView>
 
   void _focusChanged() {
     if (_focus.hasFocus) {
-      _openInput();
+      _openInput(show: _keyboardOnTap);
     } else {
       _input?.close();
       _input = null;
@@ -1307,11 +1307,36 @@ class EditorViewState extends State<EditorView>
     if (_keyboardUp) {
       SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
     } else {
-      _focus.requestFocus();
-      _openInput();
-      _input?.show();
+      _showKeyboard();
     }
   }
+
+  /// Brings up the phone's keyboard (⌨, or Show keyboard in the
+  /// long-press menu).
+  void _showKeyboard() {
+    _focus.requestFocus();
+    _openInput();
+    _input?.show();
+  }
+
+  /// View ▸ Keyboard on tap (phones): whether a tap on the text brings
+  /// up the keyboard, or only ⌨ and Show keyboard do; saved.
+  late bool _tapKeyboard =
+      widget.preferences?.flag(_tapKeyboardSetting, orElse: true) ?? true;
+  static const _tapKeyboardSetting = 'keyboard_on_tap';
+
+  @visibleForTesting
+  bool get keyboardOnTap => _tapKeyboard;
+
+  void _toggleTapKeyboard() {
+    setState(() => _tapKeyboard = !_tapKeyboard);
+    widget.preferences?.setFlag(_tapKeyboardSetting, _tapKeyboard);
+  }
+
+  /// Whether a tap (or the focus coming back) brings up the keyboard:
+  /// always on a desktop; on a phone if the setting says so, and never in
+  /// a locked tab, where typing is blocked anyway.
+  bool get _keyboardOnTap => !touchPlatform || (_tapKeyboard && !_readOnly);
 
   /// The bar's panel button: opens the edit panel (turning it on if it
   /// was off), or folds it.
@@ -2094,6 +2119,17 @@ class EditorViewState extends State<EditorView>
         Offset.zero & overlay.size,
       ),
       items: [
+        // On a phone the keyboard may be down on purpose: here it comes
+        // back without the key bar.
+        if (touchPlatform && !_keyboardUp) ...[
+          _menuItem(
+            'context-show-keyboard',
+            tr('context-show-keyboard'),
+            '',
+            _showKeyboard,
+          ),
+          const PopupMenuDivider(),
+        ],
         _menuItem(
           'context-undo',
           tr('context-undo'),
@@ -3059,9 +3095,10 @@ class EditorViewState extends State<EditorView>
     if (_focus.hasFocus) {
       // Already focused, so the focus listener won't run: ask for the
       // on-screen keyboard again (it may have been hidden, or Android may
-      // have ignored the request made at start).
-      _openInput();
-      _input?.show();
+      // have ignored the request made at start). Unless it is to come
+      // only when asked for.
+      _openInput(show: _keyboardOnTap);
+      if (_keyboardOnTap) _input?.show();
     } else {
       _focus.requestFocus();
     }
@@ -3247,7 +3284,9 @@ class EditorViewState extends State<EditorView>
 
   // ------------------------------------------------------------ input method
 
-  void _openInput() {
+  /// Connects to the input method, and with `show` asks for the
+  /// on-screen keyboard.
+  void _openInput({bool show = true}) {
     if (_input?.attached ?? false) return;
     _input = TextInput.attach(
       this,
@@ -3261,7 +3300,7 @@ class EditorViewState extends State<EditorView>
     );
     _ime = TextEditingValue.empty;
     _input!.setEditingState(_ime);
-    _input!.show();
+    if (show) _input!.show();
   }
 
   @override
@@ -3959,6 +3998,12 @@ class EditorViewState extends State<EditorView>
           ]),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         item('menu-key-bar', _toggleKeyBar, checked: _keyBarShown),
+        if (touchPlatform)
+          item(
+            'menu-keyboard-on-tap',
+            _toggleTapKeyboard,
+            checked: _tapKeyboard,
+          ),
         // Phones make room for their own keyboard.
         if (!touchPlatform)
           MenuGroup('menu-keyboard-space', tr('menu-keyboard-space'), [

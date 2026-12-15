@@ -207,8 +207,9 @@ help-text-app =
     F10 / Ctrl+H    本帮助
     Ctrl+Q          退出（有未保存的更改时会询问）
     F11             开启或关闭全屏；“窗口”菜单还可以最大化、放大、缩小窗口或使其适合屏幕
-    “视图”菜单      行号：显示或隐藏；按键栏：手机键盘上方的 Esc、Ctrl、Alt、Shift、方向键等（点按 Ctrl、Alt 或 Shift 作用于下一个键，长按保持开启；⌨ 隐藏或显示键盘）；编辑面板：用手指移动、选择和编辑的按钮；键盘空间：通过远程桌面使用手机键盘时在底部留出空间
+    “视图”菜单      行号：显示或隐藏；点按时显示键盘（手机）：关闭后点按只移动光标，用 ⌨ 或长按调出键盘；按键栏：手机键盘上方的 Esc、Ctrl、Alt、Shift、方向键等（点按 Ctrl、Alt 或 Shift 作用于下一个键，长按保持开启；⌨ 隐藏或显示键盘）；编辑面板：用手指移动、选择和编辑的按钮；键盘空间：通过远程桌面使用手机键盘时在底部留出空间
     鼠标            单击移动光标，拖动选择，双击选择一个词，滚轮滚动；中键单击关闭标签页；右键单击（触摸屏上长按）显示撤销、剪切、复制、粘贴…
+context-show-keyboard = 显示键盘
 context-undo = 撤销
 context-redo = 重做
 context-cut = 剪切
@@ -275,6 +276,7 @@ theme-light = 浅色
 theme-dark = 深色
 menu-edit-panel = 编辑面板
 menu-key-bar = 按键栏
+menu-keyboard-on-tap = 点按时显示键盘
 keybar-esc = Esc
 keybar-ctrl = Ctrl
 keybar-alt = Alt

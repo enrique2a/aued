@@ -406,6 +406,8 @@ void main() {
       );
       await g.up();
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();
     }
@@ -528,6 +530,8 @@ void main() {
         buttons: kSecondaryMouseButton,
       );
       await g.up();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(Key(key)));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key(key)));
       await tester.pumpAndSettle();

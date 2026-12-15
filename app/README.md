@@ -84,6 +84,12 @@ Work in progress. What works:
   column). Arrows repeat while held, and the bar never takes the focus,
   so the keyboard stays up. Key bar in the View menu turns it on or off
   (saved as `key_bar`); it starts on for phones and off for desktops.
+- Keyboard on tap in the View menu (phones): on at first, a tap on the
+  text brings up the keyboard. Off (saved as `keyboard_on_tap`), a tap
+  only moves the cursor and the app starts without it; it comes with the
+  key bar's ⌨ or Show keyboard at the top of the long-press menu, and
+  stays up while typing. A locked tab (Ctrl+L) never brings it up on a
+  tap, whichever the setting; ⌨ still does.
 - Keyboard space in the View menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
   phone's on-screen keyboard over remote desktop, which the app can't see.
@@ -193,8 +199,8 @@ Work in progress. What works:
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Split right, Split down,
-  Unsplit, Other view, Edit panel, Key bar, Keyboard space and Full
-  screen; Window sizes the window, has First tab, Last tab and
+  Unsplit, Other view, Edit panel, Key bar, Keyboard on tap (phones),
+  Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to
   `settings`, one path a line, and a file that is gone is taken out of the
