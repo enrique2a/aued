@@ -9,6 +9,8 @@ description = "Core editing engine for aued: text buffer, cursor, selection, und
 age = { version = "0.13", default-features = false, optional = true }
 ropey = "1.6.1"
 unicode-normalization = "0.1.26"
+# Screen columns of chars (2 for Chinese), for column selection.
+unicode-width = "0.2.3"
 
 [features]
 # Opening and saving age-encrypted files (src/crypt.rs).

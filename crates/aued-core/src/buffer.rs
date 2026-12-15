@@ -7,6 +7,9 @@ use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
 use crate::crypt::{self, Encryption, Keys, Password};
 
+mod block;
+pub use block::{Block, BlockMove};
+
 /// A recorded change, kept so it can be inverted for undo/redo.
 ///
 /// `cursor_before` is the cursor position to restore on undo. It can't be
@@ -86,6 +89,9 @@ pub struct Buffer {
     /// How the file is saved encrypted; `None` for a plain file. Once
     /// encrypted, a buffer is always saved encrypted.
     encryption: Option<Encryption>,
+    /// The column selection, if one is active: see [`Block`]. Any other
+    /// edit, undo or redo ends it, and so does setting the mark.
+    block: Option<Block>,
 }
 
 impl Buffer {
@@ -101,6 +107,7 @@ impl Buffer {
             saved_at: Some(0),
             group_open: false,
             encryption: None,
+            block: None,
         }
     }
 
@@ -464,6 +471,7 @@ impl Buffer {
         }
         self.undo_stack.push(edit);
         self.redo_stack.clear();
+        self.block = None;
     }
 
     /// Moves the cursor without editing, which ends the current undo group.
@@ -552,6 +560,7 @@ impl Buffer {
 
     /// Sets the mark at the cursor, or clears it if already set.
     pub fn toggle_mark(&mut self) {
+        self.block = None;
         self.mark = if self.mark.is_some() {
             None
         } else {
@@ -566,6 +575,7 @@ impl Buffer {
     /// Sets the mark at `pos` (clamped to the text), e.g. where a mouse
     /// drag started.
     pub fn set_mark(&mut self, pos: usize) {
+        self.block = None;
         self.mark = Some(pos.min(self.rope.len_chars()));
     }
 
@@ -889,6 +899,7 @@ impl Buffer {
         self.revert(&edit);
         self.redo_stack.push(edit);
         self.group_open = false;
+        self.block = None;
         true
     }
 
@@ -901,6 +912,7 @@ impl Buffer {
         self.reapply(&edit);
         self.undo_stack.push(edit);
         self.group_open = false;
+        self.block = None;
         true
     }
 

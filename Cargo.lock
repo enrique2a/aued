@@ -94,6 +94,7 @@ dependencies = [
  "age",
  "ropey",
  "unicode-normalization",
+ "unicode-width",
 ]
 
 [[package]]
