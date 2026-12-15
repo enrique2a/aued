@@ -74,6 +74,8 @@ find-next = Next match (Enter)
 replace-one = Replace
 replace-all = Replace all (Ctrl+A)
 goto-range = Line 1 to { $last }
+goto-tab-prompt = Go to tab:
+goto-tab-range = Tab 1 to { $last }
 
 ## Files
 
@@ -171,6 +173,7 @@ help-text-app =
     Ctrl+O          Open a file in a tab: type to filter, Enter opens, Backspace goes up
     Ctrl+W          Close the tab (asks if it has unsaved changes)
     Ctrl+Tab        Next tab (Ctrl+Shift+Tab: previous); drag a tab to move it
+    Ctrl+1…8        Go to tab 1 to 8 (Ctrl+9: the last tab); a tab's right-click menu also goes to the first, the last or a numbered tab
     Ctrl+S          Save (untitled: pick a folder and type a name)
     Ctrl+Shift+S    Save as
     Ctrl+Z          Undo (a word at a time when typing)
@@ -234,6 +237,9 @@ tab-menu-close-right = Close tabs to the right
 tab-menu-close-left = Close tabs to the left
 tab-menu-move-start = Move to start
 tab-menu-move-end = Move to end
+tab-menu-first = First tab
+tab-menu-last = Last tab
+tab-menu-goto = Go to tab…
 tab-menu-rename = Rename…
 rename-title = Rename
 rename-label = Name

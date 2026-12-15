@@ -74,6 +74,8 @@ find-next = 下一个匹配 (Enter)
 replace-one = 替换
 replace-all = 全部替换 (Ctrl+A)
 goto-range = 第 1 到 { $last } 行
+goto-tab-prompt = 转到标签页：
+goto-tab-range = 标签页 1 到 { $last }
 
 ## 文件
 
@@ -171,6 +173,7 @@ help-text-app =
     Ctrl+O          在标签页中打开文件：输入文字筛选，Enter 打开，Backspace 返回上级
     Ctrl+W          关闭标签页（有未保存的更改时会询问）
     Ctrl+Tab        下一个标签页（Ctrl+Shift+Tab：上一个）；拖动标签页可移动它
+    Ctrl+1…8        转到第 1 到 8 个标签页（Ctrl+9：最后一个）；右键点击标签页的菜单也可转到第一个、最后一个或指定编号的标签页
     Ctrl+S          保存（未命名：选择文件夹并输入名称）
     Ctrl+Shift+S    另存为
     Ctrl+Z          撤销（输入时一次撤销一个词）
@@ -234,6 +237,9 @@ tab-menu-close-right = 关闭右侧标签页
 tab-menu-close-left = 关闭左侧标签页
 tab-menu-move-start = 移到开头
 tab-menu-move-end = 移到末尾
+tab-menu-first = 第一个标签页
+tab-menu-last = 最后一个标签页
+tab-menu-goto = 转到标签页…
 tab-menu-rename = 重命名…
 rename-title = 重命名
 rename-label = 名称

@@ -12,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -303,6 +304,50 @@ void main() {
       expect(enabled(tester, 'move-end'), isTrue);
     });
 
+    testWidgets('goes to the first, the last or a numbered tab', (
+      tester,
+    ) async {
+      await open4(tester);
+      // From any tab's menu; it goes to a tab, not to the one clicked.
+      await menu(tester, 2, 'first');
+      expect(ws.text, 'a');
+      await menu(tester, 1, 'last');
+      expect(ws.text, 'd');
+
+      await menu(tester, 0, 'goto');
+      final field = find.byKey(const Key('goto-tab-field'));
+      expect(field, findsOneWidget);
+      expect(find.text('Tab 1 to 4'), findsOneWidget);
+      expect(tester.widget<TextField>(field).controller!.text, '4');
+      await tester.enterText(field, '2');
+      await press(tester, LogicalKeyboardKey.enter);
+      expect(find.byKey(const Key('goto-tab-dialog')), findsNothing);
+      expect(ws.text, 'b');
+
+      // Past the last: the last.
+      await menu(tester, 0, 'goto');
+      await tester.enterText(field, '99');
+      await tester.tap(find.byKey(const Key('goto-tab-ok')));
+      await tester.pumpAndSettle();
+      expect(ws.text, 'd');
+    });
+
+    testWidgets('First and Last are greyed on the first and the last tab', (
+      tester,
+    ) async {
+      await open4(tester); // d.txt, the last, is active
+      final g = await tester.startGesture(
+        tester.getCenter(find.byKey(const Key('tab-0'))),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      expect(enabled(tester, 'first'), isTrue);
+      expect(enabled(tester, 'last'), isFalse);
+      expect(enabled(tester, 'goto'), isTrue);
+    });
+
     testWidgets('a long press in the list of open files shows it', (
       tester,
     ) async {
@@ -468,6 +513,53 @@ void main() {
       expect(find.byKey(const Key('rename-dialog')), findsNothing);
       expect(status(), 'Read-only — Ctrl+L to unlock');
     });
+  });
+
+  testWidgets('Ctrl+1 to Ctrl+8 go to that tab, Ctrl+9 to the last', (
+    tester,
+  ) async {
+    for (final name in 'cdefghij'.split('')) {
+      File('${dir.path}/$name.txt').writeAsStringSync(name);
+    }
+    for (final name in 'abcdefghij'.split('')) {
+      ws.openOrNew('${dir.path}/$name.txt');
+    }
+    await show(tester);
+    expect(ws.tabCount, 10);
+
+    await press(tester, LogicalKeyboardKey.digit1, ctrl: true);
+    expect(ws.text, 'AAA');
+    await press(tester, LogicalKeyboardKey.digit3, ctrl: true);
+    expect(ws.text, 'c');
+    await press(tester, LogicalKeyboardKey.numpad8, ctrl: true);
+    expect(ws.text, 'h');
+    await press(tester, LogicalKeyboardKey.digit9, ctrl: true);
+    expect(ws.text, 'j', reason: 'the last, not the ninth');
+
+    // Ctrl+5 with fewer tabs does nothing.
+    for (var i = 0; i < 6; i++) {
+      await press(tester, LogicalKeyboardKey.keyW, ctrl: true);
+    }
+    expect(ws.tabCount, 4);
+    await press(tester, LogicalKeyboardKey.digit2, ctrl: true);
+    expect(ws.text, 'BBB');
+    await press(tester, LogicalKeyboardKey.digit5, ctrl: true);
+    expect(ws.text, 'BBB');
+  });
+
+  testWidgets('the Window menu goes to the first, the last or a numbered '
+      'tab', (tester) async {
+    ws.openOrNew('${dir.path}/a.txt');
+    ws.openOrNew('${dir.path}/b.txt');
+    await show(tester);
+    await pickMenu(tester, 'menu-group-window', 'menu-tab-first');
+    expect(ws.text, 'AAA');
+    await pickMenu(tester, 'menu-group-window', 'menu-tab-last');
+    expect(ws.text, 'BBB');
+    await pickMenu(tester, 'menu-group-window', 'menu-tab-goto');
+    await tester.enterText(find.byKey(const Key('goto-tab-field')), '1');
+    await press(tester, LogicalKeyboardKey.enter);
+    expect(ws.text, 'AAA');
   });
 
   testWidgets('closing another tab keeps the active one', (tester) async {

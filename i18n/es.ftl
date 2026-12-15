@@ -75,6 +75,8 @@ find-next = Coincidencia siguiente (Enter)
 replace-one = Reemplazar
 replace-all = Reemplazar todo (Ctrl+A)
 goto-range = Línea 1 a { $last }
+goto-tab-prompt = Ir a la pestaña:
+goto-tab-range = Pestaña 1 a { $last }
 
 ## Archivos
 
@@ -172,6 +174,7 @@ help-text-app =
     Ctrl+O          Abrir un archivo en una pestaña: escribir filtra, Enter abre, Retroceso sube
     Ctrl+W          Cerrar la pestaña (pregunta si tiene cambios sin guardar)
     Ctrl+Tab        Pestaña siguiente (Ctrl+Mayús+Tab: anterior); arrastra una pestaña para moverla
+    Ctrl+1…8        Ir a la pestaña 1 a 8 (Ctrl+9: la última); el menú del clic derecho en una pestaña también va a la primera, la última o una por número
     Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
     Ctrl+Mayús+S    Guardar como
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -235,6 +238,9 @@ tab-menu-close-right = Cerrar las de la derecha
 tab-menu-close-left = Cerrar las de la izquierda
 tab-menu-move-start = Mover al inicio
 tab-menu-move-end = Mover al final
+tab-menu-first = Primera pestaña
+tab-menu-last = Última pestaña
+tab-menu-goto = Ir a la pestaña…
 tab-menu-rename = Renombrar…
 rename-title = Renombrar
 rename-label = Nombre

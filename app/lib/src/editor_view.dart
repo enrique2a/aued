@@ -1874,8 +1874,10 @@ class EditorViewState extends State<EditorView>
   Future<void> _goToLine() async {
     final line = await showDialog<int>(
       context: context,
-      builder: (context) => _GoToLineDialog(
-        tr: widget.tr,
+      builder: (context) => _NumberDialog(
+        id: 'goto',
+        title: widget.tr('goto-prompt'),
+        range: widget.tr('goto-range', {'last': '${_ws.lineCount}'}),
         current: _ws.cursorLineCol.$1 + 1,
         last: _ws.lineCount,
       ),
@@ -1982,6 +1984,34 @@ class EditorViewState extends State<EditorView>
     if (mounted) _focusEditor();
   }
 
+  /// Asks for a tab's number, counted from 1, and switches to it.
+  Future<void> _goToTab() async {
+    final count = _ws.tabCount;
+    final number = await showDialog<int>(
+      context: context,
+      builder: (context) => _NumberDialog(
+        id: 'goto-tab',
+        title: widget.tr('goto-tab-prompt'),
+        range: widget.tr('goto-tab-range', {'last': '$count'}),
+        current: _ws.activeTab + 1,
+        last: count,
+      ),
+    );
+    if (!mounted) return;
+    if (number != null) _switchTab(number - 1);
+    _focusEditor();
+  }
+
+  /// Ctrl+1 to Ctrl+8: that tab, if there are so many; Ctrl+9: the last.
+  void _numberedTab(int digit) {
+    final count = _ws.tabCount;
+    if (digit == 9) {
+      _switchTab(count - 1);
+    } else if (digit <= count) {
+      _switchTab(digit - 1);
+    }
+  }
+
   void _switchTab(int index) {
     if (index == _ws.activeTab) return;
     _closeBrowser();
@@ -2064,11 +2094,34 @@ class EditorViewState extends State<EditorView>
           () => _moveTab(index, count - 1),
           enabled: index < count - 1,
         ),
+        const PopupMenuDivider(),
+        for (final (id, digit, action, enabled) in _tabNavigation())
+          _menuItem(
+            id,
+            tr(id),
+            digit == null ? '' : 'Ctrl+$digit',
+            action,
+            enabled: enabled,
+          ),
       ],
     );
     if (!mounted) return;
     _focusEditor();
     action?.call();
+  }
+
+  /// First tab, Last tab and Go to tab…, for a tab's menu and the
+  /// Window menu: each one's name (also its text's key), the digit that
+  /// goes there with Ctrl, its action and whether it can be used. They
+  /// go to a tab, whichever the menu was opened on.
+  List<(String, int?, VoidCallback, bool)> _tabNavigation() {
+    final count = _ws.tabCount;
+    final active = _ws.activeTab;
+    return [
+      ('tab-menu-first', 1, () => _switchTab(0), active > 0),
+      ('tab-menu-last', 9, () => _switchTab(count - 1), active < count - 1),
+      ('tab-menu-goto', null, _goToTab, count > 1),
+    ];
   }
 
   /// Renames a tab, from a double-click on it or its menu: an untitled
@@ -2218,6 +2271,9 @@ class EditorViewState extends State<EditorView>
         _closeTab(_ws.activeTab);
       case LogicalKeyboardKey.tab:
         _cycleTab(keys.isShiftPressed ? -1 : 1);
+      // Ctrl+1 to Ctrl+9, on the row of digits or the number pad.
+      case final key when !keys.isShiftPressed && _tabDigit(key) != null:
+        _numberedTab(_tabDigit(key)!);
       // Not over the file browser, which has the text's place.
       case LogicalKeyboardKey.keyF when _browser == null:
         _openFind(replace: false);
@@ -2249,6 +2305,40 @@ class EditorViewState extends State<EditorView>
         return KeyEventResult.ignored;
     }
     return KeyEventResult.handled;
+  }
+
+  /// The keys 1 to 9 above the letters.
+  static const _digitKeys = [
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+
+  /// The same on the number pad.
+  static const _numpadKeys = [
+    LogicalKeyboardKey.numpad1,
+    LogicalKeyboardKey.numpad2,
+    LogicalKeyboardKey.numpad3,
+    LogicalKeyboardKey.numpad4,
+    LogicalKeyboardKey.numpad5,
+    LogicalKeyboardKey.numpad6,
+    LogicalKeyboardKey.numpad7,
+    LogicalKeyboardKey.numpad8,
+    LogicalKeyboardKey.numpad9,
+  ];
+
+  /// The digit 1 to 9 that `key` types, else null.
+  static int? _tabDigit(LogicalKeyboardKey key) {
+    final i = _digitKeys.indexOf(key);
+    if (i >= 0) return i + 1;
+    final j = _numpadKeys.indexOf(key);
+    return j >= 0 ? j + 1 : null;
   }
 
   // ------------------------------------------------------------ keys
@@ -3283,6 +3373,16 @@ class EditorViewState extends State<EditorView>
           item('menu-move-window', _showMovePad),
           const MenuLine(),
         ],
+        for (final (id, digit, action, enabled) in _tabNavigation())
+          MenuCommand(
+            id.replaceFirst('tab-menu-', 'menu-tab-'),
+            tr(id),
+            enabled ? onText(action) : null,
+            keys: digit == null
+                ? null
+                : ctrl(_digitKeys[digit - 1], control: true),
+          ),
+        const MenuLine(),
         for (var i = 0; i < _ws.tabCount; i++)
           MenuCommand(
             'menu-tab-$i',
@@ -3716,22 +3816,30 @@ class _SavedSearch {
 
 /// Asks for a line number, starting with the current one selected.
 /// Returns it, clamped to the document, or null if cancelled.
-class _GoToLineDialog extends StatefulWidget {
-  const _GoToLineDialog({
-    required this.tr,
+/// Asks for a number from 1 to `last`, starting at `current`: a line
+/// (Ctrl+G) or a tab (Go to tab…). Its widgets' keys start with `id`.
+class _NumberDialog extends StatefulWidget {
+  const _NumberDialog({
+    required this.id,
+    required this.title,
+    required this.range,
     required this.current,
     required this.last,
   });
 
-  final Translate tr;
+  final String id;
+  final String title;
+
+  /// Below the field: which numbers there are.
+  final String range;
   final int current;
   final int last;
 
   @override
-  State<_GoToLineDialog> createState() => _GoToLineDialogState();
+  State<_NumberDialog> createState() => _NumberDialogState();
 }
 
-class _GoToLineDialogState extends State<_GoToLineDialog> {
+class _NumberDialogState extends State<_NumberDialog> {
   late final _controller = TextEditingController(text: '${widget.current}')
     ..selection = TextSelection(
       baseOffset: 0,
@@ -3763,17 +3871,15 @@ class _GoToLineDialogState extends State<_GoToLineDialog> {
         const SingleActivator(LogicalKeyboardKey.numpadEnter): _submit,
       },
       child: AlertDialog(
-        key: const Key('goto-dialog'),
-        title: Text(widget.tr('goto-prompt')),
+        key: Key('${widget.id}-dialog'),
+        title: Text(widget.title),
         content: TextField(
-          key: const Key('goto-field'),
+          key: Key('${widget.id}-field'),
           controller: _controller,
           autofocus: true,
           keyboardType: TextInputType.number,
           inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          decoration: InputDecoration(
-            helperText: widget.tr('goto-range', {'last': '${widget.last}'}),
-          ),
+          decoration: InputDecoration(helperText: widget.range),
           onSubmitted: (_) => _submit(),
         ),
         actions: [
@@ -3782,7 +3888,7 @@ class _GoToLineDialogState extends State<_GoToLineDialog> {
             child: Text(labels.cancelButtonLabel),
           ),
           FilledButton(
-            key: const Key('goto-ok'),
+            key: Key('${widget.id}-ok'),
             onPressed: _submit,
             child: Text(labels.okButtonLabel),
           ),

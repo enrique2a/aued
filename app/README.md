@@ -12,7 +12,8 @@ Work in progress. What works:
   on the strip's empty space for a new tab, right after the active one,
   Ctrl+O to open, Ctrl+W or × to close (asking first if there are unsaved
   changes; the middle button closes too), Ctrl+Tab and Ctrl+Shift+Tab or a
-  click to switch, and drag to reorder (a long press first on phones). A
+  click to switch, Ctrl+1 to Ctrl+8 for that tab and Ctrl+9 for the last,
+  and drag to reorder (a long press first on phones). A
   dot marks unsaved tabs; the strip scrolls when there are many: with a
   finger or touchpad, the mouse wheel (up and down move it sideways), or
   the scroll bar along its bottom (always there with a mouse; on touch
@@ -28,7 +29,9 @@ Work in progress. What works:
   is refused; a locked tab isn't renamed.
 - A right-click on a tab shows its menu, acting on that tab: Rename…, Close,
   Close others, Close tabs to the right or to the left (asking about each
-  unsaved one; No stops there), Move to start and Move to end.
+  unsaved one; No stops there), Move to start and Move to end; then
+  First tab, Last tab and Go to tab… (a number from 1), which go to a tab
+  whichever was clicked.
 - The list button beside + (with the number of tabs), or Open files… in
   the File menu, lists every tab with its folder: tap one to switch, × to
   close it, a long press for the tab's menu. On phones it is a sheet
@@ -148,8 +151,8 @@ Work in progress. What works:
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
   has Find, Replace and Go to line; View has Edit panel, Keyboard space
-  and Full screen; Window sizes the window and lists the tabs to switch
-  to. Open recent lists the last 10 files opened or saved (also from the
+  and Full screen; Window sizes the window, has First tab, Last tab and
+  Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to
   `settings`, one path a line, and a file that is gone is taken out of the
   list.
