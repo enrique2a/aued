@@ -229,7 +229,7 @@ void main() {
       await tester.tapAt(at(s, 2, 1));
       await tester.pump();
       expect(ws.cursor, 11 + 3, reason: 'nearest caret: after "seg"');
-      await tester.tapAt(const Offset(400, 500));
+      await tester.tapAt(const Offset(400, 300));
       await tester.pump();
       expect(ws.cursor, ws.lengthChars, reason: 'below the text: the end');
     });

@@ -4,7 +4,6 @@ import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
 import 'package:aued/src/preferences.dart';
-import 'package:aued/src/touch.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -21,7 +20,9 @@ void main() {
   setUpAll(() => lib = loadLib());
   setUp(() {
     ws = lib.newWorkspace();
-    saved = {};
+    // These tests are about the panel: on, and without the key bar,
+    // which phones start with instead.
+    saved = {'edit_panel': 'on', 'key_bar': 'off'};
     clipboard = null;
   });
   tearDown(() => ws.dispose());
@@ -170,16 +171,19 @@ void main() {
   });
 
   testWidgets(
-    'the menu turns it off and on, saved; desktops start '
-    'without it',
+    'phones and desktops start without it (phones have the key bar); '
+    'the menu turns it on and off, saved',
     (tester) async {
+      saved.remove('edit_panel');
       await show(tester, 'uno');
-      final desktop = !touchPlatform;
       final button = find.byKey(const Key('panel-button'));
-      expect(button, desktop ? findsNothing : findsOneWidget);
+      expect(button, findsNothing);
       await pickMenu(tester, 'menu-group-view', 'menu-edit-panel');
-      expect(button, desktop ? findsOneWidget : findsNothing);
-      expect(saved['edit_panel'], desktop ? 'on' : 'off');
+      expect(button, findsOneWidget);
+      expect(saved['edit_panel'], 'on');
+      await pickMenu(tester, 'menu-group-view', 'menu-edit-panel');
+      expect(button, findsNothing);
+      expect(saved['edit_panel'], 'off');
     },
     variant: TargetPlatformVariant({
       TargetPlatform.android,
@@ -188,9 +192,8 @@ void main() {
   );
 
   testWidgets('a saved choice wins over the platform default', (tester) async {
-    saved['edit_panel'] = 'off';
-    await show(tester, 'uno');
-    expect(find.byKey(const Key('panel-button')), findsNothing);
+    await show(tester, 'uno'); // saved on
+    expect(find.byKey(const Key('panel-button')), findsOneWidget);
   });
 
   testWidgets('the panel stays open and where it was dragged, next time '

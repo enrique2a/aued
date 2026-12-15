@@ -208,7 +208,7 @@ help-text-app =
     F10 / Ctrl+H    Esta ayuda
     Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
     F11             Pantalla completa sí o no; el menú Ventana también maximiza, agranda, achica o ajusta la ventana a la pantalla
-    Menú Ver        Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
+    Menú Ver        Barra de teclas: Esc, Ctrl, Alt, Mayús, flechas y más sobre el teclado del teléfono (toca Ctrl, Alt o Mayús para la siguiente tecla, mantén pulsado para dejarla activa; ⌨ oculta o muestra el teclado); Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
 context-undo = Deshacer
 context-redo = Rehacer
@@ -269,6 +269,20 @@ theme-system = Sistema
 theme-light = Claro
 theme-dark = Oscuro
 menu-edit-panel = Panel de edición
+menu-key-bar = Barra de teclas
+keybar-esc = Esc
+keybar-ctrl = Ctrl
+keybar-alt = Alt
+keybar-shift = Mayús
+keybar-home = Inicio
+keybar-end = Fin
+keybar-pgup = RePág
+keybar-pgdn = AvPág
+keybar-up = Arriba
+keybar-down = Abajo
+keybar-left = Izquierda
+keybar-right = Derecha
+keybar-keyboard = Mostrar u ocultar el teclado
 menu-keyboard-space = Espacio para el teclado…
 keyboard-space-title = Espacio para el teclado
 keyboard-space-off = No

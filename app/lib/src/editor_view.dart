@@ -22,6 +22,7 @@ import 'editor_app.dart'
 import 'find_bar.dart';
 import 'edit_panel.dart';
 import 'help_dialog.dart';
+import 'key_bar.dart';
 import 'key_press.dart';
 import 'menus.dart';
 import 'move_pad.dart';
@@ -193,7 +194,19 @@ class EditorViewState extends State<EditorView>
   late bool _panelShown =
       widget.preferences?.flag(_panelSetting, orElse: _panelByDefault) ??
       _panelByDefault;
-  bool get _panelByDefault => touchPlatform || widget.remoteSession;
+  // On phones the key bar comes instead, with a button for the panel;
+  // over remote desktop the panel stands in for a missing keyboard.
+  bool get _panelByDefault => widget.remoteSession;
+
+  // The key bar above a phone's keyboard: whether it is on (from the
+  // menu, saved), and its sticky Ctrl, Alt and Shift.
+  late bool _keyBarShown =
+      widget.preferences?.flag(_keyBarSetting, orElse: touchPlatform) ??
+      touchPlatform;
+  static const _keyBarSetting = 'key_bar';
+  Sticky _barCtrl = Sticky.off;
+  Sticky _barAlt = Sticky.off;
+  Sticky _barShift = Sticky.off;
   late bool _panelOpen =
       widget.preferences?.flag(_panelOpenSetting, orElse: false) ?? false;
   int _panelSection = 0;
@@ -995,6 +1008,126 @@ class EditorViewState extends State<EditorView>
     });
     widget.preferences?.setFlag(_panelSetting, _panelShown);
     widget.preferences?.setFlag(_panelOpenSetting, false);
+  }
+
+  // ------------------------------------------------------------ key bar
+
+  /// View ▸ Key bar: shows or hides it, saved.
+  void _toggleKeyBar() {
+    setState(() => _keyBarShown = !_keyBarShown);
+    widget.preferences?.setFlag(_keyBarSetting, _keyBarShown);
+  }
+
+  /// A key of the bar, with its sticky modifiers, as the keyboard's.
+  void _barKey(LogicalKeyboardKey key) => runKey(
+    KeyPress(
+      key,
+      ctrl: _barCtrl != Sticky.off,
+      shift: _barShift != Sticky.off,
+      alt: _barAlt != Sticky.off,
+    ),
+  );
+
+  /// After a key: the modifiers on for one key turn off.
+  void _barRelease() {
+    Sticky spent(Sticky s) => s == Sticky.once ? Sticky.off : s;
+    setState(() {
+      _barCtrl = spent(_barCtrl);
+      _barAlt = spent(_barAlt);
+      _barShift = spent(_barShift);
+    });
+  }
+
+  /// A tap turns a modifier on for the next key, or off.
+  static Sticky _tapped(Sticky s) => s == Sticky.off ? Sticky.once : Sticky.off;
+
+  /// Whether a letter typed now is a command (Ctrl or Alt is on).
+  bool get _barCommand => _barCtrl != Sticky.off || _barAlt != Sticky.off;
+
+  /// Whether the phone's keyboard is up. The window's own inset: the
+  /// Scaffold takes it out of what the editor's MediaQuery says.
+  bool get _keyboardUp => View.of(context).viewInsets.bottom > 0;
+
+  /// The bar's ⌨: hides the phone's keyboard, or brings it back.
+  void _toggleKeyboard() {
+    if (_keyboardUp) {
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+    } else {
+      _focus.requestFocus();
+      _openInput();
+      _input?.show();
+    }
+  }
+
+  /// The bar's panel button: opens the edit panel (turning it on if it
+  /// was off), or folds it.
+  void _barPanel() {
+    if (!_panelShown) {
+      setState(() => _panelShown = true);
+      widget.preferences?.setFlag(_panelSetting, true);
+      _setPanelOpen(true);
+    } else {
+      _setPanelOpen(!_panelOpen);
+    }
+  }
+
+  List<List<BarKey>> _keyBarRows() {
+    final keyboardUp = _keyboardUp;
+    BarKey key(String id, LogicalKeyboardKey k, {IconData? icon}) =>
+        BarKey(id, () => _barKey(k), icon: icon, repeat: true);
+    return [
+      [
+        BarKey('keybar-esc', () => _barKey(LogicalKeyboardKey.escape)),
+        BarKey(
+          'keybar-ctrl',
+          () => setState(() => _barCtrl = _tapped(_barCtrl)),
+          sticky: _barCtrl,
+          onLock: () => setState(() => _barCtrl = Sticky.locked),
+        ),
+        BarKey(
+          'keybar-alt',
+          () => setState(() => _barAlt = _tapped(_barAlt)),
+          sticky: _barAlt,
+          onLock: () => setState(() => _barAlt = Sticky.locked),
+        ),
+        BarKey(
+          'keybar-shift',
+          () => setState(() => _barShift = _tapped(_barShift)),
+          sticky: _barShift,
+          onLock: () => setState(() => _barShift = Sticky.locked),
+        ),
+        key('keybar-home', LogicalKeyboardKey.home),
+        key('keybar-up', LogicalKeyboardKey.arrowUp, icon: Icons.arrow_upward),
+        key('keybar-end', LogicalKeyboardKey.end),
+        key('keybar-pgup', LogicalKeyboardKey.pageUp),
+      ],
+      [
+        BarKey('menu-edit-panel', _barPanel, icon: Icons.touch_app_outlined),
+        BarKey('context-undo', _undo, icon: Icons.undo),
+        BarKey('context-paste', _paste, icon: Icons.content_paste),
+        key(
+          'keybar-left',
+          LogicalKeyboardKey.arrowLeft,
+          icon: Icons.arrow_back,
+        ),
+        key(
+          'keybar-down',
+          LogicalKeyboardKey.arrowDown,
+          icon: Icons.arrow_downward,
+        ),
+        key(
+          'keybar-right',
+          LogicalKeyboardKey.arrowRight,
+          icon: Icons.arrow_forward,
+        ),
+        key('keybar-pgdn', LogicalKeyboardKey.pageDown),
+        BarKey(
+          'keybar-keyboard',
+          _toggleKeyboard,
+          icon: keyboardUp ? Icons.keyboard_hide_outlined : Icons.keyboard,
+        ),
+      ],
+    ];
   }
 
   /// Opens or folds the panel, kept for the next start.
@@ -2913,7 +3046,21 @@ class EditorViewState extends State<EditorView>
       preedit = '';
     }
     if (committed.isNotEmpty) {
-      if (!_replaceSelection(committed)) _ws.insert(committed);
+      // With the key bar's Ctrl or Alt on, a letter is a command.
+      final command = _barCommand
+          ? KeyPress.forCharacter(
+              committed,
+              ctrl: _barCtrl != Sticky.off,
+              shift: _barShift != Sticky.off,
+              alt: _barAlt != Sticky.off,
+            )
+          : null;
+      if (command != null) {
+        runKey(command);
+        _barRelease();
+      } else if (!_replaceSelection(committed)) {
+        _ws.insert(committed);
+      }
       edited = true;
       // Leave only the composing text with the input method.
       _ime = TextEditingValue(
@@ -3146,6 +3293,9 @@ class EditorViewState extends State<EditorView>
             ),
           ),
         ),
+        // Not over the file browser, which has its own keys.
+        if (_keyBarShown && _browser == null)
+          KeyBar(tr: widget.tr, rows: _keyBarRows(), onRelease: _barRelease),
         if (band > 0) _keyboardSpaceBand(band, scheme),
       ],
     );
@@ -3518,6 +3668,7 @@ class EditorViewState extends State<EditorView>
               ),
           ]),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
+        item('menu-key-bar', _toggleKeyBar, checked: _keyBarShown),
         // Phones make room for their own keyboard.
         if (!touchPlatform)
           MenuGroup('menu-keyboard-space', tr('menu-keyboard-space'), [

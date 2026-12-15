@@ -238,8 +238,8 @@ void main() {
 
     await press(tester, LogicalKeyboardKey.escape);
     ws.cursor = 0; // the right-click moved it
-    // On a phone the panel is there: its button opens it.
-    await tester.tap(find.byKey(const Key('panel-button')));
+    // On a phone the key bar's button opens the panel.
+    await tester.tap(find.byKey(const Key('bar:menu-edit-panel')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('panel-section-1')));
     await tester.pumpAndSettle();

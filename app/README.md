@@ -53,10 +53,23 @@ Work in progress. What works:
   from the left, and a double tap on the grip ⠿ takes it back there.
   Whether it is open and where it is are kept for next time
   (`edit_panel_open`, `edit_panel_pos`). Edit panel in the View menu turns
-  it on or off (saved as `edit_panel`); it starts on for phones and for
-  Windows over remote desktop (RDP), and off for other desktops. On a
+  it on or off (saved as `edit_panel`); it starts on for Windows over
+  remote desktop (RDP) and off elsewhere: phones have the key bar, whose
+  panel button opens it. On a
   desktop its keyboard button turns Keyboard space on and off, at the last
   size chosen (a third at first).
+- The key bar, as SSH apps have: two rows of keys docked above a phone's
+  keyboard (at the bottom when it is hidden): Esc, Ctrl, Alt, Shift,
+  Home, ↑, End, PgUp; the edit panel, Undo, Paste, ←, ↓, →, PgDn and ⌨,
+  which hides the keyboard or brings it back. A tap on Ctrl, Alt or
+  Shift turns it on for the next key (lit), a long press until it is
+  tapped again (filled); with Ctrl or Alt on, a letter typed on the
+  phone's keyboard is a command (Ctrl then `s` saves, Ctrl then `b`
+  starts a column selection), and the bar's own keys take them too
+  (Shift with an arrow selects, Ctrl a word at a time, Alt+Shift draws a
+  column). Arrows repeat while held, and the bar never takes the focus,
+  so the keyboard stays up. Key bar in the View menu turns it on or off
+  (saved as `key_bar`); it starts on for phones and off for desktops.
 - Keyboard space in the View menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
   phone's on-screen keyboard over remote desktop, which the app can't see.
@@ -161,8 +174,8 @@ Work in progress. What works:
   button at the right of the tabs. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
-  has Find, Replace and Go to line; View has Edit panel, Keyboard space
-  and Full screen; Window sizes the window, has First tab, Last tab and
+  has Find, Replace and Go to line; View has Edit panel, Key bar,
+  Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to
   `settings`, one path a line, and a file that is gone is taken out of the
