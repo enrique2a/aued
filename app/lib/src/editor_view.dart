@@ -1980,6 +1980,7 @@ class EditorViewState extends State<EditorView>
       onSelect: _switchTab,
       onClose: _closeTab,
       onMenu: _showTabMenu,
+      matches: _ws.lib.matchesFilter,
     );
     if (mounted) _focusEditor();
   }

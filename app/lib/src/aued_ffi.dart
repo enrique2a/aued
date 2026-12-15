@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 3;
+const int apiVersion = 4;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -578,6 +578,12 @@ class AuedLib {
   late final _browserBackspace = _browserAct('aued_browser_backspace');
   late final _browserGoUp = _browserAct('aued_browser_go_up');
   late final _browserActivate = _browserAct('aued_browser_activate');
+  late final _matchesFilter = _lib
+      .lookupFunction<
+        Bool Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size),
+        bool Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
+      >('aued_matches_filter');
+
   late final _pathKind = _lib
       .lookupFunction<
         Int32 Function(Pointer<Uint8>, Size),
@@ -822,6 +828,13 @@ class AuedLib {
   /// What is at `path`.
   PathKind pathKind(String path) =>
       PathKind.values[_withText(path, (p, n) => _pathKind(p, n)).clamp(0, 2)];
+
+  /// Whether `text` contains `filter`, ignoring case and accents, as
+  /// the file browser filters names.
+  bool matchesFilter(String text, String filter) => _withText(
+    text,
+    (t, tn) => _withText(filter, (f, fn) => _matchesFilter(t, tn, f, fn)),
+  );
 
   /// A new workspace with one empty tab. Call [Workspace.dispose] when
   /// done.

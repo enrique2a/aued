@@ -65,6 +65,12 @@ pub fn filter_entries<'a>(entries: &'a [Entry], filter: &str) -> Vec<&'a Entry> 
         .collect()
 }
 
+/// Whether `text` contains `filter` anywhere, ignoring case and accents,
+/// as the file browser filters names: for the list of open tabs.
+pub fn matches_filter(text: &str, filter: &str) -> bool {
+    fold(text).contains(&fold(filter))
+}
+
 /// Whether `input` is a path to follow rather than a filter: it starts at
 /// the root (`/`, or a drive like `C:\` on Windows) or at home (`~`).
 pub fn is_typed_path(input: &str) -> bool {
@@ -184,6 +190,14 @@ mod tests {
     #[test]
     fn list_dir_reports_a_missing_folder() {
         assert!(list_dir(Path::new("/no/such/aued/folder")).is_err());
+    }
+
+    #[test]
+    fn matches_filter_ignores_case_and_accents() {
+        assert!(matches_filter("Canción.txt", "CANCION"));
+        assert!(matches_filter("notas ñ 你好.txt", "你好"));
+        assert!(matches_filter("anything", ""));
+        assert!(!matches_filter("README.md", "notes"));
     }
 
     #[test]

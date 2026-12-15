@@ -57,7 +57,7 @@ use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 3;
+pub const API_VERSION: u32 = 4;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1470,10 +1470,44 @@ pub unsafe extern "C" fn aued_path_kind(path: *const u8, len: usize) -> i32 {
     .unwrap_or(0)
 }
 
+/// Whether `text` contains `filter`, ignoring case and accents (as the
+/// file browser filters): for the list of open tabs. Bad input: false.
+#[no_mangle]
+pub unsafe extern "C" fn aued_matches_filter(
+    text: *const u8,
+    text_len: usize,
+    filter: *const u8,
+    filter_len: usize,
+) -> bool {
+    let (Some(text), Some(filter)) = (in_str(text, text_len), in_str(filter, filter_len)) else {
+        return false;
+    };
+    catch_unwind(|| files::matches_filter(text, filter)).unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn matches_filter_ignores_case_and_accents() {
+        let (text, filter) = ("Canción.txt", "CANCION");
+        unsafe {
+            assert!(aued_matches_filter(
+                text.as_ptr(),
+                text.len(),
+                filter.as_ptr(),
+                filter.len()
+            ));
+            assert!(!aued_matches_filter(
+                filter.as_ptr(),
+                filter.len(),
+                text.as_ptr(),
+                text.len()
+            ));
+        }
+    }
 
     /// Takes an [`AuedStr`] back as a Rust string, freeing it.
     unsafe fn take(s: AuedStr) -> String {

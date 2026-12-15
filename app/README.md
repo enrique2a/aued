@@ -33,8 +33,11 @@ Work in progress. What works:
   First tab, Last tab and Go to tab… (a number from 1), which go to a tab
   whichever was clicked.
 - The list button beside + (with the number of tabs), or Open files… in
-  the File menu, lists every tab with its folder: tap one to switch, × to
-  close it, a long press for the tab's menu. On phones it is a sheet
+  the File menu, lists every tab with its number and folder, scrolled to
+  the active one: tap one to switch, × to close it, a long press for the
+  tab's menu. The field at its top filters the list by name or folder
+  (ignoring case and accents) or by number, and Enter switches to the
+  first tab shown; on a desktop it has the keys at once. On phones it is a sheet
   from the bottom, and the strip, its
   close buttons and the menus are sized for fingers (menus leave out the
   shortcut keys, and the status line the help hint; Help is in the menus).

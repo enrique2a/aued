@@ -114,6 +114,95 @@ void main() {
     expect(row(1), findsNothing);
   });
 
+  Finder filter = find.byKey(const Key('open-files-filter'));
+
+  /// Whether the keys go to the filter field.
+  bool filterFocused() {
+    final focused = FocusManager.instance.primaryFocus?.context;
+    return focused != null &&
+        find
+            .ancestor(
+              of: find.byElementPredicate((e) => e == focused),
+              matching: filter,
+            )
+            .evaluate()
+            .isNotEmpty;
+  }
+
+  testWidgets('rows are numbered; the field filters them, ignoring case '
+      'and accents, or by number', (tester) async {
+    File('${dir.path}/Canción.txt').writeAsStringSync('song');
+    // It takes the empty untitled tab's place: tab 3, active.
+    ws.openOrNew('${dir.path}/Canción.txt');
+    await show(tester);
+    await tap(tester, 'tab-list');
+    for (var i = 0; i < 3; i++) {
+      expect(
+        tester.widget<Text>(find.byKey(Key('open-file-number-$i'))).data,
+        '${i + 1}',
+      );
+    }
+    expect(find.text('Filter by name, folder or number'), findsOneWidget);
+    expect(filterFocused(), isTrue, reason: 'it has the keys on a desktop');
+
+    await tester.enterText(filter, 'CANCION');
+    await tester.pumpAndSettle();
+    expect(row(2), findsOneWidget);
+    expect(row(0), findsNothing);
+    expect(row(1), findsNothing);
+    expect(
+      find.byKey(const Key('open-file-number-2')),
+      findsOneWidget,
+      reason: 'a row keeps its number',
+    );
+
+    // Its number shows the tab (a folder with that digit would too).
+    await tester.enterText(filter, '2');
+    await tester.pumpAndSettle();
+    expect(inRow(1, 'b.txt'), findsOneWidget);
+
+    await tester.enterText(filter, 'zzqx');
+    await tester.pumpAndSettle();
+    expect(find.text('No tab matches'), findsOneWidget);
+    expect(row(0), findsNothing);
+
+    // Enter switches to the first row shown.
+    await tester.enterText(filter, 'b.t');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(list, findsNothing);
+    expect(ws.text, 'BBB');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('the list opens scrolled to the active tab', (tester) async {
+    for (var i = 0; i < 40; i++) {
+      File('${dir.path}/f$i.txt').writeAsStringSync('$i');
+      ws.openOrNew('${dir.path}/f$i.txt');
+    }
+    await show(tester);
+    await tap(tester, 'tab-list');
+    final last = ws.tabCount - 1;
+    final box = tester.getRect(find.byType(SingleChildScrollView).last);
+    final active = tester.getRect(row(last));
+    expect(box.contains(active.center), isTrue, reason: '$box $active');
+    expect(
+      box.contains(tester.getRect(row(0)).center),
+      isFalse,
+      reason: 'the first rows are scrolled away',
+    );
+  });
+
+  testWidgets(
+    'on a phone the field waits for a tap, so no keyboard covers the list',
+    (tester) async {
+      await show(tester);
+      await tap(tester, 'tab-list');
+      expect(filter, findsOneWidget);
+      expect(filterFocused(), isFalse);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
   testWidgets('the ⋮ menu opens the list too', (tester) async {
     await show(tester);
     await pickMenu(tester, 'menu-group-file', 'menu-open-files');
