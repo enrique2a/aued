@@ -9,9 +9,9 @@ import 'package:aued/src/preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'ime_helper.dart';
 import 'menu_helper.dart';
 
 void main() {
@@ -63,15 +63,7 @@ void main() {
 
   /// A letter typed on the phone's keyboard.
   Future<void> type(WidgetTester tester, EditorViewState s, String text) async {
-    s.updateEditingValueWithDeltas([
-      TextEditingDeltaInsertion(
-        oldText: '',
-        textInserted: text,
-        insertionOffset: 0,
-        selection: TextSelection.collapsed(offset: text.length),
-        composing: TextRange.empty,
-      ),
-    ]);
+    imeCommit(s, text);
     await tester.pumpAndSettle();
   }
 

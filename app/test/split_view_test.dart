@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'ime_helper.dart';
 import 'menu_helper.dart';
 
 void main() {
@@ -93,15 +94,7 @@ void main() {
     final s = await show(tester, 'uno\ndos');
     await ctrlBackslash(tester);
     ws.cursor = 4;
-    s.updateEditingValueWithDeltas([
-      const TextEditingDeltaInsertion(
-        oldText: '',
-        textInserted: '> ',
-        insertionOffset: 0,
-        selection: TextSelection.collapsed(offset: 2),
-        composing: TextRange.empty,
-      ),
-    ]);
+    imeCommit(s, '> ');
     await tester.pumpAndSettle();
     expect(ws.text, 'uno\n> dos');
     expect(ws.viewCaret(0)!.$1, 0, reason: 'before the edit: stays');

@@ -3383,9 +3383,109 @@ class EditorViewState extends State<EditorView>
         enableSuggestions: false,
       ),
     );
-    _ime = TextEditingValue.empty;
-    _input!.setEditingState(_ime);
+    _imeSent = null;
+    _syncInputMethod();
     if (show) _input!.show();
+  }
+
+  // The input method sees part of the document, as a text field would
+  // show it: the cursor's line, at most [_imeAround] characters each side
+  // of the cursor, with the cursor or a selection, and the text being
+  // composed (the preedit, not in the document yet) at the cursor. What it
+  // does to that text (typing, a word replaced by a suggestion or a
+  // correction, a sentence from voice, the cursor moved) is done to the
+  // document; what the editor does (keys, taps, undo) is sent to it after
+  // the frame.
+
+  /// The window's start in the document, and its text without the
+  /// preedit, as last given to the input method.
+  int _imeBase = 0;
+  String _imeDoc = '';
+
+  /// What was last sent, to send only changes.
+  TextEditingValue? _imeSent;
+
+  /// Whether the input method's composing region is text already in the
+  /// document, which it marked to offer suggestions for (Gboard does, on
+  /// a word the cursor goes into), and not text being typed.
+  bool _composingInDoc = false;
+  static const _imeAround = 1000;
+
+  /// The window the input method should see now: its start, its text
+  /// without the preedit, and the value with it.
+  (int, String, TextEditingValue) _imeWindow() {
+    final cursor = _ws.cursor;
+    final line = _ws.cursorLineCol.$1;
+    final lineStart = _ws.lineStart(line);
+    final lineText = _text(line);
+    final lineEnd = lineStart + lineText.runes.length;
+    final start = math.max(lineStart, cursor - _imeAround);
+    final end = math.min(lineEnd, cursor + _imeAround);
+    final from = charToUtf16(lineText, start - lineStart);
+    final doc = lineText.substring(
+      from,
+      charToUtf16(lineText, end - lineStart),
+    );
+    final at = charToUtf16(doc, cursor - start);
+    final mark = _ws.mark;
+    if (_preedit.isNotEmpty) {
+      final composed = _preedit.length;
+      return (
+        start,
+        doc,
+        TextEditingValue(
+          text: doc.substring(0, at) + _preedit + doc.substring(at),
+          selection: TextSelection.collapsed(offset: at + composed),
+          composing: TextRange(start: at, end: at + composed),
+        ),
+      );
+    }
+    // A selection that typing replaces, inside the window, is the input
+    // method's selection; the F8 mark and a column selection aren't.
+    final selected =
+        _temporaryMark &&
+        !_ws.hasBlock &&
+        mark != null &&
+        mark >= start &&
+        mark <= end;
+    return (
+      start,
+      doc,
+      TextEditingValue(
+        text: doc,
+        selection: selected
+            ? TextSelection(
+                baseOffset: charToUtf16(doc, mark - start),
+                extentOffset: at,
+              )
+            : TextSelection.collapsed(offset: at),
+      ),
+    );
+  }
+
+  /// Gives the input method the document as it is now, if that changed.
+  @visibleForTesting
+  void syncInputMethod() => _syncInputMethod();
+
+  void _syncInputMethod() {
+    var (base, doc, value) = _imeWindow();
+    if (_composingInDoc) {
+      // Its marked word stays marked while nothing else changed.
+      if (_sameValue(value, _ime.copyWith(composing: TextRange.empty))) {
+        value = value.copyWith(composing: _ime.composing);
+      } else {
+        _composingInDoc = false;
+      }
+    }
+    _imeBase = base;
+    _imeDoc = doc;
+    _ime = value;
+    final input = _input;
+    if (input == null || !input.attached) return;
+    final sent = _imeSent;
+    if (sent != null && _sameValue(value, sent)) return;
+    _imeSent = value;
+    input.setEditingState(value);
   }
 
   @override
@@ -3394,77 +3494,168 @@ class EditorViewState extends State<EditorView>
   @override
   void updateEditingValueWithDeltas(List<TextEditingDelta> deltas) {
     if (_readOnly) {
-      // Nothing typed reaches a locked document; the input method starts
-      // again from empty.
-      _ime = TextEditingValue.empty;
-      _input?.setEditingState(_ime);
+      // Nothing typed reaches a locked document: the input method is
+      // given the text as it is again.
+      _imeSent = null;
       _blocked();
+      _syncInputMethod();
       return;
     }
-    var edited = false;
+    var value = _ime;
     for (final delta in deltas) {
-      if (delta is TextEditingDeltaDeletion &&
-          delta.deletedRange.end > _ime.text.length) {
-        // Deleting text we didn't give the input method: it is in the
-        // document before the cursor (Backspace on a phone keyboard).
-        if (!_replaceSelection('')) {
-          _ws.deleteBackward(delta.deletedRange.end - _ime.text.length);
-        }
-        edited = true;
-        continue;
-      }
       try {
-        _ime = delta.apply(_ime);
+        value = delta.apply(value);
       } on Object {
-        // Out of step with the input method: start again from empty.
-        _ime = TextEditingValue.empty;
+        // Out of step with the input method: Backspace past what it was
+        // given deletes in the document; anything else starts again from
+        // the document as it is.
+        if (delta is TextEditingDeltaDeletion) {
+          final count = delta.deletedRange.end - delta.deletedRange.start;
+          if (!_replaceSelection('')) _ws.deleteBackward(count);
+          _edited();
+        }
+        _imeSent = null;
+        _syncInputMethod();
+        return;
       }
     }
-    _commitIme(edited: edited);
+    _takeInput(value);
   }
 
-  /// Moves finished text from the input method into the document, and
-  /// keeps the text still being composed as the preedit.
-  void _commitIme({bool edited = false}) {
-    final text = _ime.text;
-    final composing = _ime.composing;
-    final String committed;
-    final String preedit;
-    if (composing.isValid && !composing.isCollapsed) {
-      committed =
-          text.substring(0, composing.start) + text.substring(composing.end);
-      preedit = composing.textInside(text);
-    } else {
-      committed = text;
-      preedit = '';
+  @override
+  void updateEditingValue(TextEditingValue value) {
+    // Only used without the delta model, which this client asks for.
+    if (_readOnly) {
+      _imeSent = null;
+      _syncInputMethod();
+      return;
     }
-    if (committed.isNotEmpty) {
-      // With the key bar's Ctrl or Alt on, a letter is a command.
-      final command = _barCommand
-          ? KeyPress.forCharacter(
-              committed,
-              ctrl: _barCtrl != Sticky.off,
-              shift: _barShift != Sticky.off,
-              alt: _barAlt != Sticky.off,
-            )
-          : null;
-      if (command != null) {
-        runKey(command);
-        _barRelease();
-      } else if (!_replaceSelection(committed)) {
-        _ws.insert(committed);
+    _takeInput(value);
+  }
+
+  /// Does to the document what the input method did to its window: the
+  /// text it changed (one change: typing, a deletion, a word replaced),
+  /// the text it is composing, and where it put the cursor.
+  void _takeInput(TextEditingValue value) {
+    final composing = value.composing;
+    final marked = composing.isValid && !composing.isCollapsed;
+    // Text marked in place, or still the word marked before, is in the
+    // document; text typed as composing is the preedit.
+    final inDoc =
+        marked &&
+        _preedit.isEmpty &&
+        (_composingInDoc || value.text == _ime.text);
+    final hasComposing = marked && !inDoc;
+    final doc = hasComposing
+        ? value.text.replaceRange(composing.start, composing.end, '')
+        : value.text;
+    final preedit = hasComposing ? composing.textInside(value.text) : '';
+    var edited = false;
+
+    // The changed part: what is left after the common start and end.
+    final old = _imeDoc;
+    var a = 0;
+    final shortest = math.min(old.length, doc.length);
+    while (a < shortest && old.codeUnitAt(a) == doc.codeUnitAt(a)) {
+      a++;
+    }
+    var oldEnd = old.length, newEnd = doc.length;
+    while (oldEnd > a &&
+        newEnd > a &&
+        old.codeUnitAt(oldEnd - 1) == doc.codeUnitAt(newEnd - 1)) {
+      oldEnd--;
+      newEnd--;
+    }
+    // Not between the two halves of a character.
+    while (a > 0 && (_lowSurrogate(old, a) || _lowSurrogate(doc, a))) {
+      a--;
+    }
+    while (oldEnd < old.length &&
+        newEnd < doc.length &&
+        (_lowSurrogate(old, oldEnd) || _lowSurrogate(doc, newEnd))) {
+      oldEnd++;
+      newEnd++;
+    }
+    final changed = oldEnd > a || newEnd > a;
+    if (changed) {
+      final start = _imeBase + utf16ToChar(old, a);
+      final end = _imeBase + utf16ToChar(old, oldEnd);
+      final text = doc.substring(a, newEnd);
+      final cursor = _ws.cursor;
+      final selection = _ws.mark == null
+          ? null
+          : (math.min(_ws.mark!, cursor), math.max(_ws.mark!, cursor));
+      if (start == end && start == cursor) {
+        // Typed at the cursor: with the key bar's Ctrl or Alt on, a
+        // letter is a command.
+        final command = _barCommand
+            ? KeyPress.forCharacter(
+                text,
+                ctrl: _barCtrl != Sticky.off,
+                shift: _barShift != Sticky.off,
+                alt: _barAlt != Sticky.off,
+              )
+            : null;
+        if (command != null) {
+          runKey(command);
+          _barRelease();
+          _imeSent = null;
+        } else if (!_replaceSelection(text)) {
+          _ws.insert(text);
+        }
+      } else if (text.isEmpty && end == cursor) {
+        // Backspace.
+        if (!_replaceSelection('')) _ws.deleteBackward(end - start);
+      } else if (_temporaryMark && selection == (start, end)) {
+        // The selection replaced.
+        _replaceSelection(text);
+      } else {
+        // A word replaced (a suggestion, a correction), or text changed
+        // away from the cursor: one undo step.
+        if (_temporaryMark) {
+          _ws.clearMark();
+          _temporaryMark = false;
+        }
+        _ws.replaceRange(start, end, text);
       }
       edited = true;
-      // Leave only the composing text with the input method.
-      _ime = TextEditingValue(
-        text: preedit,
-        selection: TextSelection.collapsed(offset: preedit.length),
-        composing: preedit.isEmpty
-            ? TextRange.empty
-            : TextRange(start: 0, end: preedit.length),
-      );
-      _input?.setEditingState(_ime);
     }
+
+    // Where the input method put the cursor (or a selection), unless it
+    // is in the text being composed: the preedit is drawn at the cursor.
+    final sel = value.selection;
+    if (sel.isValid && !_ws.hasBlock) {
+      int toDoc(int offset) => !hasComposing || offset <= composing.start
+          ? offset
+          : offset >= composing.end
+          ? offset - (composing.end - composing.start)
+          : composing.start;
+      final count = doc.length;
+      int pos(int offset) =>
+          _imeBase + utf16ToChar(doc, toDoc(offset).clamp(0, count));
+      final base = pos(sel.baseOffset), extent = pos(sel.extentOffset);
+      if (base == extent) {
+        if (extent != _ws.cursor || (_temporaryMark && _ws.mark != null)) {
+          if (_temporaryMark) {
+            _ws.clearMark();
+            _temporaryMark = false;
+          }
+          _ws.cursor = extent;
+          if (!edited) _moved();
+        }
+      } else if (base != _ws.mark || extent != _ws.cursor) {
+        _ws.setMark(base);
+        _ws.cursor = extent;
+        _temporaryMark = true;
+        if (!edited) _moved();
+      }
+    }
+
+    _ime = value;
+    _imeDoc = doc;
+    _composingInDoc = inDoc;
+    // It already has this.
+    _imeSent = value;
     if (preedit != _preedit) {
       _preedit = preedit;
       _preeditPainter?.dispose();
@@ -3474,11 +3665,34 @@ class EditorViewState extends State<EditorView>
     if (edited) _edited();
   }
 
-  @override
-  void updateEditingValue(TextEditingValue value) {
-    // Only used without the delta model, which this client asks for.
-    _ime = value;
-    _commitIme();
+  /// Whether two values say the same: text, selection and composing
+  /// region (not which side of a line break the caret leans to).
+  static bool _sameValue(TextEditingValue a, TextEditingValue b) =>
+      a.text == b.text &&
+      a.selection.baseOffset == b.selection.baseOffset &&
+      a.selection.extentOffset == b.selection.extentOffset &&
+      a.composing == b.composing;
+
+  /// Whether `s[i]` is the second half of a character (none past the
+  /// end).
+  static bool _lowSurrogate(String s, int i) {
+    if (i >= s.length) return false;
+    final c = s.codeUnitAt(i);
+    return c >= 0xDC00 && c <= 0xDFFF;
+  }
+
+  /// Ends composing: the preedit goes into the document as it is (before
+  /// a key, a tap or a change of tab), and the input method is told.
+  void _commitIme() {
+    if (_preedit.isEmpty) return;
+    final text = _preedit;
+    _preedit = '';
+    _preeditPainter?.dispose();
+    _preeditPainter = null;
+    if (!_readOnly && !_replaceSelection(text)) _ws.insert(text);
+    _imeSent = null;
+    _syncInputMethod();
+    _edited();
   }
 
   @override
@@ -4275,7 +4489,10 @@ class EditorViewState extends State<EditorView>
           );
         }
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) => _placeInputMethod());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _placeInputMethod();
+        if (_preedit.isEmpty) _syncInputMethod();
+      });
       final mark = _ws.mark;
       final cursor = _ws.cursor;
       final (position, extent) = _scrollFractions(visible);

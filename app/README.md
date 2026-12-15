@@ -99,6 +99,15 @@ Work in progress. What works:
 - Editing: typing, including Chinese through the system's input method;
   arrows, Home/End, PgUp/PgDn, Ctrl+arrows, Ctrl+Z/Y; click, drag and
   double-click; the wheel, and a finger drag scrolls.
+- The input method (a phone's keyboard, pinyin) sees the cursor's line,
+  up to 1000 characters each side, with the cursor or selection, as in
+  a text box: what it does there is done to the document (typing,
+  Backspace, a word replaced by a suggestion or a correction as one undo
+  step, a sentence from voice, the cursor moved by a swipe on the space
+  bar), and the editor's own moves and edits are passed back to it. Text
+  being composed, as pinyin, is shown underlined at the cursor and
+  reaches the document when chosen; a word already there that the
+  keyboard marks for suggestions stays in the document.
 - Ctrl+S saves (asking where for an untitled document) and Ctrl+Shift+S
   is Save as. Open and Save as use the console's file browser (shared
   through the library): type a name, ↑/↓ and Enter to go into folders,

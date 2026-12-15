@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'ime_helper.dart';
 
 const double charW = 15;
 const double rowH = 21;
@@ -61,26 +62,12 @@ void main() {
     await tester.pump();
   }
 
-  TextEditingDeltaInsertion typed(
-    String old,
-    String text, {
-    bool compose = false,
-  }) => TextEditingDeltaInsertion(
-    oldText: old,
-    textInserted: text,
-    insertionOffset: old.length,
-    selection: TextSelection.collapsed(offset: old.length + text.length),
-    composing: compose
-        ? TextRange(start: 0, end: old.length + text.length)
-        : TextRange.empty,
-  );
-
   group('typing', () {
     testWidgets('typed text goes into the document', (tester) async {
       final s = await show(tester, '');
-      s.updateEditingValueWithDeltas([typed('', 'hola')]);
+      imeCommit(s, 'hola');
       await tester.pump();
-      s.updateEditingValueWithDeltas([typed('', ' ñandú 🙂')]);
+      imeCommit(s, ' ñandú 🙂');
       await tester.pump();
       expect(ws.text, 'hola ñandú 🙂');
       expect(find.text('[Untitled]*'), findsOneWidget);
@@ -89,22 +76,15 @@ void main() {
     testWidgets('Chinese input: composing, then committing', (tester) async {
       final s = await show(tester, 'ab', cursor: 1);
       // Pinyin being typed: shown, not in the document.
-      s.updateEditingValueWithDeltas([typed('', 'ni', compose: true)]);
+      imeCompose(s, 'ni');
       await tester.pump();
-      s.updateEditingValueWithDeltas([typed('ni', 'hao', compose: true)]);
+      imeCompose(s, 'nihao');
       await tester.pump();
       expect(s.preedit, 'nihao');
       expect(ws.text, 'ab');
+      expect(ws.cursor, 1);
       // A candidate is chosen: the pinyin is replaced and committed.
-      s.updateEditingValueWithDeltas([
-        const TextEditingDeltaReplacement(
-          oldText: 'nihao',
-          replacementText: '你好',
-          replacedRange: TextRange(start: 0, end: 5),
-          selection: TextSelection.collapsed(offset: 2),
-          composing: TextRange.empty,
-        ),
-      ]);
+      imeCommit(s, '你好');
       await tester.pump();
       expect(s.preedit, '');
       expect(ws.text, 'a你好b');
@@ -117,7 +97,7 @@ void main() {
       tester,
     ) async {
       final s = await show(tester, 'ab', cursor: 1);
-      s.updateEditingValueWithDeltas([typed('', 'n', compose: true)]);
+      imeCompose(s, 'n');
       await tester.pump();
       await press(tester, LogicalKeyboardKey.backspace);
       await press(tester, LogicalKeyboardKey.arrowLeft);
@@ -125,19 +105,74 @@ void main() {
       expect(ws.cursor, 1);
     });
 
-    testWidgets('a phone keyboard deleting before its text deletes in the '
-        'document', (tester) async {
+    testWidgets('the keyboard sees the line around the cursor, and follows '
+        'the editor', (tester) async {
+      final s = await show(tester, 'uno\ndos tres\ncuatro', cursor: 6);
+      expect(imeValue(s).text, 'dos tres');
+      expect(imeValue(s).selection, const TextSelection.collapsed(offset: 2));
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(tester.testTextInput.editingState?['text'], 'cuatro');
+      await press(tester, LogicalKeyboardKey.arrowRight, shift: true);
+      expect(imeValue(s).selection.isCollapsed, isFalse, reason: 'selected');
+    });
+
+    testWidgets('Backspace from the phone keyboard', (tester) async {
       final s = await show(tester, 'abc', cursor: 3);
-      s.updateEditingValueWithDeltas([
-        const TextEditingDeltaDeletion(
-          oldText: '',
-          deletedRange: TextRange(start: 0, end: 1),
-          selection: TextSelection.collapsed(offset: 0),
-          composing: TextRange.empty,
-        ),
-      ]);
+      imeBackspace(s);
       await tester.pump();
       expect(ws.text, 'ab');
+      expect(ws.cursor, 2);
+    });
+
+    testWidgets('a suggestion or a correction replaces the word before the '
+        'cursor, as one undo step', (tester) async {
+      final s = await show(tester, 'uno\nI saw teh ', cursor: 14);
+      imeReplace(s, 6, 9, 'the', cursor: 10);
+      await tester.pump();
+      expect(ws.text, 'uno\nI saw the ');
+      expect(ws.cursor, 14);
+      ws.undo();
+      expect(ws.text, 'uno\nI saw teh ');
+    });
+
+    testWidgets('a word the keyboard marks for suggestions stays in the '
+        'document; the one chosen replaces it', (tester) async {
+      final s = await show(tester, 'I saw teh cat', cursor: 8);
+      imeMark(s, 6, 9);
+      await tester.pump();
+      expect(ws.text, 'I saw teh cat', reason: 'nothing changes');
+      expect(s.preedit, '');
+      expect(ws.cursor, 8);
+      await tester.pump();
+      expect(
+        imeValue(s).composing,
+        const TextRange(start: 6, end: 9),
+        reason: 'still marked for the keyboard',
+      );
+      imeCommit(s, 'the'); // replaces the marked word
+      await tester.pump();
+      expect(ws.text, 'I saw the cat');
+      expect(ws.cursor, 9);
+      ws.undo();
+      expect(ws.text, 'I saw teh cat');
+    });
+
+    testWidgets('a sentence from voice goes in at the cursor', (tester) async {
+      final s = await show(tester, 'Hola. ', cursor: 6);
+      imeCommit(s, '¿Cómo estás? 🙂');
+      await tester.pump();
+      expect(ws.text, 'Hola. ¿Cómo estás? 🙂');
+      expect(ws.cursor, ws.lengthChars);
+    });
+
+    testWidgets('the keyboard moves the cursor (a swipe on the space bar)', (
+      tester,
+    ) async {
+      final s = await show(tester, 'a🙂b\ncd', cursor: 0);
+      imeMove(s, 3); // after 🙂, two UTF-16 units
+      await tester.pump();
+      expect(ws.cursor, 2);
     });
 
     testWidgets('the newline action inserts a line break', (tester) async {

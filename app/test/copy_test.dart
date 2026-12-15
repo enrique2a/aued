@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
+import 'ime_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -159,15 +160,7 @@ void main() {
     await press(tester, LogicalKeyboardKey.arrowRight);
     expect(status(), '[READ-ONLY] [Untitled]*');
 
-    s.updateEditingValueWithDeltas([
-      const TextEditingDeltaInsertion(
-        oldText: '',
-        textInserted: 'x',
-        insertionOffset: 0,
-        selection: TextSelection.collapsed(offset: 1),
-        composing: TextRange.empty,
-      ),
-    ]);
+    imeCommit(s, 'x');
     await tester.pump();
     expect(status(), 'Read-only — Ctrl+L to unlock');
     for (final key in [
@@ -422,14 +415,6 @@ void main() {
   });
 
   group('a selection is replaced', () {
-    TextEditingDeltaInsertion typed(String text) => TextEditingDeltaInsertion(
-      oldText: '',
-      textInserted: text,
-      insertionOffset: 0,
-      selection: TextSelection.collapsed(offset: text.length),
-      composing: TextRange.empty,
-    );
-
     testWidgets('Backspace and Delete delete it as one undo step', (
       tester,
     ) async {
@@ -453,7 +438,7 @@ void main() {
     testWidgets('typing, Enter, a phone Backspace and pasting', (tester) async {
       final s = await show(tester, 'uno dos');
       await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
-      s.updateEditingValueWithDeltas([typed('x')]);
+      imeCommit(s, 'x');
       await tester.pump();
       expect(ws.text, 'x');
 
@@ -464,14 +449,7 @@ void main() {
 
       ws.insert('cuatro');
       await press(tester, LogicalKeyboardKey.keyA, ctrl: true);
-      s.updateEditingValueWithDeltas([
-        const TextEditingDeltaDeletion(
-          oldText: '',
-          deletedRange: TextRange(start: 0, end: 1),
-          selection: TextSelection.collapsed(offset: 0),
-          composing: TextRange.empty,
-        ),
-      ]);
+      imeBackspace(s);
       await tester.pump();
       expect(ws.text, '', reason: 'the phone keyboard deletes it all');
 
