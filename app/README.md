@@ -44,7 +44,7 @@ Work in progress. What works:
 - The edit panel, for fingers: a round button over the text opens, in its
   place, a panel of large buttons in three sections. Move: arrows, words,
   pages, line start, middle and end, document start and end, go to line.
-  Select: mark start, select word, line or all, copy word, line, the line
+  Select: mark start, column select, select word, line or all, copy word, line, the line
   above or below, line number. Edit: undo, redo, cut, copy, paste, delete
   ahead, find, replace, read-only. Arrows and delete repeat while held;
   the panel never takes the focus, so the keyboard stays up. Drag it by
@@ -124,6 +124,14 @@ Work in progress. What works:
   Alt+W copies the current or next word, Alt+L the line, Alt+↑/↓ the
   previous or next line; Ctrl+V pastes. Alt+M goes to the middle of the
   line, Alt+B/F by words.
+- Column selection: Ctrl+B (or Column select in the Edit menu, the
+  right-click menu or the edit panel) starts a block at the cursor and the
+  arrows, also the panel's, draw it; Alt+Shift+arrows, or Alt+drag with
+  the mouse, draw one at once (a corner can go past the end of a short
+  line). Typing, Backspace, Delete and Ctrl+V then act on every line (a
+  block with no width shows a bar on each line where the text goes);
+  Ctrl+C or Ctrl+X copy or cut its piece of each line; Esc, a click or
+  Enter end it. See "Column selection" in the main README.
 - Typing, Enter, Backspace, Delete or pasting replaces a selection made
   with the mouse, Shift, a long press or the menu, as one undo step. The
   F8 mark isn't a selection in this sense: it stays while editing.

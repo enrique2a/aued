@@ -196,6 +196,7 @@ help-text-app =
     Alt+M           Mitad de la línea
     Alt+Z           Ajuste de línea sí o no (no: las líneas largas se desplazan de lado, con Mayús+rueda o el dedo)
     F8 / Ctrl+K     Marcar inicio / quitar la marca
+    Ctrl+B          Selección por columnas (también Alt+Mayús+flechas, o Alt+arrastrar con el ratón): las flechas la amplían; escribir, Ctrl+V, Retroceso y Supr actúan en cada línea; Ctrl+C / Ctrl+X la copian o cortan; Esc la termina
     Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor
     Ctrl+V          Pegar
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
@@ -217,6 +218,7 @@ context-paste = Pegar
 context-select-all = Seleccionar todo
 context-select-word = Seleccionar palabra
 context-select-line = Seleccionar línea
+context-column-select = Selección por columnas
 context-copy-line-number = Copiar número de línea
 copied-line-number = Número de línea copiado: { $number }
 scroll-line = Línea { $line } de { $total }

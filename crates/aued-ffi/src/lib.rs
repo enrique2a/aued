@@ -53,11 +53,12 @@ use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
 use aued_core::settings::{self, Settings};
+use aued_core::BlockMove;
 use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 4;
+pub const API_VERSION: u32 = 5;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1200,6 +1201,155 @@ pub unsafe extern "C" fn aued_doc_word_range_at(
     }
 }
 
+// ---------------------------------------------------------- column selection
+
+/// Starts a column selection at the cursor, or ends the one there is
+/// (Ctrl+B). Starting one clears the mark.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_toggle(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.toggle_block())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_clear(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.clear_block())
+}
+
+/// Starts a column selection at (line, screen column), as Alt+drag does.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_start_at(ws: *mut Workspace, line: usize, col: usize) {
+    with_doc(ws, (), |doc| doc.start_block_at(line, col))
+}
+
+/// Moves the block's moving corner to (line, screen column), starting a
+/// block at the cursor if there is none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_set_head(ws: *mut Workspace, line: usize, col: usize) {
+    with_doc(ws, (), |doc| doc.set_block_head(line, col))
+}
+
+/// Grows or shrinks the block: `dir` 0 up, 1 down, 2 left, 3 right
+/// (Alt+Shift+arrows), starting one at the cursor if there is none.
+/// False for an unknown direction.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_move(ws: *mut Workspace, dir: i32) -> bool {
+    let dir = match dir {
+        0 => BlockMove::Up,
+        1 => BlockMove::Down,
+        2 => BlockMove::Left,
+        3 => BlockMove::Right,
+        _ => return false,
+    };
+    with_doc(ws, (), |doc| doc.move_block_head(dir));
+    true
+}
+
+/// Moves the block's moving corner to the cursor, after Home, End or a
+/// page move.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_follow_cursor(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.block_follow_cursor())
+}
+
+/// The block's top and bottom lines and left and right screen columns
+/// (the right one not included). False, with nothing written, if there
+/// is no block.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_bounds(
+    ws: *mut Workspace,
+    out_top: *mut usize,
+    out_bottom: *mut usize,
+    out_left: *mut usize,
+    out_right: *mut usize,
+) -> bool {
+    match with_doc(ws, None, |doc| doc.block_bounds()) {
+        Some((top, bottom, left, right)) => {
+            write(out_top, top);
+            write(out_bottom, bottom);
+            write(out_left, left);
+            write(out_right, right);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The block's char range on `line`, to highlight. False if the block
+/// doesn't cover that line.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_range(
+    ws: *mut Workspace,
+    line: usize,
+    out_start: *mut usize,
+    out_end: *mut usize,
+) -> bool {
+    match with_doc(ws, None, |doc| doc.block_range(line)) {
+        Some((start, end)) => {
+            write(out_start, start);
+            write(out_end, end);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The (line, screen column) of document position `pos`, as column
+/// selection counts columns.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_screen_line_col(
+    ws: *mut Workspace,
+    pos: usize,
+    out_line: *mut usize,
+    out_col: *mut usize,
+) {
+    let (line, col) = with_doc(ws, (0, 0), |doc| doc.screen_line_col(pos));
+    write(out_line, line);
+    write(out_col, col);
+}
+
+/// The block's text, its piece of each line one per line. False if there
+/// is no block.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_text(ws: *mut Workspace, out: *mut AuedStr) -> bool {
+    optional_str(ws, out, |doc| doc.block_text())
+}
+
+/// The block's text, removed from every line as one undo step. False if
+/// there is no block.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_cut(ws: *mut Workspace, out: *mut AuedStr) -> bool {
+    optional_str(ws, out, |doc| doc.block_cut())
+}
+
+/// Puts `text` on every line of the block (one line of text), or one
+/// line on each (as many lines as the block), as one undo step. False,
+/// changing nothing, for other text, no block, or text that isn't UTF-8.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_insert(
+    ws: *mut Workspace,
+    text: *const u8,
+    text_len: usize,
+) -> bool {
+    let Some(text) = in_str(text, text_len) else {
+        return false;
+    };
+    with_doc(ws, false, |doc| doc.block_insert(text))
+}
+
+/// Backspace on the block: deletes it, or with no width the character
+/// before it on every line. False if nothing changed.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_backspace(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.block_backspace())
+}
+
+/// Delete on the block: deletes it, or with no width the character after
+/// it on every line. False if nothing changed.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_block_delete_forward(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.block_delete_forward())
+}
+
 // ---------------------------------------------------------------- search
 
 /// Every match of `query`, ignoring case and accents. No ranges for an
@@ -1489,6 +1639,53 @@ pub unsafe extern "C" fn aued_matches_filter(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_column_selection_types_on_every_line() {
+        let ws = aued_workspace_new();
+        let text = "abc\nabc";
+        unsafe {
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            aued_doc_set_cursor(ws, 1);
+            assert!(!aued_doc_block_bounds(
+                ws,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut()
+            ));
+            assert!(aued_doc_block_move(ws, 1));
+            assert!(!aued_doc_block_move(ws, 9), "no such direction");
+            let (mut top, mut bottom, mut left, mut right) = (9, 9, 9, 9);
+            assert!(aued_doc_block_bounds(
+                ws,
+                &mut top,
+                &mut bottom,
+                &mut left,
+                &mut right
+            ));
+            assert_eq!((top, bottom, left, right), (0, 1, 1, 1));
+            let dash = "-";
+            assert!(aued_doc_block_insert(ws, dash.as_ptr(), dash.len()));
+            let (mut start, mut end) = (0, 0);
+            assert!(aued_doc_block_range(ws, 1, &mut start, &mut end));
+            assert_eq!((start, end), (7, 7), "after a-b on line 2");
+
+            aued_doc_block_set_head(ws, 1, 0);
+            let mut out = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            assert!(aued_doc_block_cut(ws, &mut out));
+            assert_eq!(take(out), "a-\na-");
+            let (mut line, mut col) = (9, 9);
+            aued_doc_screen_line_col(ws, 3, &mut line, &mut col);
+            assert_eq!((line, col), (1, 0));
+            aued_doc_block_clear(ws);
+            assert!(!aued_doc_block_backspace(ws));
+            aued_workspace_free(ws);
+        }
+    }
 
     #[test]
     fn matches_filter_ignores_case_and_accents() {

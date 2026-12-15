@@ -149,6 +149,24 @@ impl Buffer {
             .collect()
     }
 
+    /// The block's char range on `line`, as in [`Buffer::block_ranges`];
+    /// `None` if there is no block or it doesn't cover that line.
+    pub fn block_range(&self, line: usize) -> Option<(usize, usize)> {
+        let (top, bottom, left, right) = self.block_bounds()?;
+        (top..=bottom)
+            .contains(&line)
+            .then(|| (self.char_at_col(line, left), self.char_at_col(line, right)))
+    }
+
+    /// The (line, screen column) of char index `pos` (clamped to the
+    /// text), as column selection counts columns: for a mouse that starts
+    /// or draws a block.
+    pub fn screen_line_col(&self, pos: usize) -> (usize, usize) {
+        let pos = pos.min(self.rope.len_chars());
+        let line = self.rope.char_to_line(pos);
+        (line, self.col_of(line, pos))
+    }
+
     /// The block's text: its piece of each line, one per line.
     pub fn block_text(&self) -> Option<String> {
         self.block?;
@@ -616,6 +634,18 @@ mod tests {
         buf.move_line_end();
         buf.block_follow_cursor();
         assert_eq!(buf.block_text().as_deref(), Some("abc\nabcdef"));
+    }
+
+    #[test]
+    fn one_line_range_and_screen_columns() {
+        let mut buf = buffer("你好x\nabcde");
+        assert_eq!(buf.screen_line_col(2), (0, 4), "after 你好");
+        assert_eq!(buf.screen_line_col(99), (1, 5), "clamped to the end");
+        assert_eq!(buf.block_range(0), None);
+        select(&mut buf, (0, 2), (1, 4));
+        assert_eq!(buf.block_range(0), Some((1, 2)), "好");
+        assert_eq!(buf.block_range(1), Some((6, 8)), "cd");
+        assert_eq!(buf.block_range(2), None);
     }
 
     #[test]

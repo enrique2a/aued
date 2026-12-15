@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 4;
+const int apiVersion = 5;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -499,6 +499,63 @@ class AuedLib {
         Bool Function(Pointer<_Workspace>, Size, Pointer<Size>, Pointer<Size>),
         bool Function(Pointer<_Workspace>, int, Pointer<Size>, Pointer<Size>)
       >('aued_doc_word_range_at');
+
+  // ------------------------------------------------------ column selection
+
+  late final _docBlockToggle = _void('aued_doc_block_toggle');
+  late final _docBlockClear = _void('aued_doc_block_clear');
+  late final _docBlockStartAt = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Workspace>, Size, Size),
+        void Function(Pointer<_Workspace>, int, int)
+      >('aued_doc_block_start_at');
+  late final _docBlockSetHead = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Workspace>, Size, Size),
+        void Function(Pointer<_Workspace>, int, int)
+      >('aued_doc_block_set_head');
+  late final _docBlockMove = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Int32),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_doc_block_move');
+  late final _docBlockFollowCursor = _void('aued_doc_block_follow_cursor');
+  late final _docBlockBounds = _lib
+      .lookupFunction<
+        Bool Function(
+          Pointer<_Workspace>,
+          Pointer<Size>,
+          Pointer<Size>,
+          Pointer<Size>,
+          Pointer<Size>,
+        ),
+        bool Function(
+          Pointer<_Workspace>,
+          Pointer<Size>,
+          Pointer<Size>,
+          Pointer<Size>,
+          Pointer<Size>,
+        )
+      >('aued_doc_block_bounds');
+  late final _docBlockRange = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Pointer<Size>, Pointer<Size>),
+        bool Function(Pointer<_Workspace>, int, Pointer<Size>, Pointer<Size>)
+      >('aued_doc_block_range');
+  late final _docScreenLineCol = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Workspace>, Size, Pointer<Size>, Pointer<Size>),
+        void Function(Pointer<_Workspace>, int, Pointer<Size>, Pointer<Size>)
+      >('aued_doc_screen_line_col');
+  late final _docBlockText = _optStr('aued_doc_block_text');
+  late final _docBlockCut = _optStr('aued_doc_block_cut');
+  late final _docBlockInsert = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Pointer<Uint8>, Size),
+        bool Function(Pointer<_Workspace>, Pointer<Uint8>, int)
+      >('aued_doc_block_insert');
+  late final _docBlockBackspace = _bool('aued_doc_block_backspace');
+  late final _docBlockDeleteForward = _bool('aued_doc_block_delete_forward');
 
   // ------------------------------------------------------------ search
 
@@ -1070,7 +1127,7 @@ class Workspace {
   String? get selectedText => _optional((s) => _l._docSelectedText(_ws, s));
   String? copyWord() => _optional((s) => _l._docCopyWord(_ws, s));
 
-  /// The line at `offset` from the cursor's, with its line break.
+  /// The line at `offset` from the cursor's, without its line break.
   String? copyLine(int offset) =>
       _optional((s) => _l._docCopyLine(_ws, offset, s));
 
@@ -1082,6 +1139,68 @@ class Workspace {
         ? (start.value, end.value)
         : null;
   });
+
+  // ------------------------------------------------------ column selection
+
+  /// Starts a column selection at the cursor, or ends the one there is.
+  void toggleBlock() => _l._docBlockToggle(_ws);
+  void clearBlock() => _l._docBlockClear(_ws);
+
+  /// Starts one at (line, screen column), as Alt+drag does.
+  void startBlockAt(int line, int col) => _l._docBlockStartAt(_ws, line, col);
+
+  /// Moves its moving corner to (line, screen column).
+  void setBlockHead(int line, int col) => _l._docBlockSetHead(_ws, line, col);
+
+  /// Grows or shrinks it a line or a character, starting one at the
+  /// cursor if there is none.
+  void moveBlockHead(BlockMove dir) => _l._docBlockMove(_ws, dir.index);
+
+  /// Its moving corner to the cursor, after Home, End or a page move.
+  void blockFollowCursor() => _l._docBlockFollowCursor(_ws);
+
+  /// (top line, bottom line, left column, right column), the right one
+  /// not included; null without a column selection.
+  (int, int, int, int)? get blockBounds => _l._withOut(32, (out) {
+    final p = out.cast<Size>();
+    return _l._docBlockBounds(_ws, p, p + 1, p + 2, p + 3)
+        ? (p[0], p[1], p[2], p[3])
+        : null;
+  });
+
+  bool get hasBlock => blockBounds != null;
+
+  /// Its char range on `line`, or null if it doesn't cover the line.
+  (int, int)? blockRange(int line) => _l._withOut(16, (out) {
+    final start = out.cast<Size>();
+    final end = (out + 8).cast<Size>();
+    return _l._docBlockRange(_ws, line, start, end)
+        ? (start.value, end.value)
+        : null;
+  });
+
+  /// The (line, screen column) of position `pos`, as blocks count them.
+  (int, int) screenLineCol(int pos) => _l._withOut(16, (out) {
+    final line = out.cast<Size>();
+    final col = (out + 8).cast<Size>();
+    _l._docScreenLineCol(_ws, pos, line, col);
+    return (line.value, col.value);
+  });
+
+  /// Its piece of each line, one per line; null without one.
+  String? get blockText => _optional((s) => _l._docBlockText(_ws, s));
+
+  /// Its text, removed from every line as one undo step.
+  String? blockCut() => _optional((s) => _l._docBlockCut(_ws, s));
+
+  /// `text` on every line (one line of text) or one line on each (as
+  /// many as the block has), as one undo step. False for other text.
+  bool blockInsert(String text) =>
+      _l._withText(text, (p, n) => _l._docBlockInsert(_ws, p, n));
+
+  /// Backspace and Delete on every line; false if nothing changed.
+  bool blockBackspace() => _l._docBlockBackspace(_ws);
+  bool blockDeleteForward() => _l._docBlockDeleteForward(_ws);
 
   // ------------------------------------------------------------ search
 
@@ -1132,6 +1251,9 @@ int utf16ToChar(String text, int units) =>
 // ---------------------------------------------------------------- browser
 
 enum BrowserMode { open, save }
+
+/// A direction to grow a column selection in, in the library's order.
+enum BlockMove { up, down, left, right }
 
 /// What is at a path: for Save as, a folder can't be saved over and a
 /// file needs consent.

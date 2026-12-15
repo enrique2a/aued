@@ -194,6 +194,7 @@ help-text-app =
     Alt+M           Middle of line
     Alt+Z           Word wrap on or off (off: long lines scroll sideways, with Shift+wheel or a finger)
     F8 / Ctrl+K     Mark start / cancel mark
+    Ctrl+B          Column selection (also Alt+Shift+arrows, or Alt+drag with the mouse): arrows grow it; typing, Ctrl+V, Backspace and Delete act on every line; Ctrl+C / Ctrl+X copy or cut it; Esc ends it
     Ctrl+C          Copy from the mark (or the selection) to the cursor
     Ctrl+V          Paste
     Ctrl+X          Cut the selection (or from the mark to the cursor)
@@ -215,6 +216,7 @@ context-paste = Paste
 context-select-all = Select all
 context-select-word = Select word
 context-select-line = Select line
+context-column-select = Column select
 context-copy-line-number = Copy line number
 copied-line-number = Copied line number { $number }
 scroll-line = Line { $line } of { $total }

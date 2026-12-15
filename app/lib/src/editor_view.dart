@@ -151,6 +151,10 @@ class EditorViewState extends State<EditorView>
   double _height = 0;
   double _gutterWidth = 0;
 
+  /// The width of one screen column of the text (the font is monospaced),
+  /// for a column selection past the end of a line.
+  double _cellWidth = 8;
+
   // Scroll position: the line at the top, and how far into it (pixels).
   int _topLine = 0;
   double _topOffset = 0;
@@ -448,6 +452,7 @@ class EditorViewState extends State<EditorView>
       textDirection: TextDirection.ltr,
     )..layout();
     _gutterWidth = 8 + p.width + 12;
+    _cellWidth = p.width / digits;
     p.dispose();
   }
 
@@ -620,7 +625,20 @@ class EditorViewState extends State<EditorView>
   /// menu's, not the F8 mark) is replaced by `text`, empty deleting it.
   /// True if so; else, with an empty selection ended, the edit goes on as
   /// usual.
+  ///
+  /// A column selection takes the text on every line instead (an empty
+  /// one, from a phone keyboard's Backspace, deletes there); Enter, or
+  /// text it can't take, ends it and goes on as usual.
   bool _replaceSelection(String text) {
+    if (_ws.hasBlock) {
+      if (text.isEmpty) {
+        _ws.blockBackspace();
+        return true;
+      }
+      if (text != '\n' && _ws.blockInsert(text)) return true;
+      _ws.clearBlock();
+      return false;
+    }
     if (!_temporaryMark) return false;
     _temporaryMark = false;
     if (_ws.replaceSelection(text)) return true;
@@ -841,6 +859,22 @@ class EditorViewState extends State<EditorView>
 
   /// A cursor motion; `select` (Shift) starts or extends a selection.
   void _move(Motion motion, {bool select = false}) {
+    if (_ws.hasBlock && !select) {
+      // A column selection grows a character sideways (a column past a
+      // line's end); other moves take its corner along.
+      switch (motion) {
+        case Motion.left:
+          _ws.moveBlockHead(BlockMove.left);
+        case Motion.right:
+          _ws.moveBlockHead(BlockMove.right);
+        default:
+          _ws.move(motion);
+          _ws.blockFollowCursor();
+      }
+      _moved();
+      return;
+    }
+    if (select) _ws.clearBlock();
     _beforeMove(select);
     _ws.move(motion);
     _moved();
@@ -848,9 +882,44 @@ class EditorViewState extends State<EditorView>
 
   /// Up or down by screen rows, keeping the column.
   void _moveRows(int rows, {bool select = false}) {
+    if (_ws.hasBlock && !select) {
+      // A line at a time, keeping the block's column; a page takes its
+      // corner along.
+      if (rows.abs() == 1) {
+        _ws.moveBlockHead(rows < 0 ? BlockMove.up : BlockMove.down);
+      } else {
+        _vertical(rows);
+        _ws.blockFollowCursor();
+      }
+      _moved();
+      return;
+    }
+    if (select) _ws.clearBlock();
     _beforeMove(select);
     _vertical(rows);
     _moved(keepGoal: true);
+  }
+
+  /// Ctrl+B, the panel's or the menu's Column select: starts a column
+  /// selection at the cursor, or ends the one there is.
+  void _toggleBlock() {
+    _temporaryMark = false;
+    _ws.toggleBlock();
+    _moved();
+  }
+
+  /// The (line, screen column) under `point`, for Alt+drag: past the end
+  /// of a line, the columns beyond it count too.
+  (int, int) _lineColAt(Offset point) {
+    final pos = _positionAt(point);
+    var (line, col) = _ws.screenLineCol(pos);
+    final length = _text(line).runes.length;
+    if (pos == _ws.lineStart(line) + length) {
+      final end = _caretIn(line, length).dx;
+      final x = point.dx - _gutterWidth + _scrollX;
+      if (x > end) col += ((x - end) / _cellWidth).round();
+    }
+    return (line, col);
   }
 
   /// PgUp (-1) and PgDn (1): the view and the cursor move a screen.
@@ -862,19 +931,35 @@ class EditorViewState extends State<EditorView>
 
   void _deleteBackward() {
     if (_blocked()) return;
-    if (!_replaceSelection('')) _ws.deleteBackward();
+    if (_ws.hasBlock) {
+      _ws.blockBackspace();
+    } else if (!_replaceSelection('')) {
+      _ws.deleteBackward();
+    }
     _edited();
   }
 
   void _deleteForward() {
     if (_blocked()) return;
-    if (!_replaceSelection('')) _ws.deleteForward();
+    if (_ws.hasBlock) {
+      _ws.blockDeleteForward();
+    } else if (!_replaceSelection('')) {
+      _ws.deleteForward();
+    }
     _edited();
   }
 
-  /// Ctrl+C: from the mark, or the selection, to the cursor.
-  void _copySelection() =>
-      _copy(_ws.selectedText, 'copied', 'nothing-marked', clearMark: true);
+  /// Ctrl+C: the column selection, or from the mark (or the selection) to
+  /// the cursor.
+  void _copySelection() {
+    if (_ws.hasBlock) {
+      final text = _ws.blockText;
+      _ws.clearBlock();
+      _copy(text, 'copied', 'nothing-marked');
+      return;
+    }
+    _copy(_ws.selectedText, 'copied', 'nothing-marked', clearMark: true);
+  }
 
   /// Alt+W: the current or next word.
   void _copyWord() => _copy(_ws.copyWord(), 'copied-word', 'no-word');
@@ -944,7 +1029,7 @@ class EditorViewState extends State<EditorView>
   /// The panel's buttons, as the keys and the context menu do it.
   List<PanelSection> _panelSections() {
     final editable = !_readOnly;
-    final selected = _hasSelection;
+    final selected = _canCopy;
     final hasText = _ws.lengthChars > 0;
     return [
       (
@@ -1034,6 +1119,12 @@ class EditorViewState extends State<EditorView>
             Icons.flag_outlined,
             _toggleMark,
             on: _ws.mark != null && !_temporaryMark,
+          ),
+          PanelAction(
+            'context-column-select',
+            Icons.view_week_outlined,
+            hasText ? _toggleBlock : null,
+            on: _ws.hasBlock,
           ),
           PanelAction(
             'context-select-word',
@@ -1524,7 +1615,7 @@ class EditorViewState extends State<EditorView>
   /// of the document as one undo step.
   void _cut() {
     if (_blocked()) return;
-    final text = _ws.cut();
+    final text = _ws.hasBlock ? _ws.blockCut() : _ws.cut();
     if (text == null) {
       _say(widget.tr('nothing-marked'));
       return;
@@ -1572,7 +1663,11 @@ class EditorViewState extends State<EditorView>
     var first = _ws.cursorLineCol.$1;
     var last = first;
     final mark = _ws.mark;
-    if (_hasSelection) {
+    final block = _ws.blockBounds;
+    if (block != null) {
+      first = block.$1;
+      last = block.$2;
+    } else if (_hasSelection) {
       final cursor = _ws.cursor;
       first = _lineOf(math.min(mark!, cursor));
       // The last selected char's line: a selection ending just after a
@@ -1589,6 +1684,10 @@ class EditorViewState extends State<EditorView>
     return mark != null && mark != _ws.cursor;
   }
 
+  /// Whether Copy and Cut have something: a selection, or a column
+  /// selection.
+  bool get _canCopy => _hasSelection || _ws.hasBlock;
+
   /// The menu of a right-click or a long press, at `at` (global): undo,
   /// redo, cut, copy, the word or line under it, paste and the
   /// selections, greyed when they can't act.
@@ -1597,7 +1696,7 @@ class EditorViewState extends State<EditorView>
     final tr = widget.tr;
     final wordAt = word ?? _ws.cursor;
     final editable = !_readOnly;
-    final selected = _hasSelection;
+    final selected = _canCopy;
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final action = await showMenu<void Function()>(
@@ -1683,6 +1782,13 @@ class EditorViewState extends State<EditorView>
           tr('context-select-line'),
           '',
           () => _selectWith(_ws.selectLine),
+          enabled: _ws.lengthChars > 0,
+        ),
+        _menuItem(
+          'context-column-select',
+          tr('context-column-select'),
+          'Ctrl+B',
+          _toggleBlock,
           enabled: _ws.lengthChars > 0,
         ),
       ],
@@ -2357,6 +2463,23 @@ class EditorViewState extends State<EditorView>
     void move(Motion motion) => _move(motion, select: shift);
     void vertical(int rows) => _moveRows(rows, select: shift);
 
+    if (keys.isAltPressed && shift && !ctrl) {
+      final dir = switch (key) {
+        LogicalKeyboardKey.arrowUp => BlockMove.up,
+        LogicalKeyboardKey.arrowDown => BlockMove.down,
+        LogicalKeyboardKey.arrowLeft => BlockMove.left,
+        LogicalKeyboardKey.arrowRight => BlockMove.right,
+        _ => null,
+      };
+      if (dir != null) {
+        // A column selection, started at the cursor if there is none.
+        _temporaryMark = false;
+        _ws.moveBlockHead(dir);
+        _moved();
+        return KeyEventResult.handled;
+      }
+    }
+
     if (keys.isAltPressed && !ctrl) {
       switch (key) {
         case LogicalKeyboardKey.keyB:
@@ -2401,6 +2524,8 @@ class EditorViewState extends State<EditorView>
           _selectAll();
         case LogicalKeyboardKey.keyK:
           _toggleMark();
+        case LogicalKeyboardKey.keyB:
+          _toggleBlock();
         case LogicalKeyboardKey.keyC:
           _copySelection();
         case LogicalKeyboardKey.keyV:
@@ -2446,6 +2571,7 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.f8:
         _toggleMark();
       case LogicalKeyboardKey.escape:
+        _ws.clearBlock();
         _beforeMove(false);
         _moved();
         if (_window?.fullscreen ?? false) _toggleFullscreen();
@@ -2475,6 +2601,9 @@ class EditorViewState extends State<EditorView>
   Offset _downAt = Offset.zero;
   bool _touchScrolling = false;
   int? _anchor;
+
+  /// Whether the mouse is drawing a column selection (Alt+drag).
+  var _blockDrag = false;
   int? _lastClickPos;
   Duration _lastClickTime = Duration.zero;
 
@@ -2530,6 +2659,15 @@ class EditorViewState extends State<EditorView>
       return;
     }
     if (e.buttons != kPrimaryButton) return;
+    if (HardwareKeyboard.instance.isAltPressed) {
+      // Alt+drag draws a column selection.
+      final (line, col) = _lineColAt(e.localPosition);
+      _beforeMove(false);
+      _ws.startBlockAt(line, col);
+      _blockDrag = true;
+      _moved();
+      return;
+    }
     // A mouse or pen acts at once: the cursor moves, and a drag from here
     // selects.
     _click(_positionAt(e.localPosition), e.timeStamp);
@@ -2555,6 +2693,7 @@ class EditorViewState extends State<EditorView>
       return;
     }
     _beforeMove(false);
+    _ws.clearBlock();
     _ws.cursor = pos;
     _anchor = _touch ? null : pos;
     _moved();
@@ -2566,9 +2705,10 @@ class EditorViewState extends State<EditorView>
     final mark = _ws.mark;
     final cursor = _ws.cursor;
     final inside =
+        _ws.hasBlock ||
         _hasSelection &&
-        pos >= math.min(mark!, cursor) &&
-        pos <= math.max(mark, cursor);
+            pos >= math.min(mark!, cursor) &&
+            pos <= math.max(mark, cursor);
     if (!inside) {
       _beforeMove(false);
       _ws.cursor = pos;
@@ -2612,6 +2752,12 @@ class EditorViewState extends State<EditorView>
       }
       return;
     }
+    if (_blockDrag) {
+      final (line, col) = _lineColAt(e.localPosition);
+      _ws.setBlockHead(line, col);
+      _moved();
+      return;
+    }
     final anchor = _anchor;
     if (anchor == null) return;
     final pos = _positionAt(e.localPosition);
@@ -2640,6 +2786,7 @@ class EditorViewState extends State<EditorView>
     }
     _pointer = null;
     _anchor = null;
+    _blockDrag = false;
   }
 
   void _onPointerCancel(PointerCancelEvent e) {
@@ -2653,6 +2800,7 @@ class EditorViewState extends State<EditorView>
     _longPress?.cancel();
     _pointer = null;
     _anchor = null;
+    _blockDrag = false;
   }
 
   void _onPointerSignal(PointerSignalEvent event) {
@@ -3000,6 +3148,9 @@ class EditorViewState extends State<EditorView>
           .replaceAll(RegExp(r'^\[|\]$'), '');
     }
     final tag = _readOnly ? '${widget.tr('status-read-only-tag')} ' : '';
+    if (_ws.hasBlock) {
+      return '$tag$name${_ws.isDirty ? '*' : ''}  ${widget.tr('status-block')}';
+    }
     if (_ws.mark != null && !_temporaryMark) {
       return '$tag$name${_ws.isDirty ? '*' : ''}  ${widget.tr('status-mark')}';
     }
@@ -3114,7 +3265,7 @@ class EditorViewState extends State<EditorView>
   List<MenuGroup> _menuGroups() {
     final tr = widget.tr;
     final editable = !_readOnly;
-    final selected = _hasSelection;
+    final selected = _canCopy;
     final hasText = _ws.lengthChars > 0;
     const ctrl = SingleActivator.new;
 
@@ -3238,6 +3389,12 @@ class EditorViewState extends State<EditorView>
           _toggleMark,
           keys: const SingleActivator(LogicalKeyboardKey.f8),
           checked: _ws.mark != null && !_temporaryMark,
+        ),
+        item(
+          'context-column-select',
+          hasText ? _toggleBlock : null,
+          keys: ctrl(LogicalKeyboardKey.keyB, control: true),
+          checked: _ws.hasBlock,
         ),
         const MenuLine(),
         item(
@@ -3545,6 +3702,9 @@ class EditorViewState extends State<EditorView>
               selection: mark == null
                   ? null
                   : (math.min(mark, cursor), math.max(mark, cursor)),
+              block: _ws.hasBlock
+                  ? {for (final v in visible) v.line: ?_ws.blockRange(v.line)}
+                  : const {},
               caret: _focus.hasFocus ? _caretRect : null,
               colors: _colors,
               textStyle: _style,
@@ -3622,7 +3782,12 @@ class _EditorPainter extends CustomPainter {
     this.highlight,
     this.matches = const [],
     this.current = -1,
+    this.block = const {},
   });
+
+  /// The column selection's char range on each line it covers, by line;
+  /// one with no width shows as a bar where typing goes.
+  final Map<int, (int, int)> block;
 
   /// Search matches to highlight, in document order, and which one is
   /// the current match.
@@ -3707,6 +3872,26 @@ class _EditorPainter extends CustomPainter {
       }
       final sel = selection;
       if (sel != null) fill(sel.$1, sel.$2, selected);
+      final piece = block[v.line];
+      if (piece != null) {
+        if (piece.$1 < piece.$2) {
+          fill(piece.$1, piece.$2, selected);
+        } else if (piece.$1 >= v.start && piece.$1 <= v.start + length) {
+          final at = v.painter.getOffsetForCaret(
+            TextPosition(offset: charToUtf16(v.text, piece.$1 - v.start)),
+            Rect.zero,
+          );
+          canvas.drawRect(
+            Rect.fromLTWH(
+              origin.dx + at.dx - 1,
+              origin.dy + at.dy,
+              2,
+              v.painter.preferredLineHeight,
+            ),
+            Paint()..color = colors.selection.withValues(alpha: 0.8),
+          );
+        }
+      }
       v.painter.paint(canvas, origin);
       canvas.restore();
       final number = TextPainter(
