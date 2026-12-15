@@ -37,6 +37,8 @@ import 'storage.dart';
 import 'tab_strip.dart';
 import 'touch.dart';
 
+part 'other_view.dart';
+
 /// The editing area and its status line. The editing logic is in the
 /// Rust library; this widget draws the visible lines, turns keys, taps,
 /// drags and IME input into library calls, and keeps the cursor in view.
@@ -249,6 +251,17 @@ class EditorViewState extends State<EditorView>
   /// What each tab not on screen was showing, by tab id.
   final Map<int, _TabView> _tabViews = {};
 
+  // Split views: the editor is the view being edited; `_other` is where
+  // the other one is scrolled, while there is one. Side by side
+  // (horizontal) or one above the other, and the first view's share of
+  // the room; saved, with whether the window is split.
+  _ViewScroll? _other;
+  late Axis _splitAxis = _savedSplit() ?? Axis.horizontal;
+  late double _splitRatio = _savedSplitRatio();
+  final GlobalKey _editorKey = GlobalKey();
+  static const _splitSetting = 'split';
+  static const _splitRatioSetting = 'split_ratio';
+
   /// Asks before the app quits with unsaved changes.
   late final AppLifecycleListener _lifecycle;
 
@@ -301,6 +314,8 @@ class EditorViewState extends State<EditorView>
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
+    // Split as it was last time, the other view on the same tab.
+    if (_savedSplit() != null && _ws.viewCount == 1) _ws.split();
     if (widget.askPasswords.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         for (final path in widget.askPasswords) {
@@ -1011,6 +1026,199 @@ class EditorViewState extends State<EditorView>
   }
 
   // ------------------------------------------------------------ key bar
+
+  // ------------------------------------------------------------ split views
+
+  Axis? _savedSplit() => switch (widget.preferences?[_splitSetting]) {
+    'right' => Axis.horizontal,
+    'down' => Axis.vertical,
+    _ => null,
+  };
+
+  double _savedSplitRatio() {
+    final value = double.tryParse(
+      widget.preferences?[_splitRatioSetting] ?? '',
+    );
+    return value != null && value > 0.1 && value < 0.9 ? value : 0.5;
+  }
+
+  /// Whether the window shows two views.
+  bool get _split => _ws.viewCount > 1;
+
+  /// Side by side needs a desktop's width; phones split one above the
+  /// other.
+  Axis get _axis => touchPlatform ? Axis.vertical : _splitAxis;
+
+  void _saveSplit() => widget.preferences?[_splitSetting] = !_split
+      ? 'off'
+      : _axis == Axis.horizontal
+      ? 'right'
+      : 'down';
+
+  /// View ▸ Split right or Split down: a second view on this tab, from
+  /// the same place, which takes the focus; split already, the views are
+  /// laid out that way instead.
+  void _splitView(Axis axis) {
+    if (_preedit.isNotEmpty) _commitIme();
+    if (!_split) {
+      _other = _ViewScroll(
+        _ws.tabId(_ws.activeTab),
+        _topLine,
+        _topOffset,
+        _scrollX,
+      );
+      _ws.split();
+    }
+    setState(() => _splitAxis = axis);
+    _saveSplit();
+    _focusEditor();
+  }
+
+  /// View ▸ Unsplit: back to one view, the one being edited.
+  void _unsplit() {
+    if (!_split) return;
+    _ws.unsplit();
+    _other = null;
+    setState(() {});
+    _saveSplit();
+    _focusEditor();
+  }
+
+  /// Ctrl+\: splits (side by side on a desktop), or unsplits.
+  void _toggleSplit() => _split ? _unsplit() : _splitView(_axis);
+
+  /// Edits in `view` (a tap on it, F6), its cursor at `at` if given: the
+  /// two views swap where they are scrolled to.
+  void _focusView(int view, {int? at}) {
+    if (!_split || view == _ws.focusedView) return;
+    _swapViews(() => _ws.focusView(view));
+    if (at != null) {
+      _beforeMove(false);
+      _ws.clearBlock();
+      _ws.cursor = at;
+      _moved();
+    }
+  }
+
+  /// F6: the other view.
+  void _otherView() => _focusView(1 - _ws.focusedView);
+
+  /// A tab's "Open in other view": shows it there, splitting first if
+  /// needed, and edits there.
+  void _openInOtherView(int index) {
+    final axis = _axis;
+    _swapViews(() => _ws.showInOtherView(index));
+    if (_split) _splitAxis = axis;
+    _saveSplit();
+  }
+
+  /// Runs `change`, which moves the focus to the other view: the editor
+  /// takes up where that view was scrolled, if it still shows the same
+  /// tab, and leaves its own place to the view it leaves.
+  void _swapViews(void Function() change) {
+    _closeBrowser();
+    final wasSplit = _split;
+    final mine = _ViewScroll(
+      _ws.tabId(_ws.activeTab),
+      _topLine,
+      _topOffset,
+      _scrollX,
+    );
+    final other = _other;
+    _changeTabs(change);
+    if (wasSplit && other != null && other.tabId == _ws.tabId(_ws.activeTab)) {
+      _topLine = other.topLine;
+      _topOffset = other.topOffset;
+      _scrollX = other.scrollX;
+      _revealCursor = false;
+    }
+    _other = _split ? mine : null;
+  }
+
+  /// The text area: one view, or two with a line between them to drag.
+  Widget _views() {
+    final editor = KeyedSubtree(key: _editorKey, child: _area());
+    if (!_split) {
+      _other = null;
+      return editor;
+    }
+    final focused = _ws.focusedView;
+    final view = 1 - focused;
+    final id = _ws.tabId(_ws.viewTab(view) ?? 0);
+    if (_other?.tabId != id) _other = _ViewScroll(id);
+    final other = _OtherView(
+      key: const Key('other-view'),
+      ws: _ws,
+      view: view,
+      scroll: _other!,
+      style: _style,
+      colors: _colors,
+      wrap: _wrap,
+      onActivate: (at) => _focusView(view, at: at),
+    );
+    final axis = _axis;
+    final across = axis == Axis.horizontal;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final total = across ? constraints.maxWidth : constraints.maxHeight;
+        const grip = 8.0;
+        final room = math.max(total - grip, 0.0);
+        const least = 48.0;
+        final first = room <= 2 * least
+            ? room * _splitRatio
+            : (room * _splitRatio).clamp(least, room - least);
+        final line = Theme.of(context).colorScheme.outlineVariant;
+        final divider = MouseRegion(
+          cursor: across
+              ? SystemMouseCursors.resizeColumn
+              : SystemMouseCursors.resizeRow,
+          child: GestureDetector(
+            key: const Key('split-divider'),
+            behavior: HitTestBehavior.opaque,
+            // The line follows the pointer.
+            onPanUpdate: (d) => setState(() {
+              final box = context.findRenderObject() as RenderBox?;
+              if (room <= 0 || box == null) return;
+              final at = box.globalToLocal(d.globalPosition);
+              final to = (across ? at.dx : at.dy) - grip / 2;
+              _splitRatio = (to / room).clamp(0.1, 0.9);
+            }),
+            onPanEnd: (_) => widget.preferences?[_splitRatioSetting] =
+                _splitRatio.toStringAsFixed(3),
+            onDoubleTap: () {
+              setState(() => _splitRatio = 0.5);
+              widget.preferences?[_splitRatioSetting] = '0.500';
+            },
+            child: SizedBox(
+              width: across ? grip : null,
+              height: across ? null : grip,
+              child: Center(
+                child: Container(
+                  width: across ? 1 : null,
+                  height: across ? null : 1,
+                  color: line,
+                ),
+              ),
+            ),
+          ),
+        );
+        final views = focused == 0 ? [editor, other] : [other, editor];
+        return Flex(
+          direction: axis,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: across ? first : null,
+              height: across ? null : first,
+              child: views[0],
+            ),
+            divider,
+            Expanded(child: views[1]),
+          ],
+        );
+      },
+    );
+  }
 
   /// View ▸ Key bar: shows or hides it, saved.
   void _toggleKeyBar() {
@@ -2335,6 +2543,12 @@ class EditorViewState extends State<EditorView>
           () => _moveTab(index, count - 1),
           enabled: index < count - 1,
         ),
+        _menuItem(
+          'tab-menu-other-view',
+          tr('tab-menu-other-view'),
+          '',
+          () => _openInOtherView(index),
+        ),
         const PopupMenuDivider(),
         for (final (id, digit, action, enabled) in _tabNavigation())
           _menuItem(
@@ -2422,8 +2636,11 @@ class EditorViewState extends State<EditorView>
       }
     }
     if (index == _ws.activeTab) _closeBrowser();
+    final wasSplit = _split;
     _changeTabs(() => _ws.closeTab(index));
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
+    // Closing the other view's tab leaves one view.
+    if (wasSplit && !_split) _saveSplit();
     return true;
   }
 
@@ -2515,6 +2732,10 @@ class EditorViewState extends State<EditorView>
       _toggleFullscreen();
       return true;
     }
+    if (press.key == LogicalKeyboardKey.f6 && _split) {
+      _otherView();
+      return true;
+    }
     if (!press.ctrl || press.alt) return false;
     switch (press.key) {
       case LogicalKeyboardKey.keyT:
@@ -2540,6 +2761,8 @@ class EditorViewState extends State<EditorView>
         _showHelp();
       case LogicalKeyboardKey.keyQ:
         _quit();
+      case LogicalKeyboardKey.backslash when _browser == null:
+        _toggleSplit();
       // The character typed first, where the platform tells it with Ctrl.
       case _ when press.character == '=' || press.character == '+':
         _zoomBy(1);
@@ -3239,7 +3462,7 @@ class EditorViewState extends State<EditorView>
         ),
         Expanded(
           child: browser == null
-              ? _area()
+              ? _views()
               : BrowserPanel(
                   key: ObjectKey(browser),
                   browser: browser,
@@ -3645,6 +3868,26 @@ class EditorViewState extends State<EditorView>
           _toggleLineHighlight,
           checked: _lineHighlight,
         ),
+        const MenuLine(),
+        if (!touchPlatform)
+          item(
+            'menu-split-right',
+            () => _splitView(Axis.horizontal),
+            keys: ctrl(LogicalKeyboardKey.backslash, control: true),
+            checked: _split && _axis == Axis.horizontal,
+          ),
+        item(
+          'menu-split-down',
+          () => _splitView(Axis.vertical),
+          checked: _split && _axis == Axis.vertical,
+        ),
+        item('menu-unsplit', _split ? _unsplit : null),
+        item(
+          'menu-other-view',
+          _split ? _otherView : null,
+          keys: const SingleActivator(LogicalKeyboardKey.f6),
+        ),
+        const MenuLine(),
         if (widget.onThemeMode case final onThemeMode?)
           MenuGroup('menu-theme', tr('menu-theme'), [
             for (final MapEntry(key: mode, value: name)

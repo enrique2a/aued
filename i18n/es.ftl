@@ -180,6 +180,7 @@ help-text-app =
     Ctrl+W          Cerrar la pestaña (pregunta si tiene cambios sin guardar)
     Ctrl+Tab        Pestaña siguiente (Ctrl+Mayús+Tab: anterior); arrastra una pestaña para moverla
     Ctrl+1…8        Ir a la pestaña 1 a 8 (Ctrl+9: la última); el menú del clic derecho en una pestaña también va a la primera, la última o una por número
+    Ctrl+\          Dividir la ventana en dos vistas (Ctrl+\ otra vez: volver a una); el menú Ver divide a la derecha o abajo, el menú de una pestaña (clic derecho) la abre en la otra vista; F6 o un clic pasa a la otra vista, y la línea entre ellas se arrastra para cambiar su tamaño
     Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
     Ctrl+Mayús+S    Guardar como
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -250,6 +251,7 @@ tab-menu-move-end = Mover al final
 tab-menu-first = Primera pestaña
 tab-menu-last = Última pestaña
 tab-menu-goto = Ir a la pestaña…
+tab-menu-other-view = Abrir en la otra vista
 tab-menu-rename = Renombrar…
 rename-title = Renombrar
 rename-label = Nombre
@@ -263,6 +265,10 @@ menu-zoom-reset = Restablecer zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
 menu-word-wrap = Ajuste de línea
 menu-line-highlight = Resaltar línea actual
+menu-split-right = Dividir a la derecha
+menu-split-down = Dividir abajo
+menu-unsplit = Quitar división
+menu-other-view = Otra vista
 menu-theme = Tema
 menu-language = Idioma
 theme-system = Sistema

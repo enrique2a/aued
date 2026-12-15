@@ -29,9 +29,23 @@ Work in progress. What works:
   is refused; a locked tab isn't renamed.
 - A right-click on a tab shows its menu, acting on that tab: Rename…, Close,
   Close others, Close tabs to the right or to the left (asking about each
-  unsaved one; No stops there), Move to start and Move to end; then
-  First tab, Last tab and Go to tab… (a number from 1), which go to a tab
-  whichever was clicked.
+  unsaved one; No stops there), Move to start and Move to end, Open in
+  other view; then First tab, Last tab and Go to tab… (a number from 1),
+  which go to a tab whichever was clicked.
+- Split views, as Notepad++ and VS Code have: Ctrl+\\ or View ▸ Split
+  right shows the tab twice side by side, View ▸ Split down one above the
+  other (phones only split down), and Ctrl+\\ again or Unsplit goes back
+  to one view. Each view has its own cursor, selection and scroll
+  position; typing in one changes the other at once (it is the same
+  file, with one undo history), and the other view stays on its text.
+  Choosing a tab shows it in the view being edited, so each view can show
+  a different file; a tab's Open in other view puts it in the other one,
+  splitting first if needed. A click or tap on the other view edits
+  there, the cursor where it was clicked; F6 or View ▸ Other view goes
+  over too, and the other view dims its cursor. The line between them
+  drags to resize them (a double click centers it). Closing the tab
+  the other view shows leaves one view. The split, its direction and the
+  sizes are kept for next time (`split`, `split_ratio`).
 - The list button beside + (with the number of tabs), or Open files… in
   the File menu, lists every tab with its number and folder, scrolled to
   the active one: tap one to switch, × to close it, a long press for the
@@ -174,8 +188,9 @@ Work in progress. What works:
   button at the right of the tabs. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
-  has Find, Replace and Go to line; View has Edit panel, Key bar,
-  Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
+  has Find, Replace and Go to line; View has Split right, Split down,
+  Unsplit, Other view, Edit panel, Key bar, Keyboard space and Full
+  screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to
   `settings`, one path a line, and a file that is gone is taken out of the

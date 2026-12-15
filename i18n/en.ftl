@@ -178,6 +178,7 @@ help-text-app =
     Ctrl+W          Close the tab (asks if it has unsaved changes)
     Ctrl+Tab        Next tab (Ctrl+Shift+Tab: previous); drag a tab to move it
     Ctrl+1…8        Go to tab 1 to 8 (Ctrl+9: the last tab); a tab's right-click menu also goes to the first, the last or a numbered tab
+    Ctrl+\          Split the window into two views (Ctrl+\ again: back to one); the View menu splits right or down, a tab's right-click menu opens it in the other view; F6 or a click goes to the other view, and the line between them drags to resize
     Ctrl+S          Save (untitled: pick a folder and type a name)
     Ctrl+Shift+S    Save as
     Ctrl+Z          Undo (a word at a time when typing)
@@ -248,6 +249,7 @@ tab-menu-move-end = Move to end
 tab-menu-first = First tab
 tab-menu-last = Last tab
 tab-menu-goto = Go to tab…
+tab-menu-other-view = Open in other view
 tab-menu-rename = Rename…
 rename-title = Rename
 rename-label = Name
@@ -261,6 +263,10 @@ menu-zoom-reset = Reset zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
 menu-word-wrap = Word wrap
 menu-line-highlight = Highlight current line
+menu-split-right = Split right
+menu-split-down = Split down
+menu-unsplit = Unsplit
+menu-other-view = Other view
 menu-theme = Theme
 menu-language = Language
 theme-system = System

@@ -1,0 +1,293 @@
+part of 'editor_view.dart';
+
+/// Where the view that isn't being edited is scrolled to in its tab (by
+/// tab id): kept by the editor, which swaps it with its own when the
+/// focus goes over.
+class _ViewScroll {
+  _ViewScroll(
+    this.tabId, [
+    this.topLine = 0,
+    this.topOffset = 0,
+    this.scrollX = 0,
+  ]);
+
+  final int tabId;
+  int topLine;
+  double topOffset;
+  double scrollX;
+}
+
+/// The view that isn't being edited, when the window is split: its tab
+/// drawn from its own place, with its own cursor (dimmed) and selection.
+/// The wheel, a finger or its scroll bar scroll it; a tap or click edits
+/// there, the cursor where it was tapped.
+class _OtherView extends StatefulWidget {
+  const _OtherView({
+    super.key,
+    required this.ws,
+    required this.view,
+    required this.scroll,
+    required this.style,
+    required this.colors,
+    required this.wrap,
+    required this.onActivate,
+  });
+
+  final Workspace ws;
+
+  /// Which of the two views it is.
+  final int view;
+  final _ViewScroll scroll;
+  final TextStyle style;
+  final _Colors colors;
+  final bool wrap;
+
+  /// Edits in this view, with the cursor at this document position.
+  final ValueChanged<int> onActivate;
+
+  @override
+  State<_OtherView> createState() => _OtherViewState();
+}
+
+class _OtherViewState extends State<_OtherView> {
+  /// Lines laid out for this frame; the text may change between frames.
+  final Map<int, TextPainter> _painters = {};
+  final Map<int, String> _texts = {};
+  double _width = 1;
+  double _height = 0;
+  double _gutter = 0;
+  Offset? _down;
+
+  int get _tab => widget.ws.viewTab(widget.view) ?? 0;
+  int get _count => widget.ws.tabLineCount(_tab);
+  _ViewScroll get _s => widget.scroll;
+
+  @override
+  void dispose() {
+    _forget();
+    super.dispose();
+  }
+
+  void _forget() {
+    for (final p in _painters.values) {
+      p.dispose();
+    }
+    _painters.clear();
+    _texts.clear();
+  }
+
+  String _text(int line) => _texts[line] ??= widget.ws.tabLineText(_tab, line);
+
+  TextPainter _painter(int line) => _painters[line] ??= TextPainter(
+    text: TextSpan(text: _text(line), style: widget.style),
+    textDirection: TextDirection.ltr,
+  )..layout(maxWidth: widget.wrap ? _width : double.infinity);
+
+  /// Moves the top by `dy` pixels, as the editor scrolls: not past the
+  /// start, and not so far that the last line leaves the bottom.
+  void _scrollBy(double dy) {
+    final count = _count;
+    _s.topOffset += dy;
+    while (_s.topOffset < 0 && _s.topLine > 0) {
+      _s.topLine--;
+      _s.topOffset += _painter(_s.topLine).height;
+    }
+    if (_s.topOffset < 0) _s.topOffset = 0;
+    while (_s.topLine < count - 1 &&
+        _s.topOffset >= _painter(_s.topLine).height) {
+      _s.topOffset -= _painter(_s.topLine).height;
+      _s.topLine++;
+    }
+    var below = -_s.topOffset;
+    for (var l = _s.topLine; l < count && below < _height; l++) {
+      below += _painter(l).height;
+    }
+    if (below < _height && (_s.topLine > 0 || _s.topOffset > 0)) {
+      final back = _height - below;
+      _s.topOffset -= back;
+      while (_s.topOffset < 0 && _s.topLine > 0) {
+        _s.topLine--;
+        _s.topOffset += _painter(_s.topLine).height;
+      }
+      if (_s.topOffset < 0) _s.topOffset = 0;
+    }
+  }
+
+  void _scrollSideways(double dx) {
+    if (widget.wrap) return;
+    _s.scrollX = math.max(0, _s.scrollX + dx);
+  }
+
+  List<_Visible> _visible() {
+    final count = _count;
+    final lines = <_Visible>[];
+    var y = -_s.topOffset;
+    for (var l = _s.topLine; l < count && y < _height; l++) {
+      final p = _painter(l);
+      lines.add(_Visible(l, y, p, _text(l), widget.ws.tabLineStart(_tab, l)));
+      y += p.height;
+    }
+    return lines;
+  }
+
+  /// The document position at `point`.
+  int _positionAt(Offset point) {
+    final visible = _visible();
+    if (visible.isEmpty) return 0;
+    var v = visible.last;
+    for (final line in visible) {
+      if (point.dy < line.y + line.painter.height) {
+        v = line;
+        break;
+      }
+    }
+    final inside = Offset(
+      point.dx - _gutter + _s.scrollX,
+      (point.dy - v.y).clamp(0, v.painter.height - 1),
+    );
+    final offset = v.painter.getPositionForOffset(inside).offset;
+    return v.start + utf16ToChar(v.text, offset);
+  }
+
+  void _onSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    setState(() {
+      final sideways = HardwareKeyboard.instance.isShiftPressed && !widget.wrap;
+      if (sideways) {
+        _scrollSideways(event.scrollDelta.dy);
+      } else {
+        _scrollBy(event.scrollDelta.dy);
+        _scrollSideways(event.scrollDelta.dx);
+      }
+    });
+  }
+
+  void _onMove(PointerMoveEvent event) {
+    if (event.kind == PointerDeviceKind.mouse) return;
+    setState(() {
+      _scrollBy(-event.delta.dy);
+      _scrollSideways(-event.delta.dx);
+    });
+  }
+
+  void _onUp(PointerUpEvent event) {
+    final down = _down;
+    _down = null;
+    // A tap, not the end of a drag that scrolled.
+    if (down == null || (event.localPosition - down).distance > 12) return;
+    widget.onActivate(_positionAt(event.localPosition));
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      _forget();
+      final ws = widget.ws;
+      final tab = _tab;
+      final count = _count;
+      final digits = '$count'.length;
+      final probe = TextPainter(
+        text: TextSpan(text: '0' * digits, style: widget.style),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      _gutter = 8 + probe.width + 12;
+      probe.dispose();
+      final touch = touchPlatform;
+      final barWidth = touch ? 0.0 : DocumentScrollBar.width;
+      _width = math.max(constraints.maxWidth - _gutter - 8 - barWidth, 1.0);
+      _height = constraints.maxHeight;
+      if (_s.topLine >= count) {
+        _s.topLine = count - 1;
+        _s.topOffset = 0;
+      }
+      // An edit in the other view can leave this one past the end.
+      _scrollBy(0);
+      final visible = _visible();
+      final (cursor, mark) = ws.viewCaret(widget.view) ?? (0, null);
+      final cursorLine = ws.tabLineOf(tab, cursor);
+      Rect? caret;
+      for (final v in visible) {
+        if (v.line != cursorLine) continue;
+        final col = cursor - v.start;
+        final at = v.painter.getOffsetForCaret(
+          TextPosition(offset: charToUtf16(v.text, col)),
+          Rect.zero,
+        );
+        caret = Rect.fromLTWH(
+          _gutter + at.dx - _s.scrollX,
+          v.y + at.dy,
+          2,
+          v.painter.preferredLineHeight,
+        );
+      }
+      final c = widget.colors;
+      final dimmed = _Colors(
+        gutter: c.gutter,
+        selection: c.selection.withValues(alpha: c.selection.a * 0.6),
+        caret: c.caret.withValues(alpha: 0.35),
+        match: c.match,
+        currentMatch: c.currentMatch,
+        currentNumber: c.currentNumber,
+      );
+      final last = visible.isEmpty ? null : visible.last;
+      final fits =
+          _s.topLine == 0 &&
+          _s.topOffset == 0 &&
+          last != null &&
+          last.line == count - 1 &&
+          last.y + last.painter.height <= _height;
+      final maxTop = math.max(count - visible.length, 1);
+      return Stack(
+        children: [
+          Positioned.fill(
+            right: barWidth,
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerSignal: _onSignal,
+              onPointerDown: (e) => _down = e.localPosition,
+              onPointerMove: _onMove,
+              onPointerUp: _onUp,
+              onPointerCancel: (_) => _down = null,
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _EditorPainter(
+                  lines: visible,
+                  gutterWidth: _gutter,
+                  scrollX: _s.scrollX,
+                  selection: mark == null
+                      ? null
+                      : (math.min(mark, cursor), math.max(mark, cursor)),
+                  block: {
+                    for (final v in visible)
+                      v.line: ?ws.viewBlockRange(widget.view, v.line),
+                  },
+                  caret: caret,
+                  colors: dimmed,
+                  textStyle: widget.style,
+                  currentLine: cursorLine,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 0,
+            bottom: 0,
+            right: 0,
+            child: DocumentScrollBar(
+              key: const Key('other-scroll-bar'),
+              position: fits ? 0 : (_s.topLine / maxTop).clamp(0.0, 1.0),
+              extent: fits ? 1 : (visible.length / count).clamp(0.0, 1.0),
+              touch: touch,
+              onJump: (p) => setState(() {
+                _s.topLine = (p * maxTop).floor().clamp(0, count - 1);
+                _s.topOffset = 0;
+              }),
+              onPage: (d) => setState(() => _scrollBy(d * _height * 0.9)),
+              cursorMark: (cursorLine + 0.5) / count,
+            ),
+          ),
+        ],
+      );
+    },
+  );
+}

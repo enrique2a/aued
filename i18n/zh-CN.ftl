@@ -178,6 +178,7 @@ help-text-app =
     Ctrl+W          关闭标签页（有未保存的更改时会询问）
     Ctrl+Tab        下一个标签页（Ctrl+Shift+Tab：上一个）；拖动标签页可移动它
     Ctrl+1…8        转到第 1 到 8 个标签页（Ctrl+9：最后一个）；右键点击标签页的菜单也可转到第一个、最后一个或指定编号的标签页
+    Ctrl+\          将窗口拆分为两个视图（再按 Ctrl+\：恢复为一个）；视图菜单可向右或向下拆分，标签页的右键菜单可在另一个视图中打开；F6 或单击切换到另一个视图，拖动两者之间的分隔线可调整大小
     Ctrl+S          保存（未命名：选择文件夹并输入名称）
     Ctrl+Shift+S    另存为
     Ctrl+Z          撤销（输入时一次撤销一个词）
@@ -248,6 +249,7 @@ tab-menu-move-end = 移到末尾
 tab-menu-first = 第一个标签页
 tab-menu-last = 最后一个标签页
 tab-menu-goto = 转到标签页…
+tab-menu-other-view = 在另一个视图中打开
 tab-menu-rename = 重命名…
 rename-title = 重命名
 rename-label = 名称
@@ -261,6 +263,10 @@ menu-zoom-reset = 重置缩放（{ $percent }%）
 zoom-level = 缩放 { $percent }%
 menu-word-wrap = 自动换行
 menu-line-highlight = 高亮当前行
+menu-split-right = 向右拆分
+menu-split-down = 向下拆分
+menu-unsplit = 取消拆分
+menu-other-view = 另一个视图
 menu-theme = 主题
 menu-language = 语言
 theme-system = 跟随系统
