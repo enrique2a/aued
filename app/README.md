@@ -125,6 +125,14 @@ Work in progress. What works:
   line number, fainter while typing elsewhere (as in the find bar); the
   selection and search highlights are drawn over it. View ▸ Highlight
   current line turns it off (saved as `line_highlight`).
+- Selecting a word or other text on one line (2 characters or more, not
+  only spaces) highlights the other places with it, with a soft
+  background and marks on the scroll bar, ignoring case and accents as
+  Find does; a moment after the selection stops changing, so a drag
+  stays smooth. Not while the find bar shows its own matches, nor for a
+  column selection; the other view of a split on the same tab shows them
+  too. View ▸ Highlight selection matches turns it off (saved as
+  `selection_matches`).
 - Line numbers down the left; on a phone the column is narrower, its
   numbers a little smaller than the text. View ▸ Line numbers hides them
   (in both views of a split), the text then starting at the edge (saved
@@ -198,7 +206,7 @@ Work in progress. What works:
   button at the right of the tabs. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
-  has Find, Replace and Go to line; View has Line numbers, Split right, Split down,
+  has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,
   Unsplit, Other view, Edit panel, Key bar, Keyboard on tap (phones),
   Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the

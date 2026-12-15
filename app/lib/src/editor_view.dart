@@ -343,6 +343,7 @@ class EditorViewState extends State<EditorView>
     _input?.close();
     _longPress?.cancel();
     _searchTimer?.cancel();
+    _selectionTimer?.cancel();
     _clearLayout();
     super.dispose();
   }
@@ -388,6 +389,7 @@ class EditorViewState extends State<EditorView>
       caret: scheme.primary,
       match: scheme.tertiaryContainer.withValues(alpha: 0.6),
       currentMatch: scheme.tertiary.withValues(alpha: 0.45),
+      selectionMatch: scheme.secondary.withValues(alpha: 0.16),
       lineHighlight: scheme.primary.withValues(alpha: 0.07),
       lineHighlightFaint: scheme.primary.withValues(alpha: 0.035),
       currentNumber: scheme.onSurface,
@@ -1200,6 +1202,7 @@ class EditorViewState extends State<EditorView>
       numberStyle: _numberStyle,
       numbers: _lineNumbers,
       numberGap: _numberGap,
+      selectionMatches: otherViewMatches,
       onActivate: (at) => _focusView(view, at: at),
     );
     final axis = _axis;
@@ -1894,10 +1897,13 @@ class EditorViewState extends State<EditorView>
   /// about as many steps as the track has pixels.
   List<double> _searchMarks(double track) {
     final search = _search;
-    if (search == null || _pendingSearch != null || search.matches.isEmpty) {
-      return const [];
-    }
-    final matches = search.matches;
+    if (search == null) return _marksOf(_selectionMatches, track);
+    if (_pendingSearch != null) return const [];
+    return _marksOf(search.matches, track);
+  }
+
+  List<double> _marksOf(List<(int, int)> matches, double track) {
+    if (matches.isEmpty) return const [];
     final count = _ws.lineCount;
     final rows = math.max(1, track.round());
     final key = (matches, count, rows);
@@ -1939,6 +1945,85 @@ class EditorViewState extends State<EditorView>
   /// The search marks, for tests.
   @visibleForTesting
   List<double> get searchMarks => _marks;
+
+  // ------------------------------------------------------- selection matches
+
+  /// Whether the other places with the selected text are highlighted
+  /// (View ▸ Highlight selection matches), saved.
+  late bool _selectionHighlight =
+      widget.preferences?.flag(_selectionHighlightSetting, orElse: true) ??
+      true;
+  static const _selectionHighlightSetting = 'selection_matches';
+
+  /// Where the selected text is, and for which text, tab and length of
+  /// document they were found.
+  List<(int, int)> _selectionMatches = const [];
+  (String, int, int)? _selectionKey;
+  (String, int, int)? _selectionWanted;
+  Timer? _selectionTimer;
+  static const _selectionDelay = Duration(milliseconds: 150);
+  static const _selectionLongest = 200;
+
+  @visibleForTesting
+  List<(int, int)> get selectionMatches => _selectionMatches;
+
+  /// What the other view of a split highlights: the same, if it shows
+  /// the same tab.
+  @visibleForTesting
+  List<(int, int)> get otherViewMatches =>
+      _split && _ws.viewTab(1 - _ws.focusedView) == _ws.activeTab
+      ? _selectionMatches
+      : const [];
+
+  void _toggleSelectionHighlight() {
+    setState(() => _selectionHighlight = !_selectionHighlight);
+    widget.preferences?.setFlag(
+      _selectionHighlightSetting,
+      _selectionHighlight,
+    );
+  }
+
+  /// The text to highlight elsewhere: a selection on one line, 2 to 200
+  /// characters, not only spaces; none while the find bar shows its own
+  /// matches, or with a column selection.
+  String? _selectionQuery() {
+    if (!_selectionHighlight || _search != null || _ws.hasBlock) return null;
+    final mark = _ws.mark;
+    if (mark == null) return null;
+    final length = (_ws.cursor - mark).abs();
+    if (length < 2 || length > _selectionLongest) return null;
+    final text = _ws.selectedText;
+    if (text == null || text.contains('\n') || text.trim().isEmpty) {
+      return null;
+    }
+    return text;
+  }
+
+  /// Before drawing: the matches as the selection is now. A changed
+  /// selection hides them at once and finds them again once it has
+  /// stopped changing for a moment, so a drag stays smooth.
+  void _updateSelectionMatches() {
+    final query = _selectionQuery();
+    final key = query == null
+        ? null
+        : (query, _ws.tabId(_ws.activeTab), _ws.lengthChars);
+    if (key != null && (key == _selectionKey || key == _selectionWanted)) {
+      return;
+    }
+    _selectionTimer?.cancel();
+    _selectionMatches = const [];
+    _selectionKey = null;
+    _selectionWanted = key;
+    if (key == null) return;
+    _selectionTimer = Timer(_selectionDelay, () {
+      if (!mounted || _selectionQuery() != key.$1) return;
+      setState(() {
+        _selectionMatches = _ws.findAll(key.$1);
+        _selectionKey = key;
+        _selectionWanted = null;
+      });
+    });
+  }
 
   // ------------------------------------------------------------ line highlight
 
@@ -3954,6 +4039,11 @@ class EditorViewState extends State<EditorView>
           checked: _lineHighlight,
         ),
         item('menu-line-numbers', _toggleLineNumbers, checked: _lineNumbers),
+        item(
+          'menu-selection-matches',
+          _toggleSelectionHighlight,
+          checked: _selectionHighlight,
+        ),
         const MenuLine(),
         if (!touchPlatform)
           item(
@@ -4142,6 +4232,7 @@ class EditorViewState extends State<EditorView>
   Widget _area() => LayoutBuilder(
     builder: (context, constraints) {
       _measureGutter();
+      _updateSelectionMatches();
       final touch = touchPlatform;
       final barWidth = touch ? 0.0 : DocumentScrollBar.width;
       final width = math.max(
@@ -4222,6 +4313,7 @@ class EditorViewState extends State<EditorView>
                   ? _search?.matches ?? const []
                   : const [],
               current: _search?.current ?? -1,
+              others: _selectionMatches,
               currentLine: line,
               highlight: _lineHighlightColor,
             ),
@@ -4295,7 +4387,11 @@ class _EditorPainter extends CustomPainter {
     this.matches = const [],
     this.current = -1,
     this.block = const {},
+    this.others = const [],
   });
+
+  /// The other places with the selected text, in document order.
+  final List<(int, int)> others;
 
   /// The column selection's char range on each line it covers, by line;
   /// one with no width shows as a bar where typing goes.
@@ -4387,6 +4483,23 @@ class _EditorPainter extends CustomPainter {
         if (a > v.start + length) break;
         fill(a, b, i == current ? currentMatch : match);
       }
+      if (others.isNotEmpty) {
+        final paint = Paint()..color = colors.selectionMatch;
+        var lo = 0, hi = others.length;
+        while (lo < hi) {
+          final mid = (lo + hi) >> 1;
+          if (others[mid].$2 <= v.start) {
+            lo = mid + 1;
+          } else {
+            hi = mid;
+          }
+        }
+        for (var i = lo; i < others.length; i++) {
+          final (a, b) = others[i];
+          if (a > v.start + length) break;
+          fill(a, b, paint);
+        }
+      }
       final sel = selection;
       if (sel != null) fill(sel.$1, sel.$2, selected);
       final piece = block[v.line];
@@ -4456,7 +4569,11 @@ class _Colors {
     this.lineHighlight = const Color(0x123D7EFF),
     this.lineHighlightFaint = const Color(0x093D7EFF),
     this.currentNumber = const Color(0xFF1E1E1E),
+    this.selectionMatch = const Color(0x2A7E57C2),
   });
+
+  /// The other places with the selected text.
+  final Color selectionMatch;
 
   /// The cursor's line, with the editor focused or not; and its number.
   final Color lineHighlight;

@@ -34,6 +34,7 @@ class _OtherView extends StatefulWidget {
     required this.numberStyle,
     required this.numbers,
     required this.numberGap,
+    this.selectionMatches = const [],
     required this.onActivate,
   });
 
@@ -53,6 +54,10 @@ class _OtherView extends StatefulWidget {
   final TextStyle numberStyle;
   final bool numbers;
   final double numberGap;
+
+  /// The edited view's selection matches, when this view shows the same
+  /// tab.
+  final List<(int, int)> selectionMatches;
 
   /// Edits in this view, with the cursor at this document position.
   final ValueChanged<int> onActivate;
@@ -234,6 +239,7 @@ class _OtherViewState extends State<_OtherView> {
         match: c.match,
         currentMatch: c.currentMatch,
         currentNumber: c.currentNumber,
+        selectionMatch: c.selectionMatch,
       );
       final last = visible.isEmpty ? null : visible.last;
       final fits =
@@ -272,6 +278,7 @@ class _OtherViewState extends State<_OtherView> {
                   textStyle: widget.numberStyle,
                   numbers: widget.numbers,
                   numberGap: widget.numberGap,
+                  others: widget.selectionMatches,
                   currentLine: cursorLine,
                 ),
               ),
