@@ -46,6 +46,12 @@ Work in progress. What works:
   drags to resize them (a double click centers it). Closing the tab
   the other view shows leaves one view. The split, its direction and the
   sizes are kept for next time (`split`, `split_ratio`).
+- Open and Save buttons at the end of the strip, before the list button
+  and +: Open shows the file browser as Ctrl+O does, and Save saves as
+  Ctrl+S does (asking for a name if the tab is untitled); Save is shown
+  in the theme's color while the active tab has unsaved changes. On touch
+  screens these buttons, the list, + and ⋮ are narrower (40 px), to leave
+  the tabs room.
 - The list button beside + (with the number of tabs), or Open files… in
   the File menu, lists every tab with its number and folder, scrolled to
   the active one: tap one to switch, × to close it, a long press for the

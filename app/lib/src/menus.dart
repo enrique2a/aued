@@ -109,6 +109,15 @@ class AppMenuButton extends StatelessWidget {
     menuChildren: [for (final g in groups) _entry(g)],
     builder: (context, controller, _) => IconButton(
       key: const Key('menu'),
+      // As narrow as the tab strip's buttons beside it.
+      style: touchPlatform
+          ? IconButton.styleFrom(
+              fixedSize: const Size(40, 48),
+              minimumSize: const Size(40, 48),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            )
+          : null,
       icon: const Icon(Icons.more_vert),
       tooltip: MaterialLocalizations.of(context).showMenuTooltip,
       onPressed: () =>

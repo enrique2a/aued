@@ -752,6 +752,14 @@ class EditorViewState extends State<EditorView>
     }
   }
 
+  /// The Save button: as Ctrl+S, over the file browser too, and back
+  /// to the text after.
+  Future<void> _saveButton() async {
+    _closeBrowser();
+    await _save();
+    _focusEditor();
+  }
+
   /// Opens the Save as browser in the current file's folder (else the
   /// current folder, else home).
   Future<void> _openSaveAs() => _browseFrom(BrowserMode.save);
@@ -3867,6 +3875,8 @@ class EditorViewState extends State<EditorView>
           onClose: _closeTab,
           onMove: _moveTab,
           onNew: _newTab,
+          onOpen: _openOpen,
+          onSave: _saveButton,
           onList: _openFiles,
           onMenu: _showTabMenu,
           onRename: _renameTab,

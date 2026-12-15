@@ -52,6 +52,8 @@ class TabStrip extends StatefulWidget {
     required this.onClose,
     required this.onMove,
     required this.onNew,
+    this.onOpen,
+    this.onSave,
     this.onList,
     this.onMenu,
     this.onRename,
@@ -77,11 +79,28 @@ class TabStrip extends StatefulWidget {
   final void Function(int from, int to) onMove;
   final VoidCallback onNew;
 
+  /// The Open and Save buttons, before the list button; without them
+  /// there are none. Save stands out while the active tab has unsaved
+  /// changes.
+  final VoidCallback? onOpen;
+  final VoidCallback? onSave;
+
   /// Shows the list of open files; without it there is no list button.
   final VoidCallback? onList;
 
   /// Taller on touch screens, for fingers.
   static double get height => touchPlatform ? 48 : 40;
+
+  /// The buttons' style: narrower on touch screens, to leave the tabs
+  /// room on a phone (as tall as the strip, so still easy to hit).
+  static ButtonStyle? get buttonStyle => touchPlatform
+      ? IconButton.styleFrom(
+          fixedSize: const Size(40, 48),
+          minimumSize: const Size(40, 48),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        )
+      : null;
 
   @override
   State<TabStrip> createState() => _TabStripState();
@@ -201,6 +220,11 @@ class _TabStripState extends State<TabStrip> {
     }
   }
 
+  bool get _activeDirty =>
+      widget.active >= 0 &&
+      widget.active < widget.tabs.length &&
+      widget.tabs[widget.active].dirty;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -273,9 +297,28 @@ class _TabStripState extends State<TabStrip> {
                 ),
               ),
             ),
+            if (widget.onOpen case final onOpen?)
+              IconButton(
+                key: const Key('tab-open'),
+                style: TabStrip.buttonStyle,
+                icon: const Icon(Icons.folder_open_outlined),
+                tooltip: widget.tr('tab-open'),
+                onPressed: onOpen,
+              ),
+            if (widget.onSave case final onSave?)
+              IconButton(
+                key: const Key('tab-save'),
+                style: TabStrip.buttonStyle,
+                icon: const Icon(Icons.save_outlined),
+                color: _activeDirty ? scheme.primary : null,
+                isSelected: _activeDirty,
+                tooltip: widget.tr('tab-save'),
+                onPressed: onSave,
+              ),
             if (widget.onList case final onList?)
               IconButton(
                 key: const Key('tab-list'),
+                style: TabStrip.buttonStyle,
                 icon: Badge.count(
                   count: widget.tabs.length,
                   child: const Icon(Icons.layers_outlined),
@@ -285,6 +328,7 @@ class _TabStripState extends State<TabStrip> {
               ),
             IconButton(
               key: const Key('tab-new'),
+              style: TabStrip.buttonStyle,
               icon: const Icon(Icons.add),
               tooltip: widget.tr('tab-new'),
               onPressed: widget.onNew,
