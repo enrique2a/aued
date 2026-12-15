@@ -22,6 +22,7 @@ import 'editor_app.dart'
 import 'find_bar.dart';
 import 'edit_panel.dart';
 import 'help_dialog.dart';
+import 'key_press.dart';
 import 'menus.dart';
 import 'move_pad.dart';
 import 'open_files.dart';
@@ -2357,19 +2358,32 @@ class EditorViewState extends State<EditorView>
     if (event is KeyUpEvent || _preedit.isNotEmpty) {
       return KeyEventResult.ignored;
     }
-    final keys = HardwareKeyboard.instance;
-    if (event.logicalKey == LogicalKeyboardKey.f10) {
+    return _tabKey(KeyPress.from(event))
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
+
+  /// A key, from the keyboard or the key bar, as the keyboard's keys act
+  /// on the editor: tabs, find, zoom and the like first, then the
+  /// editor's own keys. True if it did something.
+  bool runKey(KeyPress press) {
+    if (_preedit.isNotEmpty) return false;
+    return _tabKey(press) || _editKey(press);
+  }
+
+  /// The keys of [_onTabKey]; true if `press` was one.
+  bool _tabKey(KeyPress press) {
+    final shift = press.shift;
+    if (press.key == LogicalKeyboardKey.f10) {
       _showHelp();
-      return KeyEventResult.handled;
+      return true;
     }
-    if (widget.window != null && event.logicalKey == LogicalKeyboardKey.f11) {
+    if (widget.window != null && press.key == LogicalKeyboardKey.f11) {
       _toggleFullscreen();
-      return KeyEventResult.handled;
+      return true;
     }
-    if (!(keys.isControlPressed || keys.isMetaPressed) || keys.isAltPressed) {
-      return KeyEventResult.ignored;
-    }
-    switch (event.logicalKey) {
+    if (!press.ctrl || press.alt) return false;
+    switch (press.key) {
       case LogicalKeyboardKey.keyT:
         _newTab();
       case LogicalKeyboardKey.keyO:
@@ -2377,9 +2391,9 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.keyW:
         _closeTab(_ws.activeTab);
       case LogicalKeyboardKey.tab:
-        _cycleTab(keys.isShiftPressed ? -1 : 1);
+        _cycleTab(shift ? -1 : 1);
       // Ctrl+1 to Ctrl+9, on the row of digits or the number pad.
-      case final key when !keys.isShiftPressed && _tabDigit(key) != null:
+      case final key when !shift && _tabDigit(key) != null:
         _numberedTab(_tabDigit(key)!);
       // Not over the file browser, which has the text's place.
       case LogicalKeyboardKey.keyF when _browser == null:
@@ -2394,7 +2408,7 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.keyQ:
         _quit();
       // The character typed first, where the platform tells it with Ctrl.
-      case _ when event.character == '=' || event.character == '+':
+      case _ when press.character == '=' || press.character == '+':
         _zoomBy(1);
       case LogicalKeyboardKey.equal ||
           LogicalKeyboardKey.add ||
@@ -2404,14 +2418,14 @@ class EditorViewState extends State<EditorView>
         _zoomBy(-1);
       // Shift+0 is "=" on Spanish and other keyboards; on others it is
       // ")" and Ctrl+Shift+0 means nothing else.
-      case LogicalKeyboardKey.digit0 when keys.isShiftPressed:
+      case LogicalKeyboardKey.digit0 when shift:
         _zoomBy(1);
       case LogicalKeyboardKey.digit0 || LogicalKeyboardKey.numpad0:
         _zoomBy(0);
       default:
-        return KeyEventResult.ignored;
+        return false;
     }
-    return KeyEventResult.handled;
+    return true;
   }
 
   /// The keys 1 to 9 above the letters.
@@ -2454,16 +2468,24 @@ class EditorViewState extends State<EditorView>
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     // While composing, keys belong to the input method.
     if (_preedit.isNotEmpty) return KeyEventResult.ignored;
+    return _editKey(KeyPress.from(event))
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
 
-    final keys = HardwareKeyboard.instance;
-    final ctrl = keys.isControlPressed || keys.isMetaPressed;
-    final shift = keys.isShiftPressed;
-    final key = event.logicalKey;
+  /// The editor's own keys: moving, selecting, editing, copying. True if
+  /// `press` was one; other keys (characters) reach the document through
+  /// the input method.
+  bool _editKey(KeyPress press) {
+    final ctrl = press.ctrl;
+    final shift = press.shift;
+    final alt = press.alt;
+    final key = press.key;
 
     void move(Motion motion) => _move(motion, select: shift);
     void vertical(int rows) => _moveRows(rows, select: shift);
 
-    if (keys.isAltPressed && shift && !ctrl) {
+    if (alt && shift && !ctrl) {
       final dir = switch (key) {
         LogicalKeyboardKey.arrowUp => BlockMove.up,
         LogicalKeyboardKey.arrowDown => BlockMove.down,
@@ -2476,11 +2498,11 @@ class EditorViewState extends State<EditorView>
         _temporaryMark = false;
         _ws.moveBlockHead(dir);
         _moved();
-        return KeyEventResult.handled;
+        return true;
       }
     }
 
-    if (keys.isAltPressed && !ctrl) {
+    if (alt && !ctrl) {
       switch (key) {
         case LogicalKeyboardKey.keyB:
           move(Motion.wordLeft);
@@ -2499,12 +2521,12 @@ class EditorViewState extends State<EditorView>
         case LogicalKeyboardKey.arrowDown:
           _copyLine(1);
         default:
-          return KeyEventResult.ignored;
+          return false;
       }
-      return KeyEventResult.handled;
+      return true;
     }
 
-    if (ctrl && !keys.isAltPressed) {
+    if (ctrl && !alt) {
       switch (key) {
         case LogicalKeyboardKey.arrowLeft:
           move(Motion.wordLeft);
@@ -2537,9 +2559,9 @@ class EditorViewState extends State<EditorView>
         case LogicalKeyboardKey.keyS:
           _save();
         default:
-          return KeyEventResult.ignored;
+          return false;
       }
-      return KeyEventResult.handled;
+      return true;
     }
 
     switch (key) {
@@ -2580,9 +2602,9 @@ class EditorViewState extends State<EditorView>
         break;
       default:
         // Characters reach the document through the input method.
-        return KeyEventResult.ignored;
+        return false;
     }
-    return KeyEventResult.handled;
+    return true;
   }
 
   // ------------------------------------------------------------ pointer
