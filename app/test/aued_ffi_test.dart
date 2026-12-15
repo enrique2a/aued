@@ -66,6 +66,19 @@ void main() {
     expect(ws.isDirty, isTrue);
   });
 
+  test('duplicate and delete lines', () {
+    expect(ws.deleteLines(), isFalse, reason: 'an empty document');
+    ws.insert('uno\ndos');
+    ws.cursor = 1;
+    ws.duplicateLines();
+    expect(ws.text, 'uno\nuno\ndos');
+    expect(ws.cursor, 5, reason: 'on the copy');
+    expect(ws.deleteLines(), isTrue);
+    expect(ws.text, 'uno\ndos');
+    expect(ws.undo(), isTrue);
+    expect(ws.text, 'uno\nuno\ndos');
+  });
+
   test('mark, copy and word ranges', () {
     ws.insert('uno dos\ntres');
     expect(ws.mark, isNull);

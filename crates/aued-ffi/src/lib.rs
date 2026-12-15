@@ -58,7 +58,7 @@ use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 6;
+pub const API_VERSION: u32 = 7;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1285,6 +1285,22 @@ pub unsafe extern "C" fn aued_doc_select_line(ws: *mut Workspace) -> bool {
     with_doc(ws, false, |doc| doc.select_line())
 }
 
+/// Duplicates the cursor's line, or the lines a selection or column
+/// selection covers, right below them, as one undo step; the cursor and
+/// the selection move to the copy.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_duplicate_lines(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.duplicate_lines())
+}
+
+/// Deletes the cursor's line with its line break, or the lines a
+/// selection or column selection covers, as one undo step; the cursor
+/// keeps its column. False (and nothing changed) if the document is empty.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_delete_lines(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.delete_lines())
+}
+
 /// Deletes the text between the mark and the cursor as one undo step and
 /// gives it in `out`. False (and nothing changed) if nothing is selected.
 #[no_mangle]
@@ -1968,6 +1984,26 @@ mod tests {
             }
             aued_doc_goto_line(ws, 1);
             assert_eq!(aued_doc_cursor(ws), 8);
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn duplicate_and_delete_lines() {
+        unsafe {
+            let ws = aued_workspace_new();
+            assert!(!aued_doc_delete_lines(ws), "an empty document");
+            insert(ws, "uno\ndos");
+            aued_doc_set_cursor(ws, 1);
+            aued_doc_duplicate_lines(ws);
+            assert_eq!(take(aued_doc_text(ws)), "uno\nuno\ndos");
+            assert_eq!(aued_doc_cursor(ws), 5, "on the copy");
+            assert!(aued_doc_delete_lines(ws));
+            assert_eq!(take(aued_doc_text(ws)), "uno\ndos");
+            assert!(aued_doc_undo(ws));
+            assert_eq!(take(aued_doc_text(ws)), "uno\nuno\ndos");
+            aued_doc_duplicate_lines(ptr::null_mut());
+            assert!(!aued_doc_delete_lines(ptr::null_mut()));
             aued_workspace_free(ws);
         }
     }

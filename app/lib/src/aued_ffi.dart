@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 6;
+const int apiVersion = 7;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -538,6 +538,8 @@ class AuedLib {
   late final _docSelectAll = _void('aued_doc_select_all');
   late final _docSelectWord = _bool('aued_doc_select_word');
   late final _docSelectLine = _bool('aued_doc_select_line');
+  late final _docDuplicateLines = _void('aued_doc_duplicate_lines');
+  late final _docDeleteLines = _bool('aued_doc_delete_lines');
   late final _docCut = _optStr('aued_doc_cut');
   late final _docSetMark = _voidAt('aued_doc_set_mark');
   late final _docSelectedText = _optStr('aued_doc_selected_text');
@@ -1238,6 +1240,16 @@ class Workspace {
 
   /// Selects the cursor's line with its line break; false if it is empty.
   bool selectLine() => _l._docSelectLine(_ws);
+
+  /// Duplicates the cursor's line, or the lines a selection or column
+  /// selection covers, right below them, as one undo step; the cursor
+  /// and the selection move to the copy.
+  void duplicateLines() => _l._docDuplicateLines(_ws);
+
+  /// Deletes the cursor's line with its line break, or the lines a
+  /// selection or column selection covers, as one undo step; the cursor
+  /// keeps its column. False if the document is empty.
+  bool deleteLines() => _l._docDeleteLines(_ws);
 
   /// Deletes the text between the mark and the cursor as one undo step
   /// and returns it; null if nothing is selected.
