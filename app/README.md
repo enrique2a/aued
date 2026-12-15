@@ -66,7 +66,7 @@ Work in progress. What works:
   pages, line start, middle and end, document start and end, go to line.
   Select: mark start, column select, select word, line or all, copy word, line, the line
   above or below, line number, line #…. Edit: undo, redo, cut, copy, paste, delete
-  ahead, find, replace, read-only. Arrows and delete repeat while held;
+  ahead, duplicate line, delete line, find, replace, read-only. Arrows and delete repeat while held;
   the panel never takes the focus, so the keyboard stays up. Drag it by
   its handle, and the button too, anywhere over the text; it starts near
   the top left, 5 lines down and 120 px (about 3 cm on a desktop screen)
@@ -210,10 +210,18 @@ Work in progress. What works:
   Copy line #… (asks for a number, the cursor's line to start with, and
   copies that line without its break; the cursor and view stay put, as
   handy over RDP from a phone; also in the Edit menu and the panel),
-  Paste,
+  Paste, Duplicate line and Delete line (see below),
   Select all, Select word and Select line (with its line break, so Cut
   takes the whole line out), greyed where they can't act, as in a
   locked tab.
+- Ctrl+D duplicates the cursor's line right below it, the cursor moving
+  to the copy at the same column; Ctrl+E deletes the line with its line
+  break, the cursor keeping its column on the line that moves up. With a
+  selection or a column selection they act on every line it covers (a
+  duplicated selection moves to the copy). Each is one undo step and
+  keeps the file's own line breaks. Both are also in the Edit menu, the
+  right-click menu and the edit panel's Edit section, work with the key
+  bar's Ctrl, and are blocked in a locked tab.
 - Ctrl+L locks the tab against edits (a lock on the tab, [READ-ONLY] in
   the status line); moving, finding, copying and saving still work.
   `-r` / `--read-only` on the command line locks the files it opens.
@@ -230,7 +238,7 @@ Work in progress. What works:
   command's keys beside it; on a phone the same menus as submenus of the ⋮
   button at the right of the tabs. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
-  clipboard, selecting, the mark, the copy commands and Read-only; Search
+  clipboard, selecting, the mark, the copy commands, Duplicate line, Delete line and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,
   Unsplit, Other view, Edit panel, Key bar, Keyboard on tap and Keyboard suggestions (phones),
   Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and

@@ -207,6 +207,8 @@ help-text-app =
     Alt+W           复制当前或下一个词
     Alt+L           复制当前行
     Alt+↑ / ↓       复制上一行 / 下一行
+    Ctrl+D          复制本行（或所选各行）到下方
+    Ctrl+E          删除本行（或所选各行）
     Ctrl+L          为此标签页开启或关闭只读
     F10 / Ctrl+H    本帮助
     Ctrl+Q          退出（有未保存的更改时会询问）
@@ -228,6 +230,8 @@ copied-line-number = 已复制行号 { $number }
 context-copy-line-at = 复制第几行…
 copy-line-prompt = 复制行：
 copied-line-at = 已复制第 { $number } 行
+context-duplicate-line = 向下复制本行
+context-delete-line = 删除本行
 scroll-line = 第 { $line } 行，共 { $total } 行
 cut-done = 已剪切
 menu-group-file = 文件

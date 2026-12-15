@@ -209,6 +209,8 @@ help-text-app =
     Alt+W           Copiar la palabra actual o la siguiente
     Alt+L           Copiar la línea actual
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
+    Ctrl+D          Duplicar la línea (o las seleccionadas) debajo
+    Ctrl+E          Eliminar la línea (o las seleccionadas)
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
     Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
@@ -230,6 +232,8 @@ copied-line-number = Número de línea copiado: { $number }
 context-copy-line-at = Copiar línea n.º…
 copy-line-prompt = Copiar la línea:
 copied-line-at = Línea { $number } copiada
+context-duplicate-line = Duplicar línea
+context-delete-line = Eliminar línea
 scroll-line = Línea { $line } de { $total }
 cut-done = Cortado
 menu-group-file = Archivo

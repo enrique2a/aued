@@ -1647,6 +1647,16 @@ class EditorViewState extends State<EditorView>
             repeat: true,
           ),
           PanelAction(
+            'context-duplicate-line',
+            Icons.control_point_duplicate,
+            editable ? _duplicateLines : null,
+          ),
+          PanelAction(
+            'context-delete-line',
+            Icons.playlist_remove,
+            editable && hasText ? _deleteLines : null,
+          ),
+          PanelAction(
             'menu-find',
             Icons.search,
             () => _openFind(replace: false),
@@ -2162,6 +2172,22 @@ class EditorViewState extends State<EditorView>
     _say(widget.tr('cut-done'));
   }
 
+  /// Ctrl+D: copies the cursor's line, or the selected lines, right
+  /// below them; the cursor and the selection move to the copy.
+  void _duplicateLines() {
+    if (_blocked()) return;
+    _ws.duplicateLines();
+    _edited();
+  }
+
+  /// Ctrl+E: deletes the cursor's line, or the selected lines.
+  void _deleteLines() {
+    if (_blocked()) return;
+    if (!_ws.deleteLines()) return;
+    _temporaryMark = false;
+    _edited();
+  }
+
   /// Ctrl+A: selects the whole document, as a drag would; moving the
   /// cursor ends it.
   void _selectAll() {
@@ -2341,6 +2367,20 @@ class EditorViewState extends State<EditorView>
           'Ctrl+V',
           _paste,
           enabled: editable,
+        ),
+        _menuItem(
+          'context-duplicate-line',
+          tr('context-duplicate-line'),
+          'Ctrl+D',
+          _duplicateLines,
+          enabled: editable,
+        ),
+        _menuItem(
+          'context-delete-line',
+          tr('context-delete-line'),
+          'Ctrl+E',
+          _deleteLines,
+          enabled: editable && _ws.lengthChars > 0,
         ),
         const PopupMenuDivider(),
         _menuItem(
@@ -3136,6 +3176,10 @@ class EditorViewState extends State<EditorView>
           _redo();
         case LogicalKeyboardKey.keyX:
           _cut();
+        case LogicalKeyboardKey.keyD:
+          _duplicateLines();
+        case LogicalKeyboardKey.keyE:
+          _deleteLines();
         case LogicalKeyboardKey.keyA:
           _selectAll();
         case LogicalKeyboardKey.keyK:
@@ -4274,6 +4318,17 @@ class EditorViewState extends State<EditorView>
         ),
         item('context-copy-line-number', _copyLineNumber),
         item('context-copy-line-at', hasText ? onText(_copyLineAt) : null),
+        const MenuLine(),
+        item(
+          'context-duplicate-line',
+          editable ? _duplicateLines : null,
+          keys: ctrl(LogicalKeyboardKey.keyD, control: true),
+        ),
+        item(
+          'context-delete-line',
+          editable && hasText ? _deleteLines : null,
+          keys: ctrl(LogicalKeyboardKey.keyE, control: true),
+        ),
         const MenuLine(),
         item(
           'menu-read-only',

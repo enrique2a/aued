@@ -207,6 +207,8 @@ help-text-app =
     Alt+W           Copy the current or next word
     Alt+L           Copy the current line
     Alt+↑ / ↓       Copy the previous / next line
+    Ctrl+D          Duplicate the line (or the selected lines) below it
+    Ctrl+E          Delete the line (or the selected lines)
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
     Ctrl+Q          Quit (asks if there are unsaved changes)
@@ -228,6 +230,8 @@ copied-line-number = Copied line number { $number }
 context-copy-line-at = Copy line #…
 copy-line-prompt = Copy line:
 copied-line-at = Copied line { $number }
+context-duplicate-line = Duplicate line
+context-delete-line = Delete line
 scroll-line = Line { $line } of { $total }
 cut-done = Cut
 menu-group-file = File
