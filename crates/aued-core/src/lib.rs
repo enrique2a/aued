@@ -12,7 +12,7 @@ pub mod recent;
 pub mod settings;
 mod workspace;
 
-pub use buffer::{Block, BlockMove, Buffer};
+pub use buffer::{Block, BlockMove, Buffer, Caret};
 pub use workspace::Workspace;
 
 pub const NAME: &str = "aued-core";

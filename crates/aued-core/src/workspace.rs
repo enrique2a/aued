@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::buffer::Buffer;
+use crate::buffer::{Buffer, Caret};
 use crate::crypt::Keys;
 
 /// A collection of open documents (tabs), with one active at a time.
@@ -13,12 +13,20 @@ use crate::crypt::Keys;
 /// Each tab has an id that never changes and is never reused, so an
 /// interface can keep its own state per tab (such as the scroll position)
 /// while tabs move and close.
+///
+/// The window may be split into two views (see [`Workspace::split`]),
+/// each showing a tab, the same one or not; each view has its own cursor
+/// and selection in it. The focused view's tab is the active tab.
 pub struct Workspace {
     buffers: Vec<Buffer>,
     /// Alongside `buffers`, one per tab.
     tabs: Vec<TabMeta>,
     next_id: u64,
     active: usize,
+    /// One or two; `views[focused]` shows the active tab.
+    views: Vec<View>,
+    focused: usize,
+    next_view: u32,
     /// The key for encrypted files; none until [`Workspace::use_key_file`].
     keys: Keys,
 }
@@ -34,6 +42,17 @@ struct TabMeta {
     /// offered when it is first saved.
     name: Option<String>,
 }
+
+/// A view: the tab it shows, by tab id, and its own id, under which the
+/// documents keep its caret while another view edits them.
+#[derive(Clone, Copy, Debug)]
+struct View {
+    id: u32,
+    tab: u64,
+}
+
+/// The most views the window is split into.
+pub const MAX_VIEWS: usize = 2;
 
 impl TabMeta {
     fn new(id: u64) -> Self {
@@ -52,6 +71,9 @@ impl Workspace {
             tabs: vec![TabMeta::new(0)],
             next_id: 1,
             active: 0,
+            views: vec![View { id: 0, tab: 0 }],
+            focused: 0,
+            next_view: 1,
             keys: Keys::new(None),
         }
     }
@@ -63,7 +85,7 @@ impl Workspace {
     pub fn open(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
         let path = path.as_ref();
         if let Some(index) = self.find(path) {
-            self.active = index;
+            self.switch_to(index);
             return Ok(index);
         }
         let buffer = Buffer::open_with(path, &mut self.keys)?;
@@ -80,7 +102,7 @@ impl Workspace {
     ) -> io::Result<usize> {
         let path = path.as_ref();
         if let Some(index) = self.find(path) {
-            self.active = index;
+            self.switch_to(index);
             return Ok(index);
         }
         let buffer = Buffer::open_with_password(path, password)?;
@@ -137,15 +159,23 @@ impl Workspace {
     }
 
     /// Adds `buffer` as the active tab: in place of the active tab if that
-    /// is empty, untitled and unchanged, else after the others.
+    /// is empty, untitled and unchanged (and no other view shows it), else
+    /// after the others.
     fn add(&mut self, buffer: Buffer) -> usize {
         let id = self.fresh_id();
         let current = &self.buffers[self.active];
+        let active_id = self.tabs[self.active].id;
+        let shown_elsewhere = self
+            .views
+            .iter()
+            .enumerate()
+            .any(|(i, v)| i != self.focused && v.tab == active_id);
         // A name given to it is a reason to keep it, as text would be.
         if current.path().is_none()
             && current.len_chars() == 0
             && !current.is_dirty()
             && self.tabs[self.active].name.is_none()
+            && !shown_elsewhere
         {
             self.buffers[self.active] = buffer;
             self.tabs[self.active] = TabMeta::new(id);
@@ -154,6 +184,7 @@ impl Workspace {
             self.tabs.push(TabMeta::new(id));
             self.active = self.buffers.len() - 1;
         }
+        self.sync_views();
         self.active
     }
 
@@ -252,6 +283,7 @@ impl Workspace {
         self.buffers.insert(at, Buffer::new());
         self.tabs.insert(at, TabMeta::new(id));
         self.active = at;
+        self.sync_views();
         self.active
     }
 
@@ -297,15 +329,155 @@ impl Workspace {
         if index < self.active || self.active >= self.buffers.len() {
             self.active -= 1;
         }
+        self.sync_views();
     }
 
+    /// Shows the tab at `index` in the focused view, as the active tab.
     pub fn switch_to(&mut self, index: usize) -> bool {
         if index < self.buffers.len() {
             self.active = index;
+            self.sync_views();
             true
         } else {
             false
         }
+    }
+
+    // ------------------------------------------------------------ views
+
+    /// After the active tab changed: the focused view shows it, keeping
+    /// its caret in the tab it left and taking back the one it had in
+    /// this tab; a view whose tab was closed goes, unsplitting.
+    fn sync_views(&mut self) {
+        let now = self.tabs[self.active].id;
+        let View { id, tab: before } = self.views[self.focused];
+        if before != now {
+            if let Some(i) = self.index_of(before) {
+                self.buffers[i].park(id);
+            }
+            self.buffers[self.active].unpark(id);
+            self.views[self.focused].tab = now;
+        }
+        let gone: Vec<u32> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter(|&(i, v)| i != self.focused && self.index_of(v.tab).is_none())
+            .map(|(_, v)| v.id)
+            .collect();
+        for id in gone {
+            self.drop_view(id);
+        }
+    }
+
+    /// Removes the view with `id` (never the focused one) and what the
+    /// documents kept for it.
+    fn drop_view(&mut self, id: u32) {
+        let focused_id = self.views[self.focused].id;
+        self.views.retain(|v| v.id != id);
+        self.focused = self
+            .views
+            .iter()
+            .position(|v| v.id == focused_id)
+            .unwrap_or(0);
+        for buffer in &mut self.buffers {
+            buffer.forget(id);
+        }
+    }
+
+    /// How many views the window is split into: 1 or 2.
+    pub fn view_count(&self) -> usize {
+        self.views.len()
+    }
+
+    /// The view being edited, whose tab is the active tab.
+    pub fn focused_view(&self) -> usize {
+        self.focused
+    }
+
+    /// The index of the tab `view` shows.
+    pub fn view_tab(&self, view: usize) -> Option<usize> {
+        self.index_of(self.views.get(view)?.tab)
+    }
+
+    /// Where `view` has its cursor, mark and column selection in its tab.
+    pub fn view_caret(&self, view: usize) -> Option<Caret> {
+        if view == self.focused {
+            return Some(self.active().caret());
+        }
+        let v = self.views.get(view)?;
+        let buffer = &self.buffers[self.index_of(v.tab)?];
+        // Parked when it lost the focus; failing that, where the tab is.
+        Some(buffer.parked(v.id).unwrap_or_else(|| buffer.caret()))
+    }
+
+    /// Splits the window: a second view shows the active tab, from the
+    /// same place, and takes the focus. False if there are two already.
+    pub fn split(&mut self) -> bool {
+        if self.views.len() >= MAX_VIEWS {
+            return false;
+        }
+        let old = self.views[self.focused].id;
+        self.buffers[self.active].park(old);
+        let id = self.next_view;
+        self.next_view += 1;
+        self.views.insert(
+            self.focused + 1,
+            View {
+                id,
+                tab: self.tabs[self.active].id,
+            },
+        );
+        self.focused += 1;
+        true
+    }
+
+    /// Back to one view: the focused one stays.
+    pub fn unsplit(&mut self) {
+        let others: Vec<u32> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != self.focused)
+            .map(|(_, v)| v.id)
+            .collect();
+        for id in others {
+            self.drop_view(id);
+        }
+    }
+
+    /// Edits in `view` from now on: its tab becomes the active tab, with
+    /// its caret. False if there is no such view.
+    pub fn focus_view(&mut self, view: usize) -> bool {
+        if view >= self.views.len() {
+            return false;
+        }
+        if view == self.focused {
+            return true;
+        }
+        let Some(index) = self.index_of(self.views[view].tab) else {
+            return false;
+        };
+        let leaving = self.views[self.focused].id;
+        self.buffers[self.active].park(leaving);
+        self.focused = view;
+        self.active = index;
+        self.buffers[index].unpark(self.views[view].id);
+        true
+    }
+
+    /// Shows the tab at `index` in the other view, splitting the window
+    /// first if it isn't, and edits there (a tab's "Open in other view").
+    pub fn show_in_other_view(&mut self, index: usize) -> bool {
+        if index >= self.buffers.len() {
+            return false;
+        }
+        if self.views.len() < MAX_VIEWS {
+            self.split();
+        } else {
+            self.focus_view((self.focused + 1) % self.views.len());
+        }
+        self.switch_to(index)
     }
 
     pub fn active_index(&self) -> usize {
@@ -625,6 +797,105 @@ mod tests {
         ws.close(0);
         assert_eq!(ws.len(), 1);
         assert_eq!(ws.active().text(), "");
+    }
+
+    #[test]
+    fn a_split_shows_the_tab_twice_each_view_with_its_own_cursor() {
+        let mut ws = Workspace::new();
+        ws.active_mut().insert("hello world");
+        ws.active_mut().set_cursor(5);
+        assert_eq!(ws.view_count(), 1);
+        assert!(ws.split());
+        assert!(!ws.split(), "two at most");
+        assert_eq!((ws.view_count(), ws.focused_view()), (2, 1));
+        assert_eq!(ws.view_tab(0), ws.view_tab(1));
+        assert_eq!(ws.active().cursor(), 5, "the new view starts there");
+
+        ws.active_mut().move_line_end();
+        assert_eq!(ws.view_caret(0).unwrap().cursor, 5, "the other stays");
+        assert!(ws.focus_view(0));
+        assert_eq!(ws.active().cursor(), 5);
+        assert_eq!(ws.view_caret(1).unwrap().cursor, 11);
+        assert!(!ws.focus_view(5));
+    }
+
+    #[test]
+    fn typing_in_one_view_keeps_the_other_on_its_text() {
+        let mut ws = Workspace::new();
+        ws.active_mut().insert("abc def");
+        ws.active_mut().set_cursor(4); // before "def"
+        ws.active_mut().toggle_mark();
+        ws.split();
+        ws.active_mut().set_cursor(0);
+        ws.active_mut().insert("12");
+        let other = ws.view_caret(0).unwrap();
+        assert_eq!((other.cursor, other.mark), (6, Some(6)));
+        ws.active_mut().set_cursor(0);
+        ws.active_mut().delete_forward(4); // "12ab"
+        let other = ws.view_caret(0).unwrap();
+        assert_eq!(other.cursor, 2, "still before def");
+        ws.focus_view(0);
+        assert_eq!(ws.active().text(), "c def");
+        assert_eq!(ws.active().cursor(), 2);
+    }
+
+    #[test]
+    fn each_view_shows_its_own_tab() {
+        let mut ws = numbered(3); // tabs 0, 1, 2; 2 active
+        ws.split();
+        ws.switch_to(0);
+        assert_eq!((ws.view_tab(0), ws.view_tab(1)), (Some(2), Some(0)));
+        assert!(ws.focus_view(0));
+        assert_eq!(ws.active_index(), 2);
+        // Moving tabs: the views keep their documents.
+        ws.move_tab(2, 0);
+        assert_eq!((ws.view_tab(0), ws.view_tab(1)), (Some(0), Some(1)));
+        assert_eq!(ws.active_index(), 0);
+    }
+
+    #[test]
+    fn closing_a_views_tab_unsplits_and_unsplit_keeps_the_focused_view() {
+        let mut ws = numbered(3);
+        ws.split();
+        ws.switch_to(0);
+        ws.focus_view(0); // on tab 2; the other view on tab 0
+        ws.close(0);
+        assert_eq!(ws.view_count(), 1, "the other view's tab is gone");
+        assert_eq!(ws.active_index(), 1, "tab 2, now at 1");
+
+        ws.split();
+        ws.switch_to(0);
+        ws.close(0); // the focused view's own tab
+        assert_eq!(ws.view_count(), 2, "it shows another tab instead");
+
+        ws.unsplit();
+        assert_eq!(ws.view_count(), 1);
+        assert_eq!(ws.focused_view(), 0);
+    }
+
+    #[test]
+    fn show_in_other_view_splits_or_uses_the_other_one() {
+        let mut ws = numbered(3);
+        assert!(ws.show_in_other_view(0));
+        assert_eq!(ws.view_count(), 2);
+        assert_eq!((ws.focused_view(), ws.active_index()), (1, 0));
+        assert!(ws.show_in_other_view(1));
+        assert_eq!((ws.focused_view(), ws.active_index()), (0, 1));
+        assert_eq!(ws.view_tab(1), Some(0));
+        assert!(!ws.show_in_other_view(9));
+    }
+
+    #[test]
+    fn opening_from_an_empty_tab_shown_in_both_views_keeps_both() {
+        let path = temp_path("views_open.txt");
+        fs::write(&path, "x").unwrap();
+        let mut ws = Workspace::new();
+        ws.split();
+        ws.open(&path).unwrap();
+        assert_eq!(ws.len(), 2, "a new tab, not in place");
+        assert_eq!(ws.view_count(), 2);
+        assert_eq!(ws.view_tab(0), Some(0));
+        let _ = fs::remove_file(&path);
     }
 
     #[test]

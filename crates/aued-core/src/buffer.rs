@@ -92,6 +92,19 @@ pub struct Buffer {
     /// The column selection, if one is active: see [`Block`]. Any other
     /// edit, undo or redo ends it, and so does setting the mark.
     block: Option<Block>,
+    /// The cursor, mark and column selection of each view of this
+    /// document that isn't the one being edited (see
+    /// [`crate::Workspace::split`]), by view id. Edits keep them on the
+    /// same text, as they do the mark.
+    parked: Vec<(u32, Caret)>,
+}
+
+/// Where a view of a document has its cursor, mark and column selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Caret {
+    pub cursor: usize,
+    pub mark: Option<usize>,
+    pub block: Option<Block>,
 }
 
 impl Buffer {
@@ -108,6 +121,7 @@ impl Buffer {
             group_open: false,
             encryption: None,
             block: None,
+            parked: Vec::new(),
         }
     }
 
@@ -436,10 +450,22 @@ impl Buffer {
     /// doesn't move it. All text insertions go through here.
     fn rope_insert(&mut self, at: usize, text: &str) {
         self.rope.insert(at, text);
-        if let Some(mark) = self.mark.as_mut() {
-            if at < *mark {
-                *mark += text.chars().count();
+        let len = text.chars().count();
+        let shift = |pos: &mut usize| {
+            if at < *pos {
+                *pos += len;
             }
+        };
+        if let Some(mark) = self.mark.as_mut() {
+            shift(mark);
+        }
+        for (_, caret) in &mut self.parked {
+            shift(&mut caret.cursor);
+            if let Some(mark) = caret.mark.as_mut() {
+                shift(mark);
+            }
+            // Its lines and columns may no longer be the same text.
+            caret.block = None;
         }
     }
 
@@ -450,12 +476,22 @@ impl Buffer {
     fn remove_range(&mut self, start: usize, end: usize) -> String {
         let removed = self.rope.slice(start..end).to_string();
         self.rope.remove(start..end);
-        if let Some(mark) = self.mark.as_mut() {
-            if *mark >= end {
-                *mark -= end - start;
-            } else if *mark > start {
-                *mark = start;
+        let pull = |pos: &mut usize| {
+            if *pos >= end {
+                *pos -= end - start;
+            } else if *pos > start {
+                *pos = start;
             }
+        };
+        if let Some(mark) = self.mark.as_mut() {
+            pull(mark);
+        }
+        for (_, caret) in &mut self.parked {
+            pull(&mut caret.cursor);
+            if let Some(mark) = caret.mark.as_mut() {
+                pull(mark);
+            }
+            caret.block = None;
         }
         removed
     }
@@ -551,6 +587,51 @@ impl Buffer {
     pub fn goto_line(&mut self, line: usize) {
         let line = line.min(self.rope.len_lines().saturating_sub(1));
         self.move_to(self.rope.line_to_char(line));
+    }
+
+    /// The cursor, mark and column selection being edited.
+    pub fn caret(&self) -> Caret {
+        Caret {
+            cursor: self.cursor,
+            mark: self.mark,
+            block: self.block,
+        }
+    }
+
+    /// Keeps the caret being edited aside for view `view`, which another
+    /// view of this document (or none) is about to take over.
+    pub(crate) fn park(&mut self, view: u32) {
+        let caret = self.caret();
+        match self.parked.iter_mut().find(|(v, _)| *v == view) {
+            Some((_, kept)) => *kept = caret,
+            None => self.parked.push((view, caret)),
+        }
+    }
+
+    /// Takes back view `view`'s caret, kept aside by [`Buffer::park`], to
+    /// edit with. A view never parked here goes on from the caret as it
+    /// is.
+    pub(crate) fn unpark(&mut self, view: u32) {
+        if let Some(i) = self.parked.iter().position(|(v, _)| *v == view) {
+            let (_, caret) = self.parked.remove(i);
+            self.cursor = caret.cursor.min(self.rope.len_chars());
+            self.mark = caret.mark;
+            self.block = caret.block;
+            self.group_open = false;
+        }
+    }
+
+    /// Drops what was kept for view `view`, which is gone.
+    pub(crate) fn forget(&mut self, view: u32) {
+        self.parked.retain(|(v, _)| *v != view);
+    }
+
+    /// The caret kept aside for view `view`, if any.
+    pub fn parked(&self, view: u32) -> Option<Caret> {
+        self.parked
+            .iter()
+            .find(|(v, _)| *v == view)
+            .map(|(_, c)| *c)
     }
 
     /// The mark position set by [`Buffer::toggle_mark`], if any.
