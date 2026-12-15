@@ -1155,7 +1155,7 @@ pub unsafe extern "C" fn aued_doc_copy_word(ws: *mut Workspace, out: *mut AuedSt
 }
 
 /// The line at `offset` from the cursor's (0 current, -1 previous,
-/// 1 next), with its line break. False if there is no such line.
+/// 1 next), without its line break. False if there is no such line.
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_copy_line(
     ws: *mut Workspace,
@@ -1689,7 +1689,7 @@ mod tests {
                 len: 0,
             };
             assert!(aued_doc_copy_line(ws, 1, &mut out));
-            assert_eq!(take(out), "tres\n", "a whole line, ready to paste");
+            assert_eq!(take(out), "tres", "the line without its break");
             assert!(!aued_doc_copy_line(ws, -1, ptr::null_mut()));
             assert!(
                 aued_doc_copy_word(ws, ptr::null_mut()),

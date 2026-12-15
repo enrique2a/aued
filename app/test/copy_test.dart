@@ -113,11 +113,11 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyW, alt: true);
     expect((clipboard, status()), ('tres', 'Copied word'));
     await press(tester, LogicalKeyboardKey.keyL, alt: true);
-    expect((clipboard, status()), ('tres\n', 'Copied line'));
+    expect((clipboard, status()), ('tres', 'Copied line'));
     await press(tester, LogicalKeyboardKey.arrowUp, alt: true);
-    expect((clipboard, status()), ('uno dos\n', 'Copied previous line'));
+    expect((clipboard, status()), ('uno dos', 'Copied previous line'));
     await press(tester, LogicalKeyboardKey.arrowDown, alt: true);
-    expect((clipboard, status()), ('cuatro\n', 'Copied next line'));
+    expect((clipboard, status()), ('cuatro', 'Copied next line'));
 
     ws.cursor = 0;
     await press(tester, LogicalKeyboardKey.arrowUp, alt: true);
@@ -343,7 +343,7 @@ void main() {
     await menu(onText(tester, s, 1));
     await tester.tap(find.byKey(const Key('context-copy-line')));
     await tester.pumpAndSettle();
-    expect((clipboard, status()), ('uno dos\n', 'Copied line'));
+    expect((clipboard, status()), ('uno dos', 'Copied line'));
 
     // The empty line: no word there, but a line.
     await menu(Offset(s.textLeft + 2, TabStrip.height + 21 + 10));
@@ -351,7 +351,7 @@ void main() {
     expect(enabled(tester, 'context-copy-line'), isTrue);
     await tester.tap(find.byKey(const Key('context-copy-line')));
     await tester.pumpAndSettle();
-    expect(clipboard, '\n');
+    expect(clipboard, '', reason: 'no line break, so nothing');
 
     // A locked tab copies all the same.
     ws.setTabReadOnly(0, true);

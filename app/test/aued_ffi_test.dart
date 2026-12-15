@@ -74,7 +74,7 @@ void main() {
     ws.cursor = 7;
     expect(ws.mark, 4);
     expect(ws.selectedText, 'dos');
-    expect(ws.copyLine(1), 'tres\n');
+    expect(ws.copyLine(1), 'tres', reason: 'without its line break');
     expect(ws.copyLine(-1), isNull);
     ws.cursor = 5;
     expect(ws.copyWord(), 'dos', reason: 'cursor inside the word');

@@ -726,8 +726,10 @@ impl Buffer {
     }
 
     /// The text of the line `offset` lines away from the cursor's current
-    /// line (0 = current, -1 = previous, 1 = next), including its trailing
-    /// `\n`. Doesn't move the cursor. `None` if `offset` goes out of range.
+    /// line (0 = current, -1 = previous, 1 = next), without its line
+    /// break: pasted into a password or form field elsewhere, a trailing
+    /// `\n` would count as a second line. Doesn't move the cursor. `None`
+    /// if `offset` goes out of range.
     pub fn copy_line(&self, offset: i32) -> Option<String> {
         let (line, _) = self.cursor_line_col();
         let target = line as i32 + offset;
@@ -738,7 +740,7 @@ impl Buffer {
         if target >= self.rope.len_lines() {
             return None;
         }
-        Some(format!("{}\n", self.line_text(target)))
+        Some(self.line_text(target))
     }
 
     /// All char ranges matching `query`, case- and accent-insensitive.
@@ -1295,12 +1297,13 @@ mod tests {
     #[test]
     fn copy_line_current_previous_and_next() {
         let mut buf = Buffer::new();
-        buf.insert("a\n你好\nz");
+        buf.insert("a\r\n你好\nz");
         buf.goto_line(1);
 
-        assert_eq!(buf.copy_line(0), Some("你好\n".to_string()));
-        assert_eq!(buf.copy_line(-1), Some("a\n".to_string()));
-        assert_eq!(buf.copy_line(1), Some("z\n".to_string()));
+        // Without the line break, \n or \r\n.
+        assert_eq!(buf.copy_line(0), Some("你好".to_string()));
+        assert_eq!(buf.copy_line(-1), Some("a".to_string()));
+        assert_eq!(buf.copy_line(1), Some("z".to_string()));
         assert_eq!(buf.copy_line(-2), None);
         assert_eq!(buf.copy_line(2), None);
 

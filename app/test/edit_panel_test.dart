@@ -151,7 +151,7 @@ void main() {
 
     await tap(tester, 'panel-section-1');
     await tap(tester, 'panel:panel-copy-line');
-    expect(clipboard, 'uno dos\n', reason: 'as Alt+L, with its break');
+    expect(clipboard, 'uno dos', reason: 'as Alt+L, without its break');
   });
 
   testWidgets('the panel is dragged by its handle', (tester) async {
