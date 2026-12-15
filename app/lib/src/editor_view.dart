@@ -1336,6 +1336,31 @@ class EditorViewState extends State<EditorView>
     widget.preferences?.setFlag(_tapKeyboardSetting, _tapKeyboard);
   }
 
+  /// View ▸ Keyboard suggestions (phones): the keyboard's suggestions,
+  /// corrections, spelling and grammar checks and voice typing; saved.
+  /// Off, it is asked not to change what is typed (for code, say).
+  late bool _suggestions =
+      widget.preferences?.flag(_suggestionsSetting, orElse: true) ?? true;
+  static const _suggestionsSetting = 'keyboard_suggestions';
+
+  @visibleForTesting
+  bool get keyboardSuggestions => _suggestions;
+
+  void _toggleSuggestions() {
+    if (_preedit.isNotEmpty) _commitIme();
+    setState(() => _suggestions = !_suggestions);
+    widget.preferences?.setFlag(_suggestionsSetting, _suggestions);
+    // The keyboard reads these when it connects: connect again, keeping
+    // it up if it is.
+    final input = _input;
+    if (input == null) return;
+    final up = _keyboardUp;
+    input.close();
+    _input = null;
+    _composingInDoc = false;
+    if (_focus.hasFocus) _openInput(show: up);
+  }
+
   /// Whether a tap (or the focus coming back) brings up the keyboard:
   /// always on a desktop; on a phone if the setting says so, and never in
   /// a locked tab, where typing is blocked anyway.
@@ -3373,14 +3398,17 @@ class EditorViewState extends State<EditorView>
   /// on-screen keyboard.
   void _openInput({bool show = true}) {
     if (_input?.attached ?? false) return;
+    // A phone's keyboard may suggest, correct and take voice; a desktop
+    // input method is left as it was.
+    final suggest = touchPlatform && _suggestions;
     _input = TextInput.attach(
       this,
-      const TextInputConfiguration(
+      TextInputConfiguration(
         inputType: TextInputType.multiline,
         inputAction: TextInputAction.newline,
         enableDeltaModel: true,
-        autocorrect: false,
-        enableSuggestions: false,
+        autocorrect: suggest,
+        enableSuggestions: suggest,
       ),
     );
     _imeSent = null;
@@ -4302,12 +4330,18 @@ class EditorViewState extends State<EditorView>
           ]),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         item('menu-key-bar', _toggleKeyBar, checked: _keyBarShown),
-        if (touchPlatform)
+        if (touchPlatform) ...[
           item(
             'menu-keyboard-on-tap',
             _toggleTapKeyboard,
             checked: _tapKeyboard,
           ),
+          item(
+            'menu-keyboard-suggestions',
+            _toggleSuggestions,
+            checked: _suggestions,
+          ),
+        ],
         // Phones make room for their own keyboard.
         if (!touchPlatform)
           MenuGroup('menu-keyboard-space', tr('menu-keyboard-space'), [

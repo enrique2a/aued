@@ -108,6 +108,12 @@ Work in progress. What works:
   being composed, as pinyin, is shown underlined at the cursor and
   reaches the document when chosen; a word already there that the
   keyboard marks for suggestions stays in the document.
+- Keyboard suggestions in the View menu (phones): on at first, the
+  keyboard shows suggestions, corrects words, checks spelling and
+  grammar, and takes voice typing (Gboard refuses voice where it is told
+  not to suggest). Off (saved as `keyboard_suggestions`), it is asked to
+  leave what is typed alone, as for code. Desktops' input methods are
+  left as they were.
 - Ctrl+S saves (asking where for an untitled document) and Ctrl+Shift+S
   is Save as. Open and Save as use the console's file browser (shared
   through the library): type a name, ↑/↓ and Enter to go into folders,
@@ -216,7 +222,7 @@ Work in progress. What works:
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,
-  Unsplit, Other view, Edit panel, Key bar, Keyboard on tap (phones),
+  Unsplit, Other view, Edit panel, Key bar, Keyboard on tap and Keyboard suggestions (phones),
   Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to
