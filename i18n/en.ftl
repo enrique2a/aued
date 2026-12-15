@@ -26,6 +26,8 @@ help-text =
     Alt+W           Copy current/next word
     Alt+L           Copy current line
     Alt+Up / Down   Copy previous / next line
+    Ctrl+D          Duplicate the line (or the selected lines)
+    Ctrl+E          Delete the line (or the selected lines)
     Ctrl+F          Find (highlights matches, ignores case/accents)
     Ctrl+R          Find and replace (Tab switches field, Enter replaces
                     and advances, Ctrl+A replaces all as one undo step)

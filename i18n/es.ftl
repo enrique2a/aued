@@ -27,6 +27,8 @@ help-text =
     Alt+W           Copiar la palabra actual o la siguiente
     Alt+L           Copiar la línea actual
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
+    Ctrl+D          Duplicar la línea (o las seleccionadas)
+    Ctrl+E          Eliminar la línea (o las seleccionadas)
     Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
     Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza
                     y avanza, Ctrl+A reemplaza todo en un solo paso de deshacer)

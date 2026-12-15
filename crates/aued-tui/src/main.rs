@@ -1026,6 +1026,30 @@ fn switch_language(settings_path: Option<&Path>) -> Option<String> {
     Some(tf("language-save-failed", &[("error", &error)]))
 }
 
+/// A whole-line edit from the keyboard.
+#[derive(Clone, Copy)]
+enum LineEdit {
+    /// Ctrl+D: the cursor's line, or the selected lines, copied below.
+    Duplicate,
+    /// Ctrl+E: the cursor's line, or the selected lines, taken out.
+    Delete,
+}
+
+/// Ctrl+D or Ctrl+E on `buffer`: the status line after it (the
+/// read-only hint, instead of the edit, while locked).
+fn line_edit(buffer: &mut Buffer, read_only: bool, edit: LineEdit) -> String {
+    if read_only {
+        return t("read-only-hint");
+    }
+    match edit {
+        LineEdit::Duplicate => buffer.duplicate_lines(),
+        LineEdit::Delete => {
+            buffer.delete_lines();
+        }
+    }
+    String::new()
+}
+
 fn run(
     terminal: &mut DefaultTerminal,
     buffer: &mut Buffer,
@@ -1766,6 +1790,8 @@ fn run(
                     status.clear();
                 }
                 'k' | 'K' => buffer.toggle_mark(),
+                'd' | 'D' => status = line_edit(buffer, read_only, LineEdit::Duplicate),
+                'e' | 'E' => status = line_edit(buffer, read_only, LineEdit::Delete),
                 'b' | 'B' => {
                     buffer.toggle_block();
                     status.clear();
@@ -2444,6 +2470,30 @@ mod tests {
         assert!(!starts_description_at("Esc to close this help", 16));
         assert!(!starts_description_at("                indented", 16));
         assert!(!starts_description_at("short", 16));
+    }
+
+    #[test]
+    fn ctrl_d_duplicates_and_ctrl_e_deletes_the_line() {
+        let mut buffer = Buffer::new();
+        buffer.insert("uno\ndos");
+        buffer.set_cursor(1);
+        assert_eq!(line_edit(&mut buffer, false, LineEdit::Duplicate), "");
+        assert_eq!(buffer.text(), "uno\nuno\ndos");
+        assert_eq!(buffer.cursor_line_col(), (1, 1), "on the copy");
+        assert_eq!(line_edit(&mut buffer, false, LineEdit::Delete), "");
+        assert_eq!(buffer.text(), "uno\ndos");
+        assert!(buffer.undo());
+        assert_eq!(buffer.text(), "uno\nuno\ndos", "one undo step each");
+    }
+
+    #[test]
+    fn line_edits_are_blocked_while_read_only() {
+        let mut buffer = Buffer::new();
+        buffer.insert("uno");
+        for edit in [LineEdit::Duplicate, LineEdit::Delete] {
+            assert_eq!(line_edit(&mut buffer, true, edit), t("read-only-hint"));
+        }
+        assert_eq!(buffer.text(), "uno");
     }
 
     #[test]

@@ -106,6 +106,15 @@ corner can go past the end of a short line. While it is active:
   at the cursor as usual;
 - each change undoes as one step; Enter, a click or Ctrl+Z ends it.
 
+## Duplicate and delete lines
+
+Ctrl+D duplicates the cursor's line right below it, the cursor moving to
+the copy at the same column; Ctrl+E deletes the line with its line break,
+the cursor keeping its column on the line that moves up. With a selection
+or a column selection they act on every line it covers (and a duplicated
+selection moves to the copy). Each is one undo step, keeps the file's own
+line breaks, and is blocked in read-only mode (Ctrl+L).
+
 ## Keys in Termux
 
 Over SSH from a phone, Termux shows a bar of extra keys above the
