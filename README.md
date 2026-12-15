@@ -104,6 +104,26 @@ corner can go past the end of a short line. While it is active:
   at the cursor as usual;
 - each change undoes as one step; Enter, a click or Ctrl+Z ends it.
 
+## Keys in Termux
+
+Over SSH from a phone, Termux shows a bar of extra keys above the
+keyboard. These two rows suit aued: arrows, Home/End and PgUp/PgDn to
+move, F8 (mark), F10 (help) and one-tap Save, Undo and column selection.
+Put them in `~/.termux/termux.properties` (a `\` at a line's end goes on
+on the next line), then run `termux-reload-settings`:
+
+```properties
+extra-keys = [ \
+  ['ESC', 'CTRL', 'ALT', 'HOME', 'UP', 'END', 'PGUP', \
+   {macro: 'CTRL s', display: 'Save'}], \
+  ['F8', 'F10', {macro: 'CTRL b', display: 'Col'}, \
+   'LEFT', 'DOWN', 'RIGHT', 'PGDN', {macro: 'CTRL z', display: 'Undo'}] \
+]
+```
+
+CTRL and ALT apply to the next key, typed or tapped, as in aued's own key
+bar in the app: CTRL then `g` goes to a line, CTRL then `q` quits.
+
 ## Clipboard
 
 Copying sends the text to the terminal through OSC 52, which works over SSH
