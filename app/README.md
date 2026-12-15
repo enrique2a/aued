@@ -65,7 +65,7 @@ Work in progress. What works:
   place, a panel of large buttons in three sections. Move: arrows, words,
   pages, line start, middle and end, document start and end, go to line.
   Select: mark start, column select, select word, line or all, copy word, line, the line
-  above or below, line number. Edit: undo, redo, cut, copy, paste, delete
+  above or below, line number, line #…. Edit: undo, redo, cut, copy, paste, delete
   ahead, find, replace, read-only. Arrows and delete repeat while held;
   the panel never takes the focus, so the keyboard stays up. Drag it by
   its handle, and the button too, anywhere over the text; it starts near
@@ -203,9 +203,13 @@ Work in progress. What works:
   F8 mark isn't a selection in this sense: it stays while editing.
 - Ctrl+X cuts the selection (or from the mark) and Ctrl+A selects all.
   A right-click, or a long press on a touch screen (which selects the
-  word under the finger first), shows Undo, Redo, Cut, Copy, Copy line
+  word under the finger first), shows Go to line (Ctrl+G), Undo, Redo,
+  Cut, Copy, Copy line
   number (the cursor's, as `1234`, or a selection's lines, as
   `1234-1240`), Copy word (the word clicked or pressed), Copy line,
+  Copy line #… (asks for a number, the cursor's line to start with, and
+  copies that line without its break; the cursor and view stay put, as
+  handy over RDP from a phone; also in the Edit menu and the panel),
   Paste,
   Select all, Select word and Select line (with its line break, so Cut
   takes the whole line out), greyed where they can't act, as in a

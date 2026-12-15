@@ -269,6 +269,8 @@ void main() {
     expect(enabled(tester, 'context-cut'), isFalse, reason: 'no selection');
     expect(enabled(tester, 'context-copy'), isFalse);
     expect(enabled(tester, 'context-paste'), isTrue);
+    await tester.ensureVisible(find.byKey(const Key('context-select-all')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('context-select-all')));
     await tester.pumpAndSettle();
     expect(ws.selectedText, 'uno dos');

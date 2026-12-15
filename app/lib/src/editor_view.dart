@@ -1605,6 +1605,11 @@ class EditorViewState extends State<EditorView>
             () => _copyLine(1),
           ),
           PanelAction('context-copy-line-number', Icons.tag, _copyLineNumber),
+          PanelAction(
+            'context-copy-line-at',
+            Icons.format_list_numbered,
+            hasText ? _copyLineAt : null,
+          ),
         ],
       ),
       (
@@ -2188,6 +2193,30 @@ class EditorViewState extends State<EditorView>
     return lo;
   }
 
+  /// Copy line #…: asks for a line number (the cursor's to start with)
+  /// and copies that line's text, without its line break, as Copy line
+  /// does; the cursor and the view stay where they are.
+  Future<void> _copyLineAt() async {
+    final line = await showDialog<int>(
+      context: context,
+      builder: (context) => _NumberDialog(
+        id: 'copy-line',
+        title: widget.tr('copy-line-prompt'),
+        range: widget.tr('goto-range', {'last': '${_ws.lineCount}'}),
+        current: _ws.cursorLineCol.$1 + 1,
+        last: _ws.lineCount,
+      ),
+    );
+    if (!mounted) return;
+    if (line != null) {
+      Clipboard.setData(
+        ClipboardData(text: _ws.tabLineText(_ws.activeTab, line - 1)),
+      );
+      _say(widget.tr('copied-line-at', {'number': '$line'}));
+    }
+    _focusEditor();
+  }
+
   /// The context menu's Copy line number: the cursor's line, as "1234",
   /// or the lines a selection covers, as "1234-1240".
   void _copyLineNumber() {
@@ -2248,6 +2277,8 @@ class EditorViewState extends State<EditorView>
           ),
           const PopupMenuDivider(),
         ],
+        _menuItem('context-goto-line', tr('menu-goto'), 'Ctrl+G', _goToLine),
+        const PopupMenuDivider(),
         _menuItem(
           'context-undo',
           tr('context-undo'),
@@ -2295,6 +2326,13 @@ class EditorViewState extends State<EditorView>
           tr('panel-copy-line'),
           'Alt+L',
           () => _copyLine(0),
+          enabled: _ws.lengthChars > 0,
+        ),
+        _menuItem(
+          'context-copy-line-at',
+          tr('context-copy-line-at'),
+          '',
+          _copyLineAt,
           enabled: _ws.lengthChars > 0,
         ),
         _menuItem(
@@ -4235,6 +4273,7 @@ class EditorViewState extends State<EditorView>
           keys: ctrl(LogicalKeyboardKey.arrowDown, alt: true),
         ),
         item('context-copy-line-number', _copyLineNumber),
+        item('context-copy-line-at', hasText ? onText(_copyLineAt) : null),
         const MenuLine(),
         item(
           'menu-read-only',
