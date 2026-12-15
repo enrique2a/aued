@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 5;
+const int apiVersion = 6;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -341,6 +341,59 @@ class AuedLib {
         Bool Function(Pointer<_Workspace>, Size),
         bool Function(Pointer<_Workspace>, int)
       >('aued_tab_is_dirty');
+
+  // ------------------------------------------------------------ views
+
+  late final _viewCount = _size('aued_view_count');
+  late final _viewFocused = _size('aued_view_focused');
+  late final _viewTab = _lib
+      .lookupFunction<
+        Int64 Function(Pointer<_Workspace>, Size),
+        int Function(Pointer<_Workspace>, int)
+      >('aued_view_tab');
+  late final _viewSplit = _bool('aued_view_split');
+  late final _viewUnsplit = _void('aued_view_unsplit');
+  late final _viewFocus = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_view_focus');
+  late final _viewShowInOther = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_view_show_in_other');
+  late final _viewCaret = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Pointer<Size>, Pointer<Int64>),
+        bool Function(Pointer<_Workspace>, int, Pointer<Size>, Pointer<Int64>)
+      >('aued_view_caret');
+  late final _viewBlockRange = _lib
+      .lookupFunction<
+        Bool Function(
+          Pointer<_Workspace>,
+          Size,
+          Size,
+          Pointer<Size>,
+          Pointer<Size>,
+        ),
+        bool Function(
+          Pointer<_Workspace>,
+          int,
+          int,
+          Pointer<Size>,
+          Pointer<Size>,
+        )
+      >('aued_view_block_range');
+  late final _tabLenChars = _sizeAt('aued_tab_len_chars');
+  late final _tabLineCount = _sizeAt('aued_tab_line_count');
+  late final _tabLineText = _lib
+      .lookupFunction<
+        _Str Function(Pointer<_Workspace>, Size, Size),
+        _Str Function(Pointer<_Workspace>, int, int)
+      >('aued_tab_line_text');
+  late final _tabLineStart = _sizeAt2('aued_tab_line_start');
+  late final _tabLineOf = _sizeAt2('aued_tab_line_of');
 
   // ------------------------------------------------------------ files
 
@@ -679,6 +732,18 @@ class AuedLib {
         int Function(Pointer<_Workspace>)
       >(name);
 
+  int Function(Pointer<_Workspace>, int) _sizeAt(String name) =>
+      _lib.lookupFunction<
+        Size Function(Pointer<_Workspace>, Size),
+        int Function(Pointer<_Workspace>, int)
+      >(name);
+
+  int Function(Pointer<_Workspace>, int, int) _sizeAt2(String name) =>
+      _lib.lookupFunction<
+        Size Function(Pointer<_Workspace>, Size, Size),
+        int Function(Pointer<_Workspace>, int, int)
+      >(name);
+
   bool Function(Pointer<_Workspace>) _bool(String name) =>
       _lib.lookupFunction<
         Bool Function(Pointer<_Workspace>),
@@ -987,6 +1052,68 @@ class Workspace {
   }
 
   bool tabIsDirty(int index) => _l._tabIsDirty(_ws, index);
+
+  // ------------------------------------------------------------ views
+  //
+  // The window may show two views, each on a tab (the same or not), each
+  // with its own cursor and selection. The focused view's tab is the
+  // active tab, which everything else here works on; these draw the
+  // other one.
+
+  /// How many views the window is split into: 1 or 2.
+  int get viewCount => _l._viewCount(_ws);
+
+  /// The view being edited, whose tab is the active tab.
+  int get focusedView => _l._viewFocused(_ws);
+
+  /// The index of the tab `view` shows, or null if there is no such view.
+  int? viewTab(int view) {
+    final index = _l._viewTab(_ws, view);
+    return index < 0 ? null : index;
+  }
+
+  /// A second view on the active tab, from the same place, focused. False
+  /// if there are two already.
+  bool split() => _l._viewSplit(_ws);
+
+  /// Back to one view, the focused one.
+  void unsplit() => _l._viewUnsplit(_ws);
+
+  /// Edits in `view` from now on; false if there is no such view.
+  bool focusView(int view) => _l._viewFocus(_ws, view);
+
+  /// Shows the tab at `index` in the other view (splitting first if
+  /// needed) and focuses it.
+  bool showInOtherView(int index) => _l._viewShowInOther(_ws, index);
+
+  /// (cursor, mark or null) of `view` in its tab; null if no such view.
+  (int, int?)? viewCaret(int view) => _l._withOut(16, (out) {
+    final cursor = out.cast<Size>();
+    final mark = (out + 8).cast<Int64>();
+    if (!_l._viewCaret(_ws, view, cursor, mark)) return null;
+    return (cursor.value, mark.value < 0 ? null : mark.value);
+  });
+
+  /// `view`'s column selection's char range on `line` of its tab, or
+  /// null if it has none there.
+  (int, int)? viewBlockRange(int view, int line) => _l._withOut(16, (out) {
+    final start = out.cast<Size>();
+    final end = (out + 8).cast<Size>();
+    return _l._viewBlockRange(_ws, view, line, start, end)
+        ? (start.value, end.value)
+        : null;
+  });
+
+  /// The tab at `index` read without switching to it, as [lengthChars],
+  /// [lineCount], [lineText] and [lineStart] read the active one.
+  int tabLengthChars(int index) => _l._tabLenChars(_ws, index);
+  int tabLineCount(int index) => _l._tabLineCount(_ws, index);
+  String tabLineText(int index, int line) =>
+      _l._take(_l._tabLineText(_ws, index, line));
+  int tabLineStart(int index, int line) => _l._tabLineStart(_ws, index, line);
+
+  /// The line position `pos` is on in the tab at `index`.
+  int tabLineOf(int index, int pos) => _l._tabLineOf(_ws, index, pos);
 
   /// The name given to an untitled tab, or null.
   String? tabName(int index) {

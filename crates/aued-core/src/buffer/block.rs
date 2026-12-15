@@ -152,8 +152,18 @@ impl Buffer {
     /// The block's char range on `line`, as in [`Buffer::block_ranges`];
     /// `None` if there is no block or it doesn't cover that line.
     pub fn block_range(&self, line: usize) -> Option<(usize, usize)> {
-        let (top, bottom, left, right) = self.block_bounds()?;
-        (top..=bottom)
+        self.range_in_block(self.block?, line)
+    }
+
+    /// `block`'s char range on `line` of this text, as
+    /// [`Buffer::block_range`] gives it for the block being edited: for
+    /// drawing another view's block (see [`crate::Caret`]).
+    pub fn range_in_block(&self, block: Block, line: usize) -> Option<(usize, usize)> {
+        let top = block.anchor.0.min(block.head.0);
+        let bottom = block.anchor.0.max(block.head.0);
+        let left = block.anchor.1.min(block.head.1);
+        let right = block.anchor.1.max(block.head.1);
+        (top..=bottom.min(self.len_lines().saturating_sub(1)))
             .contains(&line)
             .then(|| (self.char_at_col(line, left), self.char_at_col(line, right)))
     }

@@ -117,6 +117,43 @@ void main() {
     expect(ws.tabCount, 3);
   });
 
+  test('two views: one tab twice, then two tabs', () {
+    ws.insert('uno\ndos\ntres');
+    ws.cursor = 4; // "dos"
+    expect(ws.viewCount, 1);
+    expect(ws.split(), isTrue);
+    expect(ws.split(), isFalse);
+    expect((ws.viewCount, ws.focusedView), (2, 1));
+    expect((ws.viewTab(0), ws.viewTab(1), ws.viewTab(2)), (0, 0, null));
+
+    ws.cursor = 0;
+    ws.insert('> ');
+    expect(ws.viewCaret(0), (6, null), reason: 'still on "dos"');
+    expect(ws.viewCaret(2), isNull);
+    expect(ws.focusView(0), isTrue);
+    expect(ws.cursor, 6);
+
+    final index = ws.newTab();
+    ws.insert('x\nyz');
+    expect(ws.showInOtherView(0), isTrue);
+    expect((ws.focusedView, ws.viewTab(0)), (1, index));
+    expect(ws.tabLineCount(index), 2);
+    expect(ws.tabLineText(index, 1), 'yz');
+    expect(ws.tabLineStart(index, 1), 2);
+    expect(ws.tabLengthChars(index), 4);
+    expect(ws.tabLineOf(index, 3), 1);
+
+    ws.focusView(0);
+    ws.startBlockAt(0, 0);
+    ws.setBlockHead(1, 1);
+    ws.focusView(1);
+    expect(ws.viewBlockRange(0, 1), (2, 3));
+    expect(ws.viewBlockRange(1, 0), isNull);
+
+    ws.unsplit();
+    expect((ws.viewCount, ws.focusedView), (1, 0));
+  });
+
   test('open or new, and tab ids', () {
     final path = '${dir.path}/nuevo 你好.txt';
     final first = ws.tabId(0);

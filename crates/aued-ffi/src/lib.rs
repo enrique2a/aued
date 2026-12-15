@@ -58,7 +58,7 @@ use aued_core::{Buffer, Workspace};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 5;
+pub const API_VERSION: u32 = 6;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -825,6 +825,156 @@ pub unsafe extern "C" fn aued_workspace_key_path(ws: *mut Workspace) -> AuedStr 
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_is_dirty(ws: *mut Workspace, index: usize) -> bool {
     with_ws(ws, false, |ws| ws.get(index).is_some_and(Buffer::is_dirty))
+}
+
+// ---------------------------------------------------------------- views
+//
+// The window may show two views, each on a tab, the same or not, each with
+// its own cursor and selection. The focused view's tab is the active tab,
+// so every aued_doc_* function works on it; the aued_view_* and the
+// aued_tab_* reading functions below draw the other one.
+
+/// How many views the window is split into: 1 or 2.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_count(ws: *mut Workspace) -> usize {
+    with_ws(ws, 1, |ws| ws.view_count())
+}
+
+/// The view being edited, whose tab is the active tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_focused(ws: *mut Workspace) -> usize {
+    with_ws(ws, 0, |ws| ws.focused_view())
+}
+
+/// The index of the tab `view` shows, or -1 if there is no such view.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_tab(ws: *mut Workspace, view: usize) -> i64 {
+    with_ws(ws, -1, |ws| ws.view_tab(view).map_or(-1, |i| i as i64))
+}
+
+/// Splits the window: a second view shows the active tab from the same
+/// place and is focused. False if there are two already.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_split(ws: *mut Workspace) -> bool {
+    with_ws(ws, false, |ws| ws.split())
+}
+
+/// Back to one view, the focused one.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_unsplit(ws: *mut Workspace) {
+    with_ws(ws, (), |ws| ws.unsplit())
+}
+
+/// Edits in `view` from now on: its tab becomes the active tab, with its
+/// cursor. False if there is no such view.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_focus(ws: *mut Workspace, view: usize) -> bool {
+    with_ws(ws, false, |ws| ws.focus_view(view))
+}
+
+/// Shows the tab at `index` in the other view, splitting first if the
+/// window isn't, and focuses it. False if there is no such tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_show_in_other(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.show_in_other_view(index))
+}
+
+/// Where `view` has its cursor and mark (-1 for none) in its tab. False,
+/// with nothing written, if there is no such view.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_caret(
+    ws: *mut Workspace,
+    view: usize,
+    out_cursor: *mut usize,
+    out_mark: *mut i64,
+) -> bool {
+    match with_ws(ws, None, |ws| ws.view_caret(view)) {
+        Some(caret) => {
+            write(out_cursor, caret.cursor);
+            write(out_mark, caret.mark.map_or(-1, |m| m as i64));
+            true
+        }
+        None => false,
+    }
+}
+
+/// `view`'s column selection's char range on `line` of its tab. False if
+/// it has none there.
+#[no_mangle]
+pub unsafe extern "C" fn aued_view_block_range(
+    ws: *mut Workspace,
+    view: usize,
+    line: usize,
+    out_start: *mut usize,
+    out_end: *mut usize,
+) -> bool {
+    let range = with_ws(ws, None, |ws| {
+        let block = ws.view_caret(view)?.block?;
+        ws.get(ws.view_tab(view)?)?.range_in_block(block, line)
+    });
+    match range {
+        Some((start, end)) => {
+            write(out_start, start);
+            write(out_end, end);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The number of chars in the tab at `index`; 0 if there is none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_len_chars(ws: *mut Workspace, index: usize) -> usize {
+    with_ws(ws, 0, |ws| ws.get(index).map_or(0, Buffer::len_chars))
+}
+
+/// The number of lines in the tab at `index`, as
+/// [`aued_doc_line_count`]; 1 if there is no such tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_line_count(ws: *mut Workspace, index: usize) -> usize {
+    with_ws(ws, 1, |ws| ws.get(index).map_or(1, Buffer::len_lines))
+}
+
+/// The text of `line` in the tab at `index`, without its line break;
+/// empty if out of range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_line_text(
+    ws: *mut Workspace,
+    index: usize,
+    line: usize,
+) -> AuedStr {
+    let text = with_ws(ws, None, |ws| {
+        let doc = ws.get(index)?;
+        (line < doc.len_lines()).then(|| doc.line_text(line))
+    });
+    out_str(text.unwrap_or_default())
+}
+
+/// The char index where `line` starts in the tab at `index`; its length
+/// if out of range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_line_start(
+    ws: *mut Workspace,
+    index: usize,
+    line: usize,
+) -> usize {
+    with_ws(ws, 0, |ws| {
+        ws.get(index).map_or(0, |doc| {
+            if line < doc.len_lines() {
+                doc.line_start_char(line)
+            } else {
+                doc.len_chars()
+            }
+        })
+    })
+}
+
+/// The line that char `pos` (clamped) is on in the tab at `index`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_line_of(ws: *mut Workspace, index: usize, pos: usize) -> usize {
+    with_ws(ws, 0, |ws| {
+        ws.get(index).map_or(0, |doc| doc.screen_line_col(pos).0)
+    })
 }
 
 // ---------------------------------------------------------------- files
@@ -1967,6 +2117,59 @@ mod tests {
             aued_workspace_free(ws);
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn two_views_of_one_tab_and_of_two() {
+        unsafe {
+            let ws = aued_workspace_new();
+            let text = "uno\ndos\ntres";
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            aued_doc_set_cursor(ws, 4); // "dos"
+            assert_eq!(aued_view_count(ws), 1);
+            assert!(aued_view_split(ws));
+            assert!(!aued_view_split(ws));
+            assert_eq!((aued_view_count(ws), aued_view_focused(ws)), (2, 1));
+            assert_eq!((aued_view_tab(ws, 0), aued_view_tab(ws, 1)), (0, 0));
+            assert_eq!(aued_view_tab(ws, 2), -1);
+
+            // Typing at the start keeps the other view on "dos".
+            aued_doc_set_cursor(ws, 0);
+            aued_doc_insert(ws, "> ".as_ptr(), 2);
+            let (mut cursor, mut mark) = (0usize, 0i64);
+            assert!(aued_view_caret(ws, 0, &mut cursor, &mut mark));
+            assert_eq!((cursor, mark), (6, -1));
+            assert!(!aued_view_caret(ws, 2, &mut cursor, &mut mark));
+            assert!(aued_view_focus(ws, 0));
+            assert_eq!(aued_doc_cursor(ws), 6);
+
+            // A second tab in the other view; read it from here.
+            let index = aued_tab_new(ws); // in view 0
+            aued_doc_insert(ws, "x\nyz".as_ptr(), 4);
+            assert!(aued_view_show_in_other(ws, 0));
+            assert_eq!(aued_view_focused(ws), 1);
+            assert_eq!(aued_view_tab(ws, 0), index as i64);
+            assert_eq!(aued_tab_line_count(ws, index), 2);
+            assert_eq!(take(aued_tab_line_text(ws, index, 1)), "yz");
+            assert_eq!(take(aued_tab_line_text(ws, index, 5)), "");
+            assert_eq!(aued_tab_line_start(ws, index, 1), 2);
+            assert_eq!(aued_tab_len_chars(ws, index), 4);
+            assert_eq!(aued_tab_line_of(ws, index, 3), 1);
+
+            // The other view's column selection, for drawing it.
+            aued_view_focus(ws, 0);
+            aued_doc_block_start_at(ws, 0, 0);
+            aued_doc_block_set_head(ws, 1, 1);
+            aued_view_focus(ws, 1);
+            let (mut start, mut end) = (0usize, 0usize);
+            assert!(aued_view_block_range(ws, 0, 1, &mut start, &mut end));
+            assert_eq!((start, end), (2, 3));
+            assert!(!aued_view_block_range(ws, 1, 0, &mut start, &mut end));
+
+            aued_view_unsplit(ws);
+            assert_eq!((aued_view_count(ws), aued_view_focused(ws)), (1, 0));
+            aued_workspace_free(ws);
+        }
     }
 
     #[test]
