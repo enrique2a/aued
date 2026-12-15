@@ -102,6 +102,15 @@ impl Buffer {
         self.follow_head();
     }
 
+    /// Moves the moving corner to the cursor, after a move such as Home,
+    /// End or a page down while a block is active. No block: nothing.
+    pub fn block_follow_cursor(&mut self) {
+        let here = self.cursor_line_screen_col();
+        if let Some(b) = self.block.as_mut() {
+            b.head = here;
+        }
+    }
+
     /// Grows or shrinks the block by one line, or by one character
     /// sideways (one column in the space past a line's end), starting it
     /// at the cursor first if there is none.
@@ -594,6 +603,19 @@ mod tests {
         buf.move_block_head(BlockMove::Up);
         buf.move_block_head(BlockMove::Left);
         assert_eq!(buf.block().unwrap().head, (0, 2), "back over 好");
+    }
+
+    #[test]
+    fn the_corner_follows_the_cursor_when_asked() {
+        let mut buf = buffer("abc\nabcdef");
+        buf.goto_line(0);
+        buf.block_follow_cursor();
+        assert_eq!(buf.block(), None, "no block, nothing to follow");
+        buf.toggle_block();
+        buf.goto_line(1);
+        buf.move_line_end();
+        buf.block_follow_cursor();
+        assert_eq!(buf.block_text().as_deref(), Some("abc\nabcdef"));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 mod background;
 mod browser;
 mod clipboard;
+mod columns;
 mod password;
 mod tr;
 
@@ -299,6 +300,7 @@ fn handle_text_mouse(
             }
             *last_click = Some((now, m.column, m.row));
             buffer.clear_mark();
+            buffer.clear_block();
             buffer.set_cursor(pos);
             *drag_anchor = Some(pos);
         }
@@ -1137,6 +1139,7 @@ fn run(
                 view = build_view(buffer, text_area, top);
 
                 let selection = buffer.selection_range();
+                let block = buffer.block_ranges();
                 let highlight = |abs: usize| -> Option<Style> {
                     if let Some(s) = &search {
                         if !s.matches.is_empty() {
@@ -1151,6 +1154,16 @@ fn run(
                             }
                         }
                         None
+                    } else if !block.is_empty() {
+                        // Its piece of each line; with no width, the cell
+                        // where typing goes.
+                        let i = block.partition_point(|&(_, end)| end < abs);
+                        block
+                            .get(i)
+                            .is_some_and(|&(start, end)| {
+                                (abs >= start && abs < end) || (start == end && abs == start)
+                            })
+                            .then(|| Style::new().add_modifier(Modifier::REVERSED))
                     } else {
                         let (sel_start, sel_end) = selection?;
                         (abs >= sel_start && abs < sel_end)
@@ -1247,6 +1260,8 @@ fn run(
                     } else {
                         format!("{status}{readonly_tag}")
                     }
+                } else if buffer.block().is_some() {
+                    format!("{}{readonly_tag}  {help_hint}", t("status-block"))
                 } else if buffer.mark().is_some() {
                     format!("{}{readonly_tag}  {help_hint}", t("status-mark"))
                 } else {
@@ -1358,6 +1373,9 @@ fn run(
             Event::Paste(text) => {
                 if read_only {
                     status = t("read-only-hint");
+                } else if buffer.block().is_some() {
+                    columns::paste(buffer, &text);
+                    status.clear();
                 } else {
                     buffer.insert(&text);
                     status.clear();
@@ -1636,6 +1654,27 @@ fn run(
             continue;
         }
 
+        // A column selection first: Alt+Shift+arrows, and the keys that
+        // act on every line while one is active.
+        match columns::handle_key(buffer, &key, &clipboard, read_only) {
+            columns::Outcome::Done => {
+                status.clear();
+                continue;
+            }
+            columns::Outcome::Copy(text) => {
+                status = clipboard::copy(&text, &t("copied"));
+                clipboard = text;
+                continue;
+            }
+            columns::Outcome::NotMine => {}
+        }
+        // Other moves take the block's corner along with the cursor.
+        let block_follows = buffer.block().is_some()
+            && matches!(
+                key.code,
+                KeyCode::Home | KeyCode::End | KeyCode::PageUp | KeyCode::PageDown
+            );
+
         match key.code {
             KeyCode::F(10) => {
                 help_visible = true;
@@ -1727,6 +1766,10 @@ fn run(
                     status.clear();
                 }
                 'k' | 'K' => buffer.toggle_mark(),
+                'b' | 'B' => {
+                    buffer.toggle_block();
+                    status.clear();
+                }
                 'f' | 'F' => {
                     search = Some(SearchState::new(false));
                     status.clear();
@@ -1840,6 +1883,9 @@ fn run(
             }
             KeyCode::End => buffer.move_line_end(),
             _ => {}
+        }
+        if block_follows {
+            buffer.block_follow_cursor();
         }
     }
 }

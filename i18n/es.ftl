@@ -18,6 +18,10 @@ help-text =
     Ctrl+← / →      Palabra anterior / siguiente (también Alt+B / Alt+F)
     Alt+M           Mitad de la línea
     F8 / Ctrl+K     Marcar inicio / quitar la marca
+    Ctrl+B          Selección por columnas (también Alt+Mayús+flechas):
+                    las flechas la amplían; escribir, Ctrl+V, Retroceso
+                    y Supr actúan en cada línea; Ctrl+C copia, Esc la
+                    termina
     Ctrl+C          Copiar desde la marca hasta el cursor, quita la marca
     Ctrl+V          Pegar
     Alt+W           Copiar la palabra actual o la siguiente
@@ -48,6 +52,7 @@ status-read-only-tag = [SOLO LECTURA]
 status-encrypted-tag = [CIFRADO]
 status-help-hint = F10/Ctrl+H ayuda
 status-mark = -- MARCA --  Ctrl+C copiar  F8/Ctrl+K quitar
+status-block = -- COLUMNAS --  escribe en cada línea  Ctrl+C copiar  Esc quitar
 
 ## Preguntas. En español, s o y responden «sí».
 

@@ -18,6 +18,9 @@ help-text =
     Ctrl+← / →      上一个 / 下一个词（也可用 Alt+B / Alt+F）
     Alt+M           行的中间
     F8 / Ctrl+K     标记起点 / 取消标记
+    Ctrl+B          列选择（也可用 Alt+Shift+方向键）：方向键扩大选区；
+                    输入、Ctrl+V、退格和 Delete 作用于每一行；Ctrl+C 复制，
+                    Esc 结束
     Ctrl+C          复制从标记到光标的内容，并取消标记
     Ctrl+V          粘贴
     Alt+W           复制当前或下一个词
@@ -47,6 +50,7 @@ status-read-only-tag = [只读]
 status-encrypted-tag = [已加密]
 status-help-hint = F10/Ctrl+H 帮助
 status-mark = -- 标记 --  Ctrl+C 复制  F8/Ctrl+K 取消
+status-block = -- 列选择 --  在每一行输入  Ctrl+C 复制  Esc 取消
 
 ## 询问。按 y 表示“是”。
 

@@ -87,6 +87,23 @@ for the terminal's own selection, or start aued with `--no-mouse`.
 aued asks the terminal only for clicks, drags and the wheel, not for every
 movement of the pointer, and drops any input left unread when it quits.
 
+## Column selection
+
+Ctrl+B starts a column selection at the cursor (Ctrl+B again or Esc ends
+it), and the arrows then draw a rectangle across lines; Alt+Shift+arrows
+start or grow one anywhere, where the terminal passes them through.
+Columns are counted as on screen, so a Chinese character takes two, and a
+corner can go past the end of a short line. While it is active:
+
+- typing, Backspace and Delete act on every line at once (a block with no
+  width is a cursor on all of them, handy to add `- ` or `#` to many
+  lines); lines too short to reach the column are padded with spaces;
+- Ctrl+C copies its piece of each line, one per line;
+- Ctrl+V (or a terminal paste) puts the text on every line, or one line
+  on each when it has as many lines as the block; other text is pasted
+  at the cursor as usual;
+- each change undoes as one step; Enter, a click or Ctrl+Z ends it.
+
 ## Clipboard
 
 Copying sends the text to the terminal through OSC 52, which works over SSH

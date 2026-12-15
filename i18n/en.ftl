@@ -18,6 +18,9 @@ help-text =
     Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
     Alt+M           Middle of line
     F8 / Ctrl+K     Mark start / cancel mark
+    Ctrl+B          Column selection (also Alt+Shift+arrows): arrows
+                    grow it; typing, Ctrl+V, Backspace and Delete act
+                    on every line; Ctrl+C copies, Esc ends it
     Ctrl+C          Copy from mark to cursor, clears the mark
     Ctrl+V          Paste
     Alt+W           Copy current/next word
@@ -47,6 +50,7 @@ status-read-only-tag = [READ-ONLY]
 status-encrypted-tag = [ENCRYPTED]
 status-help-hint = F10/Ctrl+H help
 status-mark = -- MARK --  Ctrl+C copy  F8/Ctrl+K cancel
+status-block = -- COLUMNS --  type on every line  Ctrl+C copy  Esc cancel
 
 ## Questions. The answer key for "yes" is y (and also s in Spanish).
 
