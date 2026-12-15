@@ -207,7 +207,7 @@ help-text-app =
     F10 / Ctrl+H    This help
     Ctrl+Q          Quit (asks if there are unsaved changes)
     F11             Full screen on or off; the Window menu also maximizes, enlarges, shrinks or fits the window to the screen
-    View menu       Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
+    View menu       Line numbers: show or hide them; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
 context-undo = Undo
 context-redo = Redo
@@ -263,6 +263,7 @@ menu-zoom-reset = Reset zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
 menu-word-wrap = Word wrap
 menu-line-highlight = Highlight current line
+menu-line-numbers = Line numbers
 menu-split-right = Split right
 menu-split-down = Split down
 menu-unsplit = Unsplit

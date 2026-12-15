@@ -119,6 +119,10 @@ Work in progress. What works:
   line number, fainter while typing elsewhere (as in the find bar); the
   selection and search highlights are drawn over it. View ▸ Highlight
   current line turns it off (saved as `line_highlight`).
+- Line numbers down the left; on a phone the column is narrower, its
+  numbers a little smaller than the text. View ▸ Line numbers hides them
+  (in both views of a split), the text then starting at the edge (saved
+  as `line_numbers`).
 - Word wrap: on at first, lines wrap at the window's width. Alt+Z or
   View ▸ Word wrap turns it off: each line is then one row, and the view
   scrolls sideways to follow the cursor, with Shift+wheel, a trackpad or
@@ -188,7 +192,7 @@ Work in progress. What works:
   button at the right of the tabs. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands and Read-only; Search
-  has Find, Replace and Go to line; View has Split right, Split down,
+  has Find, Replace and Go to line; View has Line numbers, Split right, Split down,
   Unsplit, Other view, Edit panel, Key bar, Keyboard space and Full
   screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the

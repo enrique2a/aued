@@ -480,9 +480,51 @@ class EditorViewState extends State<EditorView>
       text: TextSpan(text: '0' * digits, style: _zoomed),
       textDirection: TextDirection.ltr,
     )..layout();
-    _gutterWidth = 8 + p.width + 12;
     _cellWidth = p.width / digits;
     p.dispose();
+    _gutterWidth = _gutterFor(_ws.lineCount);
+  }
+
+  // ------------------------------------------------------------ line numbers
+
+  /// Whether lines are numbered (View ▸ Line numbers), saved.
+  late bool _lineNumbers =
+      widget.preferences?.flag(_lineNumbersSetting, orElse: true) ?? true;
+  static const _lineNumbersSetting = 'line_numbers';
+
+  @visibleForTesting
+  bool get lineNumbers => _lineNumbers;
+
+  void _toggleLineNumbers() {
+    setState(() => _lineNumbers = !_lineNumbers);
+    widget.preferences?.setFlag(_lineNumbersSetting, _lineNumbers);
+  }
+
+  /// Without numbers, room for the cursor at a line's start.
+  static const _bareGutter = 4.0;
+
+  /// The space left of the numbers and between them and the text: less on
+  /// a phone, where the width is precious.
+  static double get _numberLeft => touchPlatform ? 4 : 8;
+  static double get _numberGap => touchPlatform ? 6 : 12;
+
+  /// The numbers' style: smaller than the text on a phone.
+  TextStyle get _numberStyle => touchPlatform
+      ? _style.copyWith(fontSize: _style.fontSize! * 0.85)
+      : _style;
+
+  /// The width of the line numbers' column for a document of `lines`
+  /// lines (where the text starts).
+  double _gutterFor(int lines) {
+    if (!_lineNumbers) return _bareGutter;
+    final digits = '$lines'.length;
+    final p = TextPainter(
+      text: TextSpan(text: '0' * digits, style: _numberStyle),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    final width = _numberLeft + p.width + _numberGap;
+    p.dispose();
+    return width;
   }
 
   // ------------------------------------------------------------ scrolling
@@ -1154,6 +1196,10 @@ class EditorViewState extends State<EditorView>
       style: _style,
       colors: _colors,
       wrap: _wrap,
+      gutter: _gutterFor,
+      numberStyle: _numberStyle,
+      numbers: _lineNumbers,
+      numberGap: _numberGap,
       onActivate: (at) => _focusView(view, at: at),
     );
     final axis = _axis;
@@ -3868,6 +3914,7 @@ class EditorViewState extends State<EditorView>
           _toggleLineHighlight,
           checked: _lineHighlight,
         ),
+        item('menu-line-numbers', _toggleLineNumbers, checked: _lineNumbers),
         const MenuLine(),
         if (!touchPlatform)
           item(
@@ -4123,7 +4170,9 @@ class EditorViewState extends State<EditorView>
                   : const {},
               caret: _focus.hasFocus ? _caretRect : null,
               colors: _colors,
-              textStyle: _style,
+              textStyle: _numberStyle,
+              numbers: _lineNumbers,
+              numberGap: _numberGap,
               matches: _pendingSearch == null
                   ? _search?.matches ?? const []
                   : const [],
@@ -4193,6 +4242,8 @@ class _EditorPainter extends CustomPainter {
     required this.caret,
     required this.colors,
     required this.textStyle,
+    this.numbers = true,
+    this.numberGap = 12,
     this.scrollX = 0,
     this.currentLine = -1,
     this.highlight,
@@ -4211,7 +4262,12 @@ class _EditorPainter extends CustomPainter {
   final int current;
 
   final _Colors colors;
+
+  /// The line numbers' style, whether they are drawn, and the space
+  /// between them and the text.
   final TextStyle textStyle;
+  final bool numbers;
+  final double numberGap;
   final List<_Visible> lines;
   final double gutterWidth;
 
@@ -4310,6 +4366,7 @@ class _EditorPainter extends CustomPainter {
       }
       v.painter.paint(canvas, origin);
       canvas.restore();
+      if (!numbers) continue;
       final number = TextPainter(
         text: TextSpan(
           text: '${v.line + 1}',
@@ -4322,7 +4379,12 @@ class _EditorPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      number.paint(canvas, Offset(gutterWidth - 12 - number.width, v.y));
+      // On the line's first row, centered if smaller than the text.
+      final rise = (v.painter.preferredLineHeight - number.height) / 2;
+      number.paint(
+        canvas,
+        Offset(gutterWidth - numberGap - number.width, v.y + math.max(rise, 0)),
+      );
       number.dispose();
     }
     final c = caret;

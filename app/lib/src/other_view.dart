@@ -30,6 +30,10 @@ class _OtherView extends StatefulWidget {
     required this.style,
     required this.colors,
     required this.wrap,
+    required this.gutter,
+    required this.numberStyle,
+    required this.numbers,
+    required this.numberGap,
     required this.onActivate,
   });
 
@@ -41,6 +45,14 @@ class _OtherView extends StatefulWidget {
   final TextStyle style;
   final _Colors colors;
   final bool wrap;
+
+  /// The line numbers' column, as the editor has it: its width for a
+  /// number of lines, the numbers' style, whether they are drawn, and
+  /// the space after them.
+  final double Function(int lines) gutter;
+  final TextStyle numberStyle;
+  final bool numbers;
+  final double numberGap;
 
   /// Edits in this view, with the cursor at this document position.
   final ValueChanged<int> onActivate;
@@ -185,13 +197,7 @@ class _OtherViewState extends State<_OtherView> {
       final ws = widget.ws;
       final tab = _tab;
       final count = _count;
-      final digits = '$count'.length;
-      final probe = TextPainter(
-        text: TextSpan(text: '0' * digits, style: widget.style),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      _gutter = 8 + probe.width + 12;
-      probe.dispose();
+      _gutter = widget.gutter(count);
       final touch = touchPlatform;
       final barWidth = touch ? 0.0 : DocumentScrollBar.width;
       _width = math.max(constraints.maxWidth - _gutter - 8 - barWidth, 1.0);
@@ -263,7 +269,9 @@ class _OtherViewState extends State<_OtherView> {
                   },
                   caret: caret,
                   colors: dimmed,
-                  textStyle: widget.style,
+                  textStyle: widget.numberStyle,
+                  numbers: widget.numbers,
+                  numberGap: widget.numberGap,
                   currentLine: cursorLine,
                 ),
               ),
