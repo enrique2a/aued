@@ -8,6 +8,7 @@ use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 use crate::crypt::{self, Encryption, Keys, Password};
 
 mod block;
+mod lines;
 pub use block::{Block, BlockMove};
 
 /// A recorded change, kept so it can be inverted for undo/redo.

@@ -16,7 +16,8 @@ graphical mode (including on Windows through RDP from a phone).
 ## Workspace layout
 
 - `crates/aued-core` — text buffer, cursor, selection (also by columns),
-  undo/redo, search, file I/O, and tabs shown in one or two views. All
+  undo/redo, search, line edits (duplicate and delete lines), file I/O,
+  and tabs shown in one or two views. All
   editing logic lives here.
 - `crates/aued-tui` — console front end (ratatui + crossterm), binary `aued`.
 - `crates/aued-ffi` — C-style API over aued-core for the Flutter app (shared
