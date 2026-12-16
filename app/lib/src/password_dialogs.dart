@@ -1,6 +1,8 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ask.dart' show askYesNo;
+import 'aued_ffi.dart' show PasswordRating, PasswordStrength, PasswordWeakness;
 import 'editor_app.dart' show Translate;
 
 /// How a file named `.age` is encrypted.
@@ -54,15 +56,35 @@ Future<EncryptWith?> askEncryption(
   },
 );
 
-/// Asks for a new password for `file`, typed twice. Null if cancelled.
+/// Asks for a new password for `file`, typed twice, showing how strong
+/// it is by `rate`; a weak one asks before it is used. Null if
+/// cancelled.
 Future<String?> askNewPassword(
   BuildContext context,
   Translate tr,
-  String file,
-) => showDialog<String>(
+  String file, {
+  required PasswordRating Function(String) rate,
+}) => showDialog<String>(
   context: context,
-  builder: (context) => _PasswordDialog(tr: tr, file: file, isNew: true),
+  builder: (context) =>
+      _PasswordDialog(tr: tr, file: file, isNew: true, rate: rate),
 );
+
+/// The label for a password's strength: the level, and why when weak.
+String strengthLabel(Translate tr, PasswordRating rating) => switch (rating) {
+  (strength: PasswordStrength.strong, weakness: _) => tr('password-strong'),
+  (strength: PasswordStrength.fair, weakness: _) => tr('password-fair'),
+  (strength: _, weakness: PasswordWeakness.common) => tr(
+    'password-weak-common',
+  ),
+  (strength: _, weakness: PasswordWeakness.predictable) => tr(
+    'password-weak-predictable',
+  ),
+  (strength: _, weakness: PasswordWeakness.simple) => tr(
+    'password-weak-simple',
+  ),
+  _ => tr('password-weak-short'),
+};
 
 /// Asks for the password that opens `file`; `wrong` says the last one
 /// didn't. Null if cancelled.
@@ -83,6 +105,7 @@ class _PasswordDialog extends StatefulWidget {
     required this.file,
     required this.isNew,
     this.wrong = false,
+    this.rate,
   });
 
   final Translate tr;
@@ -91,6 +114,9 @@ class _PasswordDialog extends StatefulWidget {
   /// A new password (typed twice), or one to open the file.
   final bool isNew;
   final bool wrong;
+
+  /// Rates a new password, for the strength shown under it.
+  final PasswordRating Function(String)? rate;
 
   @override
   State<_PasswordDialog> createState() => _PasswordDialogState();
@@ -125,8 +151,59 @@ class _PasswordDialogState extends State<_PasswordDialog> {
   bool get _ready =>
       _first.text.isNotEmpty && (!widget.isNew || _again.text == _first.text);
 
-  void _done() {
-    if (_ready) Navigator.of(context).pop(_first.text);
+  /// The new password's strength; null until something is typed.
+  PasswordRating? get _rating {
+    final rate = widget.rate;
+    return rate == null || _first.text.isEmpty ? null : rate(_first.text);
+  }
+
+  Future<void> _done() async {
+    if (!_ready) return;
+    final password = _first.text;
+    // A weak one: asked first; No goes back with the text kept.
+    if (_rating?.strength == PasswordStrength.weak &&
+        !await askYesNo(context, widget.tr, widget.tr('password-weak-ask'))) {
+      return;
+    }
+    if (mounted) Navigator.of(context).pop(password);
+  }
+
+  /// Three steps and a word: red when weak, amber when fair, green when
+  /// strong.
+  Widget _strength(PasswordRating rating) {
+    final colors = Theme.of(context).colorScheme;
+    final (steps, color) = switch (rating.strength) {
+      PasswordStrength.weak => (1, colors.error),
+      PasswordStrength.fair => (2, Colors.amber.shade800),
+      PasswordStrength.strong => (3, Colors.green.shade600),
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            for (var i = 0; i < 3; i++) ...[
+              if (i > 0) const SizedBox(width: 4),
+              Expanded(
+                child: Container(
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: i < steps ? color : colors.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          strengthLabel(widget.tr, rating),
+          key: const Key('password-strength'),
+          style: TextStyle(color: color),
+        ),
+      ],
+    );
   }
 
   @override
@@ -174,6 +251,10 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                   widget.isNew ? _againFocus.requestFocus() : _done(),
             ),
             if (widget.isNew) ...[
+              if (_rating case final rating?) ...[
+                const SizedBox(height: 8),
+                _strength(rating),
+              ],
               const SizedBox(height: 12),
               TextField(
                 key: const Key('password-again-field'),

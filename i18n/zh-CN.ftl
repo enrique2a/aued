@@ -135,6 +135,14 @@ password-lost-warning = 如果忘记密码，文件将无法打开。较长的�
 password-no-match = 两次输入的密码不一致
 password-show = 显示密码
 password-hide = 隐藏密码
+password-strong = 强
+password-fair = 尚可
+password-weak-short = 弱：太短（至少 10 个字符）
+password-weak-common = 弱：最常用的密码之一
+password-weak-predictable = 弱：重复或连续的字符太多
+password-weak-simple = 弱：加长密码或混合多种字符
+password-weak-ask = 此密码较弱，多次尝试就可能被猜中。仍要使用吗？
+password-weak-ask-console = { $reason }。可能被猜中：仍要使用吗？(y/n)
 open-failed = 无法打开 { $file }：{ $error }
 
 ## 编辑

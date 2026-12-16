@@ -182,6 +182,12 @@ aued opens and saves files encrypted in the age format
   (`age-keygen -pq -o key.txt`).
 - With a password: type it twice (it shows as `*`, or hidden dots in the
   app, which can show it). **If you lose it, the file can't be opened.**
+  While you type it, aued rates it as a guide: weak (and why: too short,
+  under 10 characters; one of the most used; too many repeats or
+  sequences; or too plain for its length), acceptable or strong. A weak
+  one asks before it is used (the console after the first entry, `y`
+  to go on; the app on OK, where No goes back to change it). It is a
+  rough estimate, not a guarantee: random words beat any rule.
   Opening the file asks for it, also for a file named on the command
   line; a wrong one asks again, and Esc (Cancel) opens nothing. aued keeps it in memory while the file is
   open, so Ctrl+S saves with it again without asking.

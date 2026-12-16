@@ -137,6 +137,14 @@ password-lost-warning = Si pierdes la contraseña, el archivo no se podrá abrir
 password-no-match = Las contraseñas no coinciden
 password-show = Mostrar contraseña
 password-hide = Ocultar contraseña
+password-strong = Fuerte
+password-fair = Aceptable
+password-weak-short = Débil: muy corta (10 caracteres o más)
+password-weak-common = Débil: una de las contraseñas más usadas
+password-weak-predictable = Débil: demasiadas repeticiones o secuencias
+password-weak-simple = Débil: hazla más larga o mezcla tipos de caracteres
+password-weak-ask = Esta contraseña es débil y podría adivinarse probando muchas. ¿Usarla de todos modos?
+password-weak-ask-console = { $reason }. Podría adivinarse: ¿usarla de todos modos? (s/n)
 open-failed = No se puede abrir { $file }: { $error }
 
 ## Edición

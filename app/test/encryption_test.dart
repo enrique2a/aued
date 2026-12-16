@@ -86,7 +86,7 @@ void main() {
   }
 
   /// Types `password` in the dialog's field (and its second one, if any)
-  /// and presses OK.
+  /// and presses OK; a weak new one is used anyway when asked.
   Future<void> givePassword(
     WidgetTester tester,
     String password, {
@@ -99,6 +99,9 @@ void main() {
     }
     await tester.pump();
     await tap(tester, 'password-ok');
+    if (find.byKey(const Key('question')).evaluate().isNotEmpty) {
+      await tap(tester, 'yes');
+    }
   }
 
   bool isPasswordFile(String path) =>
@@ -226,6 +229,52 @@ void main() {
     await givePassword(tester, 'contraseña');
     expect(isPasswordFile('${dir.path}/nueva.age'), isTrue);
     expect(ws.tabPath(0), '${dir.path}/nueva.age');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('a new password shows its strength; a weak one asks, and No '
+      'keeps the dialog', (tester) async {
+    ws.useKey(settings);
+    await show(tester);
+    ws.insert('secreto');
+    final path = '${dir.path}/nota.age';
+    await saveAs(tester, path);
+    await tap(tester, 'encrypt-with-password');
+
+    String strength() => (tester.widget(
+      find.byKey(const Key('password-strength')),
+    ) as Text).data!;
+    expect(find.byKey(const Key('password-strength')), findsNothing);
+    final field = find.byKey(const Key('password-field'));
+    final again = find.byKey(const Key('password-again-field'));
+    await tester.enterText(field, 'contraseña');
+    await tester.pump();
+    expect(strength(), 'Weak: one of the most used passwords');
+    await tester.enterText(field, 'kmphvdzgbj');
+    await tester.pump();
+    expect(strength(), 'Acceptable');
+    await tester.enterText(field, 'zqx');
+    await tester.enterText(again, 'zqx');
+    await tester.pump();
+    expect(strength(), 'Weak: too short (10 characters or more)');
+
+    // Weak: asked; No goes back with the text kept, nothing saved.
+    await tap(tester, 'password-ok');
+    expect(find.byKey(const Key('question')), findsOneWidget);
+    await tap(tester, 'no');
+    expect(find.byKey(const Key('password-dialog')), findsOneWidget);
+    expect((tester.widget(field) as TextField).controller!.text, 'zqx');
+    expect(File(path).existsSync(), isFalse);
+
+    // Strong: saved without asking.
+    const strong = 'x7#Kq9!mPz2w';
+    await tester.enterText(field, strong);
+    await tester.enterText(again, strong);
+    await tester.pump();
+    expect(strength(), 'Strong');
+    await tap(tester, 'password-ok');
+    expect(find.byKey(const Key('question')), findsNothing);
+    expect(find.byKey(const Key('password-dialog')), findsNothing);
+    expect(isPasswordFile(path), isTrue);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a .age name can save with a password, typed twice', (

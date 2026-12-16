@@ -1068,7 +1068,12 @@ class EditorViewState extends State<EditorView>
               : leftNote ?? tr('saved-as', {'file': file}),
         );
       } else {
-        final password = await askNewPassword(context, tr, file);
+        final password = await askNewPassword(
+          context,
+          tr,
+          file,
+          rate: _ws.lib.passwordStrength,
+        );
         if (!mounted) return false;
         if (password == null) {
           _say(tr('not-saved'));

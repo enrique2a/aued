@@ -1,13 +1,15 @@
 //! The status-bar prompt for a password: to open a file encrypted with
 //! one, or to save a file with a new one (typed twice, so a typo can't
-//! lock the file away). What is typed shows as `*`.
+//! lock the file away). What is typed shows as `*`. A new password's
+//! strength shows as it is typed, and a weak one asks before it is used.
 
 use std::path::{Path, PathBuf};
 
+use aued_core::strength::{self, Rating, Strength, Weakness};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 use crate::short_name;
-use crate::tr::{t, tf};
+use crate::tr::{self, t, tf};
 
 /// What the password is for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +39,8 @@ pub struct PasswordPrompt {
     purpose: Purpose,
     /// To save: the first entry, while the second is typed.
     first: Option<String>,
+    /// To save: a weak first entry, while asking whether to use it.
+    weak: Option<String>,
     input: String,
 }
 
@@ -45,6 +49,7 @@ impl PasswordPrompt {
         Self {
             purpose,
             first: None,
+            weak: None,
             input: String::new(),
         }
     }
@@ -60,6 +65,17 @@ impl PasswordPrompt {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) -> Outcome {
+        if let Some(weak) = self.weak.take() {
+            // Yes: on to typing it again; anything else, type another.
+            return match key.code {
+                KeyCode::Esc => Outcome::Cancel,
+                KeyCode::Char(c) if tr::is_yes(c) => {
+                    self.first = Some(weak);
+                    Outcome::Typing
+                }
+                _ => Outcome::Typing,
+            };
+        }
         match key.code {
             KeyCode::Esc => Outcome::Cancel,
             KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => Outcome::Typing,
@@ -94,6 +110,10 @@ impl PasswordPrompt {
         let input = std::mem::take(&mut self.input);
         match (&self.purpose, self.first.take()) {
             (Purpose::Open(_), _) => Outcome::Done(input),
+            (Purpose::Save(_), None) if strength::rate(&input).strength == Strength::Weak => {
+                self.weak = Some(input);
+                Outcome::Typing
+            }
             (Purpose::Save(_), None) => {
                 self.first = Some(input);
                 Outcome::Typing
@@ -105,6 +125,10 @@ impl PasswordPrompt {
 
     /// The status-bar line: what is asked, and a `*` per character.
     pub fn line(&self) -> String {
+        if let Some(weak) = &self.weak {
+            let reason = strength_label(strength::rate(weak));
+            return tf("password-weak-ask-console", &[("reason", &reason)]);
+        }
         let file = short_name(self.path());
         let question = match (&self.purpose, &self.first) {
             (Purpose::Open(_), _) => tf("password-open", &[("file", &file)]),
@@ -112,8 +136,28 @@ impl PasswordPrompt {
             (Purpose::Save(_), Some(_)) => t("password-again"),
         };
         let stars = "*".repeat(self.input.chars().count());
+        // A new password's strength, as it is typed.
+        if matches!(self.purpose, Purpose::Save(_))
+            && self.first.is_none()
+            && !self.input.is_empty()
+        {
+            let label = strength_label(strength::rate(&self.input));
+            return format!("{question} {stars}  ({label})");
+        }
         format!("{question} {stars}")
     }
+}
+
+/// A password's strength in words, and why when weak.
+fn strength_label(rating: Rating) -> String {
+    t(match (rating.strength, rating.weakness) {
+        (Strength::Strong, _) => "password-strong",
+        (Strength::Fair, _) => "password-fair",
+        (Strength::Weak, Some(Weakness::Common)) => "password-weak-common",
+        (Strength::Weak, Some(Weakness::Predictable)) => "password-weak-predictable",
+        (Strength::Weak, Some(Weakness::Simple)) => "password-weak-simple",
+        (Strength::Weak, _) => "password-weak-short",
+    })
 }
 
 #[cfg(test)]
@@ -160,20 +204,77 @@ mod tests {
         let mut prompt = PasswordPrompt::new(Purpose::Save(path.clone()));
         assert_eq!(prompt.path(), path.as_path());
         assert!(prompt.line().starts_with("New password for notes.age"));
-        type_text(&mut prompt, "one");
+        type_text(&mut prompt, STRONG);
+        assert!(prompt.line().ends_with("  (Strong)"), "{}", prompt.line());
         assert_eq!(prompt.handle_key(key(KeyCode::Enter)), Outcome::Typing);
         assert!(prompt.line().starts_with("Type the same password again"));
         type_text(&mut prompt, "two");
+        assert!(!prompt.line().contains('('), "no strength the second time");
         assert_eq!(prompt.handle_key(key(KeyCode::Enter)), Outcome::Mismatch);
         assert!(prompt.line().starts_with("New password"), "from the start");
 
-        type_text(&mut prompt, "same");
+        type_text(&mut prompt, STRONG);
         prompt.handle_key(key(KeyCode::Enter));
-        type_text(&mut prompt, "same");
+        type_text(&mut prompt, STRONG);
         assert_eq!(
             prompt.handle_key(key(KeyCode::Enter)),
-            Outcome::Done("same".into())
+            Outcome::Done(STRONG.into())
         );
         assert_eq!(prompt.purpose(), &Purpose::Save(path));
+    }
+
+    const STRONG: &str = "x7#Kq9!mPz2w";
+
+    #[test]
+    fn a_weak_new_password_asks_before_it_is_used() {
+        let mut prompt = PasswordPrompt::new(Purpose::Save("/tmp/notes.age".into()));
+        type_text(&mut prompt, "zqx");
+        assert!(
+            prompt
+                .line()
+                .ends_with("(Weak: too short (10 characters or more))"),
+            "{}",
+            prompt.line()
+        );
+        assert_eq!(prompt.handle_key(key(KeyCode::Enter)), Outcome::Typing);
+        assert_eq!(
+            prompt.line(),
+            "Weak: too short (10 characters or more). It could be guessed: use it anyway? (y/n)"
+        );
+        // No: type another, from the start.
+        assert_eq!(prompt.handle_key(key(KeyCode::Char('n'))), Outcome::Typing);
+        assert!(
+            prompt.line().starts_with("New password"),
+            "{}",
+            prompt.line()
+        );
+        assert!(prompt.line().ends_with(' '), "emptied: {}", prompt.line());
+
+        // Yes: on to typing it again, and it is used.
+        type_text(&mut prompt, "contraseña");
+        prompt.handle_key(key(KeyCode::Enter));
+        assert!(prompt.line().starts_with("Weak: one of the most used"));
+        assert_eq!(prompt.handle_key(key(KeyCode::Char('y'))), Outcome::Typing);
+        assert!(prompt.line().starts_with("Type the same password again"));
+        type_text(&mut prompt, "contraseña");
+        assert_eq!(
+            prompt.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("contraseña".into())
+        );
+
+        // Esc at the question: no password.
+        let mut prompt = PasswordPrompt::new(Purpose::Save("/tmp/notes.age".into()));
+        type_text(&mut prompt, "1234");
+        prompt.handle_key(key(KeyCode::Enter));
+        assert_eq!(prompt.handle_key(key(KeyCode::Esc)), Outcome::Cancel);
+
+        // Opening a file: never rated.
+        let mut open = PasswordPrompt::new(Purpose::Open("/tmp/notes.age".into()));
+        type_text(&mut open, "1234");
+        assert!(!open.line().contains('('));
+        assert_eq!(
+            open.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("1234".into())
+        );
     }
 }
