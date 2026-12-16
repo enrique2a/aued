@@ -132,6 +132,12 @@ impl Workspace {
         self.keys = Keys::new(Some(path));
     }
 
+    /// The keys, for other parts of the core that encrypt.
+    #[cfg(feature = "encryption")]
+    pub(crate) fn keys_mut(&mut self) -> &mut Keys {
+        &mut self.keys
+    }
+
     /// Where the key file is, if one is in use.
     pub fn key_path(&self) -> Option<&Path> {
         self.keys.path()

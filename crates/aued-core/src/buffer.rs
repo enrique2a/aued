@@ -98,6 +98,9 @@ pub struct Buffer {
     /// [`crate::Workspace::split`]), by view id. Edits keep them on the
     /// same text, as they do the mark.
     parked: Vec<(u32, Caret)>,
+    /// Grows with every change to the text, undo and redo included, so
+    /// whoever keeps a copy can tell it is out of date.
+    revision: u64,
 }
 
 /// Where a view of a document has its cursor, mark and column selection.
@@ -123,6 +126,7 @@ impl Buffer {
             encryption: None,
             block: None,
             parked: Vec::new(),
+            revision: 0,
         }
     }
 
@@ -174,6 +178,17 @@ impl Buffer {
         buffer.rope = Rope::from_str(&text);
         buffer.path = Some(path.to_path_buf());
         Ok(buffer)
+    }
+
+    /// A number that grows with every change to the text (undo and redo
+    /// included): the same number means the same text.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// How the buffer is saved encrypted, if it is.
+    pub(crate) fn encryption(&self) -> Option<&Encryption> {
+        self.encryption.as_ref()
     }
 
     /// Whether the buffer is saved encrypted.
@@ -466,6 +481,7 @@ impl Buffer {
     /// doesn't move it. All text insertions go through here.
     fn rope_insert(&mut self, at: usize, text: &str) {
         self.rope.insert(at, text);
+        self.revision += 1;
         let len = text.chars().count();
         let shift = |pos: &mut usize| {
             if at < *pos {
@@ -492,6 +508,7 @@ impl Buffer {
     fn remove_range(&mut self, start: usize, end: usize) -> String {
         let removed = self.rope.slice(start..end).to_string();
         self.rope.remove(start..end);
+        self.revision += 1;
         let pull = |pos: &mut usize| {
             if *pos >= end {
                 *pos -= end - start;
