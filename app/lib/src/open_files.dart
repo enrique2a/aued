@@ -62,6 +62,8 @@ Future<void> showOpenFiles(
   return showDialog<void>(
     context: context,
     builder: (context) => Dialog(
+      // The selected row's background stays inside the rounded corners.
+      clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560),
         child: Padding(

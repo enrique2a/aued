@@ -174,6 +174,17 @@ void main() {
     expect(ws.text, 'BBB');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
+  testWidgets('the dialog clips its rows to its rounded corners', (
+    tester,
+  ) async {
+    await show(tester);
+    await tap(tester, 'tab-list');
+    final dialog = tester.widget<Dialog>(
+      find.ancestor(of: list, matching: find.byType(Dialog)),
+    );
+    expect(dialog.clipBehavior, Clip.antiAlias);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
   testWidgets('the list opens scrolled to the active tab', (tester) async {
     for (var i = 0; i < 40; i++) {
       File('${dir.path}/f$i.txt').writeAsStringSync('$i');
