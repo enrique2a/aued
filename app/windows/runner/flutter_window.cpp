@@ -65,9 +65,10 @@ flutter::EncodableValue Key(const char* name) {
 int GetInt(const flutter::EncodableMap& args, const char* name) {
   auto it = args.find(Key(name));
   if (it == args.end()) return 0;
-  if (const auto* small = std::get_if<int32_t>(&it->second)) return *small;
-  if (const auto* big = std::get_if<int64_t>(&it->second)) {
-    return static_cast<int>(*big);
+  // Not `small`: the Windows headers define it as a macro (`char`).
+  if (const auto* i32 = std::get_if<int32_t>(&it->second)) return *i32;
+  if (const auto* i64 = std::get_if<int64_t>(&it->second)) {
+    return static_cast<int>(*i64);
   }
   return 0;
 }
