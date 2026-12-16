@@ -58,7 +58,6 @@ status-block = -- 列选择 --  在每一行输入  Ctrl+C 复制  Esc 取消
 
 confirm-quit = 有未保存的更改。仍要退出吗？(y/n)
 confirm-discard = 有未保存的更改。放弃更改并打开其他文件吗？(y/n)
-confirm-close-tab = { $file } 有未保存的更改。仍要关闭吗？(y/n)
 tab-new = 新建标签页 (Ctrl+T)
 tab-open = 打开… (Ctrl+O)
 tab-save = 保存 (Ctrl+S)
@@ -66,6 +65,11 @@ tab-close = 关闭标签页 (Ctrl+W)
 confirm-overwrite = { $file } 已存在。要覆盖吗？(y/n)
 button-yes = 是
 button-no = 否
+button-cancel = 取消
+button-discard = 放弃
+button-save = 保存
+save-changes-title = { $file } 有未保存的更改
+save-changes-question = 关闭前要保存吗？
 
 ## 输入提示和查找栏
 

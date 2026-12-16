@@ -101,13 +101,13 @@ void main() {
     expect(list, findsOneWidget);
     expect(row(2), findsNothing);
 
-    // a.txt has changes: No keeps it, Yes closes it.
+    // a.txt has changes: Cancel keeps it, Discard closes it.
     await tap(tester, 'open-file-close-0');
-    expect(find.byKey(const Key('question')), findsOneWidget);
-    await tap(tester, 'no');
+    expect(find.byKey(const Key('save-changes')), findsOneWidget);
+    await tap(tester, 'save-changes-cancel');
     expect(ws.tabCount, 2);
     await tap(tester, 'open-file-close-0');
-    await tap(tester, 'yes');
+    await tap(tester, 'save-changes-discard');
     expect(ws.tabCount, 1);
     expect(list, findsOneWidget);
     expect(inRow(0, 'b.txt'), findsOneWidget);

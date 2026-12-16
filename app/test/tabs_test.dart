@@ -79,7 +79,7 @@ void main() {
   String status() =>
       (find.byKey(const Key('status')).evaluate().single.widget as Text).data!;
 
-  final question = find.byKey(const Key('question'));
+  final question = find.byKey(const Key('save-changes'));
 
   testWidgets('Ctrl+T adds a tab; Ctrl+Tab, Ctrl+Shift+Tab and clicks '
       'switch', (tester) async {
@@ -197,19 +197,16 @@ void main() {
     await press(tester, LogicalKeyboardKey.enter); // an unsaved change
     await press(tester, LogicalKeyboardKey.keyW, ctrl: true);
     expect(question, findsOneWidget);
-    expect(
-      find.text('a.txt has unsaved changes. Close it anyway? (y/n)'),
-      findsOneWidget,
-    );
-    await press(tester, LogicalKeyboardKey.keyN);
+    expect(find.text('a.txt has unsaved changes'), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.escape); // Cancel
     expect(names(), ['a.txt']);
     expect(ws.isDirty, isTrue);
 
-    // The × button asks too; yes closes, and the last tab leaves an
+    // The × button asks too; Discard closes, and the last tab leaves an
     // empty one.
     await tester.tap(find.byKey(const Key('tab-close-0')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('yes')));
+    await tester.tap(find.byKey(const Key('save-changes-discard')));
     await tester.pumpAndSettle();
     expect(names(), ['[Untitled]']);
     expect(File('${dir.path}/a.txt').readAsStringSync(), 'AAA');
@@ -260,7 +257,7 @@ void main() {
       expect(names(), ['c.txt']);
     });
 
-    testWidgets('Close others; an unsaved tab asks, and No stops there', (
+    testWidgets('Close others; an unsaved tab asks, and Cancel stops there', (
       tester,
     ) async {
       await open4(tester);
@@ -270,12 +267,13 @@ void main() {
       await menu(tester, 2, 'close-others');
       // a closed; b asks.
       expect(question, findsOneWidget);
-      await press(tester, LogicalKeyboardKey.keyN);
+      await tester.tap(find.byKey(const Key('save-changes-cancel')));
+      await tester.pumpAndSettle();
       expect(names(), ['b.txt', 'c.txt', 'd.txt']);
 
       // Now c.txt is tab 1.
       await menu(tester, 1, 'close-others');
-      await tester.tap(find.byKey(const Key('yes')));
+      await tester.tap(find.byKey(const Key('save-changes-discard')));
       await tester.pumpAndSettle();
       expect(names(), ['c.txt']);
     });
@@ -650,13 +648,14 @@ void main() {
     var answer = s.confirmQuit();
     await tester.pumpAndSettle();
     expect(ws.activeTab, 1, reason: 'the unsaved tab is shown');
-    expect(find.text('Unsaved changes. Quit anyway? (y/n)'), findsOneWidget);
-    await press(tester, LogicalKeyboardKey.keyN);
+    expect(find.text('b.txt has unsaved changes'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('save-changes-cancel')));
+    await tester.pumpAndSettle();
     expect(await answer, isFalse);
 
     answer = s.confirmQuit();
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('yes')));
+    await tester.tap(find.byKey(const Key('save-changes-discard')));
     await tester.pumpAndSettle();
     expect(await answer, isTrue);
   });

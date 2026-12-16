@@ -169,13 +169,13 @@ void main() {
 
     ws.insert('x');
     await back();
-    expect(question, findsOneWidget);
-    await tester.tap(find.byKey(const Key('no')));
+    expect(find.byKey(const Key('save-changes')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('save-changes-cancel')));
     await tester.pumpAndSettle();
     expect(popped, isNot(contains('SystemNavigator.pop')));
 
     await back();
-    await tester.tap(find.byKey(const Key('yes')));
+    await tester.tap(find.byKey(const Key('save-changes-discard')));
     await tester.pumpAndSettle();
     expect(popped, contains('SystemNavigator.pop'));
   });

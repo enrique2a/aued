@@ -23,7 +23,7 @@ void main() {
   });
   tearDown(() => ws.dispose());
 
-  final question = find.byKey(const Key('question'));
+  final question = find.byKey(const Key('save-changes'));
 
   /// Whether the app asked the system to go: back on a phone, exit on a
   /// desktop.
@@ -87,19 +87,19 @@ void main() {
     );
   }, variant: phoneAndDesktop);
 
-  testWidgets('Ctrl+Q with unsaved changes asks: No stays, Yes quits', (
+  testWidgets('Ctrl+Q with unsaved changes asks: Cancel stays, Discard quits', (
     tester,
   ) async {
     await show(tester);
     ws.insert('x');
     await ctrlQ(tester);
     expect(question, findsOneWidget);
-    await tester.tap(find.byKey(const Key('no')));
+    await tester.tap(find.byKey(const Key('save-changes-cancel')));
     await tester.pumpAndSettle();
     expect(quit(), isFalse);
 
     await ctrlQ(tester);
-    await tester.tap(find.byKey(const Key('yes')));
+    await tester.tap(find.byKey(const Key('save-changes-discard')));
     await tester.pumpAndSettle();
     expect(quit(), isTrue);
   }, variant: phoneAndDesktop);

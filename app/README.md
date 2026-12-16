@@ -22,6 +22,13 @@ Work in progress. What works:
   takes its place. Closing the window, Ctrl+Q or Quit in the File menu
   asks first if anything is unsaved (iOS has no Quit: apps there don't
   close themselves).
+- Unsaved changes: closing a tab, or quitting, asks about each unsaved
+  tab in turn, showing it: "notes.txt has unsaved changes" with Cancel
+  (also Esc or a tap outside), Discard and Save. Cancel closes nothing
+  and stops there; Discard closes without saving; Save (the default, so
+  Enter saves) saves first and then closes. An untitled tab goes through
+  Save as, and the close goes on once it is saved there; leaving Save as
+  without saving, or a save that fails, keeps the tab open.
 - A double-click on a tab, or Rename… in its menu, renames it: an
   untitled tab takes the name (shown on the tab and offered by Save as),
   and a tab with a file has the file renamed in its folder, its unsaved
@@ -29,7 +36,7 @@ Work in progress. What works:
   is refused; a locked tab isn't renamed.
 - A right-click on a tab shows its menu, acting on that tab: Rename…, Close,
   Close others, Close tabs to the right or to the left (asking about each
-  unsaved one; No stops there), Move to start and Move to end, Open in
+  unsaved one; Cancel stops there), Move to start and Move to end, Open in
   other view; then First tab, Last tab and Go to tab… (a number from 1),
   which go to a tab whichever was clicked.
 - Split views, as Notepad++ and VS Code have: Ctrl+\\ or View ▸ Split

@@ -328,6 +328,7 @@ class EditorViewState extends State<EditorView>
 
   @override
   void dispose() {
+    _finishSaveAs();
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
     _focus.removeListener(_focusChanged);
@@ -808,6 +809,8 @@ class EditorViewState extends State<EditorView>
     final given = _ws.tabName(_ws.activeTab);
     if (mode == BrowserMode.save && given != null) browser.setFilter(given);
     _browser?.dispose();
+    // Another browser in place of a Save as a close waits on.
+    _finishSaveAs();
     setState(() {
       _browser = browser;
       _message = null;
@@ -817,6 +820,7 @@ class EditorViewState extends State<EditorView>
   void _closeBrowser() {
     _browser?.dispose();
     setState(() => _browser = null);
+    _finishSaveAs();
     // The editor's focus node is back in the tree after this frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
   }
@@ -2902,16 +2906,11 @@ class EditorViewState extends State<EditorView>
   /// whether it closed.
   Future<bool> _closeTab(int index) async {
     if (_ws.tabIsDirty(index)) {
-      final name = _tabLabel(index);
-      final yes = await askYesNo(
-        context,
-        widget.tr,
-        widget.tr('confirm-close-tab', {'file': name}),
-      );
-      if (!yes || !mounted) {
-        _focusEditor();
-        return false;
-      }
+      final id = _ws.tabId(index);
+      if (!await _settleUnsaved(index) || !mounted) return false;
+      final now = _ws.tabIndexOf(id);
+      if (now == null) return false;
+      index = now;
     }
     if (index == _ws.activeTab) _closeBrowser();
     final wasSplit = _split;
@@ -2972,12 +2971,67 @@ class EditorViewState extends State<EditorView>
       for (var i = 0; i < _ws.tabCount; i++)
         if (_ws.tabIsDirty(i)) i,
     ];
-    if (dirty.isEmpty) return true;
-    // Show the first unsaved tab behind the question.
-    if (!dirty.contains(_ws.activeTab)) _switchTab(dirty.first);
-    final yes = await askYesNo(context, widget.tr, widget.tr('confirm-quit'));
-    if (!yes) _focusEditor();
-    return yes;
+    // The active tab first, then the others in order.
+    final ids = [
+      for (final i in [
+        if (dirty.contains(_ws.activeTab)) _ws.activeTab,
+        ...dirty.where((i) => i != _ws.activeTab),
+      ])
+        _ws.tabId(i),
+    ];
+    for (final id in ids) {
+      final index = _ws.tabIndexOf(id);
+      if (index == null || !_ws.tabIsDirty(index)) continue;
+      if (!await _settleUnsaved(index) || !mounted) return false;
+    }
+    return true;
+  }
+
+  /// Before a tab with unsaved changes closes (alone or as the app
+  /// quits): shows it and asks Cancel, Discard or Save. True if it may
+  /// close: discarded, or saved (an untitled tab through Save as, the
+  /// close going on once it is saved there).
+  Future<bool> _settleUnsaved(int index) async {
+    _switchTab(index);
+    final choice = await askSaveChanges(context, widget.tr, _tabLabel(index));
+    if (!mounted) return false;
+    switch (choice) {
+      case SaveChoice.cancel:
+        _focusEditor();
+        return false;
+      case SaveChoice.discard:
+        return true;
+      case SaveChoice.save:
+        final id = _ws.tabId(_ws.activeTab);
+        if (_ws.tabPath(_ws.activeTab) == null) {
+          await _openSaveAs();
+          // No browser (it could not open): nothing was saved.
+          if (!mounted || _browser == null) return false;
+          _finishSaveAs();
+          final waiter = Completer<bool>();
+          _saveAsWaiter = (id, waiter);
+          return waiter.future;
+        }
+        await _save();
+        final now = _ws.tabIndexOf(id);
+        return mounted && now != null && !_ws.tabIsDirty(now);
+    }
+  }
+
+  /// A close waiting on Save as: the tab's id, and whether it was saved
+  /// once the browser closes.
+  (int, Completer<bool>)? _saveAsWaiter;
+
+  /// Tells a close waiting on Save as whether its tab was saved.
+  void _finishSaveAs() {
+    final waiter = _saveAsWaiter;
+    if (waiter == null) return;
+    _saveAsWaiter = null;
+    final (id, done) = waiter;
+    final index = _ws.tabIndexOf(id);
+    done.complete(
+      index != null && _ws.tabPath(index) != null && !_ws.tabIsDirty(index),
+    );
   }
 
   /// Keys for tabs, find and go to line, wherever the focus is (the

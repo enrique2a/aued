@@ -58,7 +58,6 @@ status-block = -- COLUMNS --  type on every line  Ctrl+C copy  Esc cancel
 
 confirm-quit = Unsaved changes. Quit anyway? (y/n)
 confirm-discard = Unsaved changes. Discard them and open another file? (y/n)
-confirm-close-tab = { $file } has unsaved changes. Close it anyway? (y/n)
 tab-new = New tab (Ctrl+T)
 tab-open = Open… (Ctrl+O)
 tab-save = Save (Ctrl+S)
@@ -66,6 +65,11 @@ tab-close = Close tab (Ctrl+W)
 confirm-overwrite = { $file } exists. Overwrite? (y/n)
 button-yes = Yes
 button-no = No
+button-cancel = Cancel
+button-discard = Discard
+button-save = Save
+save-changes-title = { $file } has unsaved changes
+save-changes-question = Do you want to save them before closing?
 
 ## Prompts and the find bar
 

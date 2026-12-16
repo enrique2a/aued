@@ -60,7 +60,6 @@ status-block = -- COLUMNAS --  escribe en cada línea  Ctrl+C copiar  Esc quitar
 
 confirm-quit = Hay cambios sin guardar. ¿Salir de todos modos? (s/n)
 confirm-discard = Hay cambios sin guardar. ¿Descartarlos y abrir otro archivo? (s/n)
-confirm-close-tab = { $file } tiene cambios sin guardar. ¿Cerrarlo de todos modos? (s/n)
 tab-new = Pestaña nueva (Ctrl+T)
 tab-open = Abrir… (Ctrl+O)
 tab-save = Guardar (Ctrl+S)
@@ -68,6 +67,11 @@ tab-close = Cerrar pestaña (Ctrl+W)
 confirm-overwrite = { $file } ya existe. ¿Reemplazarlo? (s/n)
 button-yes = Sí
 button-no = No
+button-cancel = Cancelar
+button-discard = Descartar
+button-save = Guardar
+save-changes-title = { $file } tiene cambios sin guardar
+save-changes-question = ¿Quiere guardarlos antes de cerrar?
 
 ## Indicaciones y barra de búsqueda
 
