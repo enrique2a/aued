@@ -220,7 +220,12 @@ Work in progress. What works:
   it, asking before replacing a file of that name), and it always asks
   the key or a password, so it can also switch an encrypted tab from one
   to the other. The plain file a tab came from stays on disk, and the
-  status line says so. See "Encrypted files" in the main README.
+  status line says so. File ▸ Encryption key has Back up key… (a copy
+  encrypted with a password, wherever you choose), Restore key… (a
+  backup or a plain key file; asks before replacing a different key,
+  which is kept as `key-old.txt`) and Where is my key?; the first time
+  a key is made, a dialog offers the backup. See "Encrypted files" and
+  "Backing up your key" in the main README.
 - View ▸ Language: English, Español or 中文, each name in its own
   language; the same choice as in help, applied at once and saved in
   `settings`.

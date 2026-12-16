@@ -203,6 +203,29 @@ aued opens and saves files encrypted in the age format
 - In the app, an encrypted tab (and the file in the list of open files on
   a phone) shows a key icon, for the key and for a password alike.
 
+### Backing up your key
+
+The key lives only in `key.txt` on this computer: a new computer or a
+formatted disk loses it, and with it every file encrypted to it. In the
+app, File ▸ Encryption key:
+
+- **Back up key…** writes a copy (`aued-key-backup.age` by default)
+  wherever you choose, such as a USB stick or a cloud folder, encrypted
+  with a password you type twice (rated as above; make it strong, since
+  the copy may be kept online). The first time a key is made, a dialog
+  says where it is and offers this right away.
+- **Restore key…** takes such a backup (asking its password) or a plain
+  key file (as from `age-keygen -pq`) and makes it the key, so its files
+  open again. If you already have a different key it asks first, and
+  keeps the current one as `key-old.txt` beside it, never deleting it.
+  Tabs already open keep the key they were opened with until closed.
+- **Where is my key?** shows the full path of `key.txt`, with a button
+  to copy it.
+
+The backup is an ordinary age file: `age -d aued-key-backup.age` opens
+it too, with its password. Keep the backup and its password apart from
+this computer, and the password apart from the backup.
+
 This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
 `encryption` Cargo feature, on by default. It brings about 130 crates,
 all under permissive licenses (mostly MIT / Apache-2.0, plus BSD-3-Clause,

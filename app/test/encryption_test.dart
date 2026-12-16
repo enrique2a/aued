@@ -127,6 +127,9 @@ void main() {
     expect(String.fromCharCodes(bytes.take(21)), 'age-encryption.org/v1');
     expect(String.fromCharCodes(bytes), isNot(contains('secreto')));
     expect(ws.tabIsEncrypted(0), isTrue);
+    // The new key's dialog offers a backup; later.
+    expect(find.byKey(const Key('key-created-dialog')), findsOneWidget);
+    await tap(tester, 'key-created-later');
     expect(find.byKey(const Key('tab-encrypted-0')), findsOneWidget);
 
     // Another .age file uses the same key: a plain "Saved as".

@@ -25,6 +25,7 @@ import 'find_bar.dart';
 import 'edit_panel.dart';
 import 'help_dialog.dart';
 import 'key_bar.dart';
+import 'key_dialogs.dart';
 import 'key_press.dart';
 import 'menus.dart';
 import 'move_pad.dart';
@@ -820,6 +821,9 @@ class EditorViewState extends State<EditorView>
   /// Whether the browser open now is Save encrypted's.
   bool _encrypting = false;
 
+  /// What the browser open now is for, if it is for the key.
+  _KeyTask? _keyTask;
+
   /// The name Save as offers: an untitled tab's name, else the file's;
   /// with `.age` added for Save encrypted.
   String? _offeredName({required bool encrypt}) {
@@ -913,9 +917,13 @@ class EditorViewState extends State<EditorView>
     return true;
   }
 
-  Future<void> _browseFrom(BrowserMode mode, {bool encrypt = false}) async {
+  Future<void> _browseFrom(
+    BrowserMode mode, {
+    bool encrypt = false,
+    _KeyTask? key,
+  }) async {
     final (dir, note) = await _startFolder();
-    _showBrowser(mode, dir, encrypt: encrypt);
+    _showBrowser(mode, dir, encrypt: encrypt, key: key);
     if (note != null && mounted && _browser != null) _say(note);
   }
 
@@ -943,7 +951,12 @@ class EditorViewState extends State<EditorView>
     return (await storage.appFolder(), widget.tr('storage-app-folder-only'));
   }
 
-  void _showBrowser(BrowserMode mode, String dir, {bool encrypt = false}) {
+  void _showBrowser(
+    BrowserMode mode,
+    String dir, {
+    bool encrypt = false,
+    _KeyTask? key,
+  }) {
     if (!mounted) return;
     final (browser, error) = _ws.lib.openBrowser(mode, dir);
     if (browser == null) {
@@ -952,7 +965,9 @@ class EditorViewState extends State<EditorView>
     }
     // An untitled tab with a name offers it as the file's; Save encrypted
     // offers the file's name too, with `.age`.
-    final given = encrypt
+    final given = key == _KeyTask.backUp
+        ? keyBackupName
+        : encrypt
         ? _offeredName(encrypt: true)
         : _ws.tabName(_ws.activeTab);
     if (mode == BrowserMode.save && given != null) browser.setFilter(given);
@@ -961,6 +976,7 @@ class EditorViewState extends State<EditorView>
     _finishSaveAs();
     setState(() {
       _encrypting = encrypt && mode == BrowserMode.save;
+      _keyTask = key;
       _browser = browser;
       _message = null;
     });
@@ -971,6 +987,7 @@ class EditorViewState extends State<EditorView>
     setState(() {
       _browser = null;
       _encrypting = false;
+      _keyTask = null;
     });
     _finishSaveAs();
     // The editor's focus node is back in the tree after this frame.
@@ -980,6 +997,17 @@ class EditorViewState extends State<EditorView>
   void _onBrowserAction(BrowserAction action) {
     final tr = widget.tr;
     switch (action) {
+      case BrowserSave(:final path) when _keyTask == _KeyTask.backUp:
+        final to = withAge(path);
+        if (_ws.lib.pathKind(to) == PathKind.folder) {
+          _say(tr('is-folder', {'name': shortName(to)}));
+        } else {
+          _closeBrowser();
+          unawaited(_backUpKeyTo(to));
+        }
+      case BrowserOpen(:final path) when _keyTask == _KeyTask.restore:
+        _closeBrowser();
+        unawaited(_restoreKeyFrom(path));
       case BrowserSave(:final path):
         final encrypt = _encrypting;
         final to = encrypt ? withAge(path) : path;
@@ -1025,6 +1053,7 @@ class EditorViewState extends State<EditorView>
             ? widget.tr('key-created', {'file': file, 'path': _ws.keyPath!})
             : widget.tr('saved-as', {'file': file}),
       );
+      if (keyMade) unawaited(_offerKeyBackup());
     } on AuedFileException catch (e) {
       // Stay in the browser (if any) to pick another place.
       if (_browser != null) _fieldFocus.requestFocus();
@@ -1067,6 +1096,7 @@ class EditorViewState extends State<EditorView>
               ? tr('key-created', {'file': file, 'path': _ws.keyPath!})
               : leftNote ?? tr('saved-as', {'file': file}),
         );
+        if (keyMade) unawaited(_offerKeyBackup());
       } else {
         final password = await askNewPassword(
           context,
@@ -1089,6 +1119,158 @@ class EditorViewState extends State<EditorView>
     _remember(path);
     setState(() {});
     return true;
+  }
+
+  // ------------------------------------------------------------ key
+
+  /// Right after the key was made: says where, and offers a backup.
+  Future<void> _offerKeyBackup() async {
+    final path = _ws.keyPath;
+    if (path == null || !mounted) return;
+    if (await askBackUpNewKey(context, widget.tr, path) && mounted) {
+      await _backUpKey();
+    }
+  }
+
+  /// File ▸ Encryption key ▸ Back up key…: where to (the platform's
+  /// dialog, else the browser), then a password for the copy.
+  Future<void> _backUpKey() async {
+    final tr = widget.tr;
+    if (!_ws.hasKey) {
+      _say(tr('key-none-yet'));
+      return;
+    }
+    final dialogs = _dialogs;
+    if (dialogs != null) {
+      final paths = await dialogs.save(
+        folder: folderOf(_ws.tabPath(_ws.activeTab)),
+        name: keyBackupName,
+        title: tr('dialog-key-backup-title'),
+        allFiles: tr('dialog-all-files'),
+      );
+      if (paths != null) {
+        if (!mounted) return;
+        if (_browser != null) _closeBrowser();
+        if (paths.isNotEmpty) {
+          final to = withAge(paths.first);
+          // The dialog asked about the name picked, not one with `.age`.
+          await _backUpKeyTo(to, asked: to == paths.first);
+        }
+        return;
+      }
+    }
+    await _browseFrom(BrowserMode.save, key: _KeyTask.backUp);
+  }
+
+  /// Backs the key up to `to`, asking before replacing a file there
+  /// (unless `asked`) and for the copy's password.
+  Future<void> _backUpKeyTo(String to, {bool asked = false}) async {
+    final tr = widget.tr;
+    final file = shortName(to);
+    if (!asked &&
+        _ws.lib.pathKind(to) == PathKind.file &&
+        !await askYesNo(context, tr, tr('confirm-overwrite', {'file': file}))) {
+      if (mounted) _say(tr('not-saved'));
+      return;
+    }
+    if (!mounted) return;
+    final password = await askNewPassword(
+      context,
+      tr,
+      file,
+      rate: _ws.lib.passwordStrength,
+    );
+    if (!mounted) return;
+    if (password == null) {
+      _say(tr('not-saved'));
+      return;
+    }
+    try {
+      _ws.backUpKey(to, password);
+      _say(tr('key-backed-up', {'file': file}));
+    } on AuedFileException catch (e) {
+      _say(tr('save-failed', {'error': _fileError(e)}));
+    }
+    _focusEditor();
+  }
+
+  /// File ▸ Encryption key ▸ Restore key…: picks the backup (or a key
+  /// file) and makes it the key.
+  Future<void> _restoreKey() async {
+    final tr = widget.tr;
+    final dialogs = _dialogs;
+    if (dialogs != null) {
+      final paths = await dialogs.open(
+        folder: folderOf(_ws.tabPath(_ws.activeTab)),
+        title: tr('dialog-key-restore-title'),
+        allFiles: tr('dialog-all-files'),
+      );
+      if (paths != null) {
+        if (!mounted) return;
+        if (_browser != null) _closeBrowser();
+        if (paths.isNotEmpty) await _restoreKeyFrom(paths.first);
+        return;
+      }
+    }
+    await _browseFrom(BrowserMode.open, key: _KeyTask.restore);
+  }
+
+  /// Restores the key in `path`: asks its password (again when wrong),
+  /// and before replacing a different key; says how it went.
+  Future<void> _restoreKeyFrom(String path) async {
+    final tr = widget.tr;
+    final file = shortName(path);
+    String? password;
+    var replace = false;
+    while (mounted) {
+      try {
+        final done = _ws.restoreKey(path, password: password, replace: replace);
+        _say(switch (done.result) {
+          KeyRestored.installed => tr('key-restored'),
+          KeyRestored.same => tr('key-same'),
+          KeyRestored.replaced => tr('key-replaced', {
+            'file': shortName(done.kept ?? ''),
+          }),
+        });
+        _focusEditor();
+        return;
+      } on AuedFileException catch (e) {
+        if (!mounted) return;
+        switch (e.status) {
+          case AuedStatus.needsPassword || AuedStatus.wrongPassword:
+            password = await askPassword(
+              context,
+              tr,
+              file,
+              wrong: e.status == AuedStatus.wrongPassword,
+            );
+            if (password == null) {
+              if (mounted) _say(tr('key-not-restored'));
+              return;
+            }
+          case AuedStatus.alreadyExists:
+            if (!await askYesNo(context, tr, tr('key-replace-question'))) {
+              if (mounted) _say(tr('key-not-restored'));
+              return;
+            }
+            replace = true;
+          case AuedStatus.badKey:
+            _say(tr('key-not-a-key', {'file': file}));
+            return;
+          default:
+            _say(tr('key-restore-failed', {'error': _fileError(e)}));
+            return;
+        }
+      }
+    }
+  }
+
+  /// File ▸ Encryption key ▸ Where is my key?
+  Future<void> _showKeyPlace() async {
+    final path = _ws.keyPath;
+    if (path == null) return;
+    await showKeyPlace(context, widget.tr, path, exists: _ws.hasKey);
+    _focusEditor();
   }
 
   String _fileError(AuedFileException e) =>
@@ -4797,6 +4979,12 @@ class EditorViewState extends State<EditorView>
             keys: ctrl(LogicalKeyboardKey.keyS, control: true, shift: true),
           ),
           item('menu-save-encrypted', _openSaveEncrypted),
+          if (_ws.keyPath != null)
+            MenuGroup('menu-key', tr('menu-key'), [
+              item('menu-key-back-up', _backUpKey),
+              item('menu-key-restore', _restoreKey),
+              item('menu-key-where', _showKeyPlace),
+            ]),
           const MenuLine(),
           item(
             'menu-close-tab',
@@ -5654,3 +5842,6 @@ class _NumberDialogState extends State<_NumberDialog> {
     );
   }
 }
+
+/// What the browser is open for, when it is for the key.
+enum _KeyTask { backUp, restore }
