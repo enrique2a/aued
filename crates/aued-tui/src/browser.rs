@@ -235,7 +235,7 @@ mod tests {
         fs::create_dir_all(dir.join("docs")).unwrap();
         fs::write(dir.join("notas ñ 你好.txt"), "x").unwrap();
         fs::write(dir.join("nota2.txt"), "x").unwrap();
-        fs::canonicalize(dir).unwrap()
+        aued_core::files::canonical(&dir)
     }
 
     fn cleanup(dir: &Path) {

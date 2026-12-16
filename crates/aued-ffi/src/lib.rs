@@ -2527,7 +2527,7 @@ mod tests {
 
     #[test]
     fn browser_lists_filters_and_saves() {
-        let dir = fs::canonicalize(temp_dir("browser")).unwrap();
+        let dir = aued_core::files::canonical(&temp_dir("browser"));
         fs::create_dir(dir.join("docs")).unwrap();
         fs::write(dir.join("nota ñ.txt"), "x").unwrap();
         unsafe {
@@ -2561,7 +2561,7 @@ mod tests {
 
     #[test]
     fn browser_open_mode_and_typed_paths() {
-        let dir = fs::canonicalize(temp_dir("browser_open")).unwrap();
+        let dir = aued_core::files::canonical(&temp_dir("browser_open"));
         fs::create_dir(dir.join("docs")).unwrap();
         unsafe {
             let b = browser_at(0, &dir);

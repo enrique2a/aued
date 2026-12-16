@@ -175,7 +175,7 @@ impl Browser {
 
     /// Shows `dir` with an empty filter, selecting `select` if given.
     fn go_to(&mut self, dir: &Path, select: Option<&str>) -> Result<(), BrowserError> {
-        let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let dir = files::canonical(dir);
         let entries = files::list_dir(&dir).map_err(|e| BrowserError::FolderOpenFailed {
             dir: dir.clone(),
             error: e.to_string(),
@@ -255,7 +255,7 @@ mod tests {
             .join("root");
         cleanup(&dir);
         fs::create_dir_all(&dir).unwrap();
-        fs::canonicalize(dir).unwrap()
+        files::canonical(&dir)
     }
 
     /// Removes a test folder together with its own parent folder.

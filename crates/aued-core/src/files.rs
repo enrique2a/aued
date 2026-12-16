@@ -26,6 +26,34 @@ fn fold(text: &str) -> String {
     text.chars().map(fold_char).collect()
 }
 
+/// The full, real path of `path` (symbolic links and `..` resolved), or
+/// `path` as given if that fails. On Windows without the `\\?\` prefix
+/// the system adds (`\\?\C:\docs` is shown as `C:\docs`), which people
+/// don't recognize and some programs don't take.
+pub fn canonical(path: &Path) -> PathBuf {
+    match fs::canonicalize(path) {
+        Ok(real) if cfg!(windows) => match real.to_str().and_then(strip_verbatim) {
+            Some(plain) => PathBuf::from(plain),
+            None => real,
+        },
+        Ok(real) => real,
+        Err(_) => path.to_path_buf(),
+    }
+}
+
+/// A Windows path without its `\\?\` prefix: `\\?\C:\a` is `C:\a` and
+/// `\\?\UNC\server\share` is `\\server\share`. `None` for any other path,
+/// which stays as it is.
+fn strip_verbatim(path: &str) -> Option<String> {
+    let rest = path.strip_prefix(r"\\?\")?;
+    if let Some(share) = rest.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    let drive = rest.as_bytes();
+    let is_drive = drive.len() >= 2 && drive[0].is_ascii_alphabetic() && drive[1] == b':';
+    is_drive.then(|| rest.to_string())
+}
+
 /// The entries of `dir`: folders first, then files, each group
 /// alphabetical ignoring case and accents (so "Árbol" sorts next to
 /// "arbol", not after "zeta"). Symlinks count as
@@ -122,6 +150,34 @@ pub fn path_kind(path: &Path) -> PathKind {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_windows_verbatim_prefix_is_dropped() {
+        assert_eq!(
+            strip_verbatim(r"\\?\C:\Users\ana\aued").as_deref(),
+            Some(r"C:\Users\ana\aued")
+        );
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\server\share\docs").as_deref(),
+            Some(r"\\server\share\docs")
+        );
+        assert_eq!(strip_verbatim(r"C:\plain"), None, "already plain");
+        assert_eq!(strip_verbatim("/home/ana"), None);
+        assert_eq!(
+            strip_verbatim(r"\\?\Volume{1234}\x"),
+            None,
+            "no drive letter: kept"
+        );
+    }
+
+    #[test]
+    fn canonical_resolves_or_keeps_the_path() {
+        let missing = Path::new("/no/such/folder/aued");
+        assert_eq!(canonical(missing), missing);
+        let here = canonical(Path::new("."));
+        assert!(here.is_absolute());
+        assert!(!here.to_string_lossy().starts_with(r"\\?\"));
+    }
+
     use super::*;
 
     fn entry(name: &str, is_dir: bool) -> Entry {
