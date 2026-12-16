@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'src/about.dart';
 import 'src/aued_ffi.dart';
 import 'src/editor_app.dart';
+import 'src/file_dialogs.dart';
 import 'src/window.dart';
 import 'src/storage.dart';
 
@@ -52,6 +53,9 @@ Future<void> main(List<String> args) async {
       askPasswords: askPasswords,
       window: window,
       storage: Platform.isAndroid ? const Storage() : null,
+      fileDialogs: Platform.isLinux || Platform.isWindows
+          ? const NativeFileDialogs()
+          : null,
     ),
   );
 }

@@ -136,6 +136,14 @@ Work in progress. What works:
   created by the first save. An existing file asks before it's replaced,
   in a dialog where y (s in Spanish) or Yes replaces and n, Esc, Enter or
   No goes back.
+- View ▸ System file dialogs (Linux and Windows): Open and Save as use
+  the system's own dialogs instead (on Linux GTK's, or the desktop's
+  through its portal; on Windows Explorer's), starting in the current
+  file's folder. Open takes several files at once, each in its own tab;
+  Save as offers the tab's name, and the dialog itself asks before
+  replacing a file. On at first, except over remote desktop, where the
+  browser's large rows suit a finger; saved as `system_file_dialogs`. If
+  the dialog can't be shown, the browser is used.
 - A scroll bar at the right: dragging its thumb scrolls (showing the
   line it reaches, as "Line 550,000 of 1,117,000"), and pressing the
   track moves a screen, repeating while held; the cursor stays where it
@@ -249,7 +257,7 @@ Work in progress. What works:
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands, Duplicate line, Delete line and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,
-  Unsplit, Other view, Edit panel, Key bar, Keyboard on tap and Keyboard suggestions (phones),
+  Unsplit, Other view, Edit panel, Key bar, System file dialogs (desktops), Keyboard on tap and Keyboard suggestions (phones),
   Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to

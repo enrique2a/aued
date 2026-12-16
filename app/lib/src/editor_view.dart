@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'about.dart';
 import 'rename.dart';
 import 'ask.dart';
+import 'file_dialogs.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
 import 'editor_app.dart'
@@ -59,6 +60,7 @@ class EditorView extends StatefulWidget {
     this.languageChoice,
     this.window,
     this.storage,
+    this.fileDialogs,
     this.recent,
     this.preferences,
     this.remoteSession = false,
@@ -88,6 +90,11 @@ class EditorView extends StatefulWidget {
 
   /// On Android, access to the shared storage; null elsewhere.
   final Storage? storage;
+
+  /// The platform's Open and Save dialogs, used in place of the file
+  /// browser while View ▸ System file dialogs is on; null where there
+  /// are none.
+  final FileDialogs? fileDialogs;
 
   final Workspace workspace;
   final Translate tr;
@@ -761,12 +768,83 @@ class EditorViewState extends State<EditorView>
     _focusEditor();
   }
 
-  /// Opens the Save as browser in the current file's folder (else the
+  /// Save as: the platform's dialog while View ▸ System file dialogs is
+  /// on, else the browser, both in the current file's folder (else the
   /// current folder, else home).
-  Future<void> _openSaveAs() => _browseFrom(BrowserMode.save);
+  Future<void> _openSaveAs() async {
+    if (await _saveAsInDialog()) return;
+    await _browseFrom(BrowserMode.save);
+  }
 
-  /// Ctrl+O: the browser in Open mode, in the current file's folder.
-  Future<void> _openOpen() => _browseFrom(BrowserMode.open);
+  /// Ctrl+O: the platform's dialog (several files at once, each in a
+  /// tab) or the browser in Open mode, in the current file's folder.
+  Future<void> _openOpen() async {
+    if (await _openInDialog()) return;
+    await _browseFrom(BrowserMode.open);
+  }
+
+  /// View ▸ System file dialogs (desktops): Open and Save as use the
+  /// platform's own dialogs; off, the app's file browser. On at first,
+  /// except over remote desktop, where the browser's large rows suit a
+  /// finger better. Saved.
+  late bool _systemDialogs =
+      widget.preferences?.flag(
+        _systemDialogsSetting,
+        orElse: !widget.remoteSession,
+      ) ??
+      !widget.remoteSession;
+  static const _systemDialogsSetting = 'system_file_dialogs';
+
+  @visibleForTesting
+  bool get systemFileDialogs => _systemDialogs;
+
+  void _toggleSystemDialogs() {
+    setState(() => _systemDialogs = !_systemDialogs);
+    widget.preferences?.setFlag(_systemDialogsSetting, _systemDialogs);
+  }
+
+  /// The platform's dialogs, if there are any and they are wanted.
+  FileDialogs? get _dialogs => _systemDialogs ? widget.fileDialogs : null;
+
+  /// Opens the files picked in the platform's dialog. False if there is
+  /// no dialog (or it failed), for the browser to be used instead.
+  Future<bool> _openInDialog() async {
+    final dialogs = _dialogs;
+    if (dialogs == null) return false;
+    final paths = await dialogs.open(
+      folder: folderOf(_ws.tabPath(_ws.activeTab)),
+      title: widget.tr('dialog-open-title'),
+      allFiles: widget.tr('dialog-all-files'),
+    );
+    if (paths == null || !mounted) return paths != null;
+    if (_browser != null) _closeBrowser();
+    for (final path in paths) {
+      _openFile(path);
+    }
+    _focusEditor();
+    return true;
+  }
+
+  /// Saves the active tab where the platform's dialog says, which asked
+  /// itself before replacing a file. False if there is no dialog (or it
+  /// failed), for the browser to be used instead.
+  Future<bool> _saveAsInDialog() async {
+    final dialogs = _dialogs;
+    if (dialogs == null) return false;
+    final tab = _ws.activeTab;
+    final path = _ws.tabPath(tab);
+    final paths = await dialogs.save(
+      folder: folderOf(path),
+      name: _ws.tabName(tab) ?? (path == null ? '' : shortName(path)),
+      title: widget.tr('dialog-save-title'),
+      allFiles: widget.tr('dialog-all-files'),
+    );
+    if (paths == null || !mounted) return paths != null;
+    if (_browser != null) _closeBrowser();
+    if (paths.isNotEmpty) await _saveTo(paths.first);
+    _focusEditor();
+    return true;
+  }
 
   Future<void> _browseFrom(BrowserMode mode) async {
     final (dir, note) = await _startFolder();
@@ -870,8 +948,8 @@ class EditorViewState extends State<EditorView>
             : widget.tr('saved-as', {'file': file}),
       );
     } on AuedFileException catch (e) {
-      // Stay in the browser to pick another place.
-      _fieldFocus.requestFocus();
+      // Stay in the browser (if any) to pick another place.
+      if (_browser != null) _fieldFocus.requestFocus();
       _say(widget.tr('save-failed', {'error': _fileError(e)}));
     }
   }
@@ -3034,8 +3112,15 @@ class EditorViewState extends State<EditorView>
         final id = _ws.tabId(_ws.activeTab);
         if (_ws.tabPath(_ws.activeTab) == null) {
           await _openSaveAs();
-          // No browser (it could not open): nothing was saved.
-          if (!mounted || _browser == null) return false;
+          if (!mounted) return false;
+          // No browser: saved in the platform's dialog, or not at all
+          // (cancelled, failed, or the browser could not open).
+          if (_browser == null) {
+            final now = _ws.tabIndexOf(id);
+            return now != null &&
+                _ws.tabPath(now) != null &&
+                !_ws.tabIsDirty(now);
+          }
           _finishSaveAs();
           final waiter = Completer<bool>();
           _saveAsWaiter = (id, waiter);
@@ -4517,6 +4602,12 @@ class EditorViewState extends State<EditorView>
           ]),
         item('menu-edit-panel', _toggleEditPanel, checked: _panelShown),
         item('menu-key-bar', _toggleKeyBar, checked: _keyBarShown),
+        if (widget.fileDialogs != null)
+          item(
+            'menu-system-file-dialogs',
+            _toggleSystemDialogs,
+            checked: _systemDialogs,
+          ),
         if (touchPlatform) ...[
           item(
             'menu-keyboard-on-tap',

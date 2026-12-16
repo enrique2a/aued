@@ -12,6 +12,9 @@ struct _MyApplication {
   GtkWindow* window;
   // aued/window: lets the app size its own window (see lib/src/window.dart).
   FlMethodChannel* window_channel;
+  // aued/dialogs: the system's Open and Save dialogs (see
+  // lib/src/file_dialogs.dart).
+  FlMethodChannel* dialogs_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -98,6 +101,69 @@ static void window_call_cb(FlMethodChannel* channel, FlMethodCall* call,
   fl_method_call_respond_success(call, result, nullptr);
 }
 
+static const gchar* get_string(FlValue* map, const char* key) {
+  FlValue* value = map != nullptr && fl_value_get_type(map) == FL_VALUE_TYPE_MAP
+                       ? fl_value_lookup_string(map, key)
+                       : nullptr;
+  return value != nullptr && fl_value_get_type(value) == FL_VALUE_TYPE_STRING
+             ? fl_value_get_string(value)
+             : "";
+}
+
+// The dialog's answer: the chosen paths, none if it was cancelled.
+static void dialog_response_cb(GtkNativeDialog* dialog, gint response,
+                               gpointer user_data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(user_data);
+  g_autoptr(FlValue) paths = fl_value_new_list();
+  if (response == GTK_RESPONSE_ACCEPT) {
+    GSList* files = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(dialog));
+    for (GSList* f = files; f != nullptr; f = f->next) {
+      fl_value_append_take(paths,
+                           fl_value_new_string(static_cast<gchar*>(f->data)));
+    }
+    g_slist_free_full(files, g_free);
+  }
+  fl_method_call_respond_success(call, paths, nullptr);
+  g_object_unref(dialog);
+}
+
+// "open" and "save": a GtkFileChooserNative (the desktop's own dialog
+// through the portal where there is one), answered when it closes. The
+// texts come from the app, translated; GTK names the buttons.
+static void dialogs_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                            gpointer user_data) {
+  GtkWindow* window = MY_APPLICATION(user_data)->window;
+  const gchar* method = fl_method_call_get_name(call);
+  FlValue* args = fl_method_call_get_args(call);
+  const bool open = strcmp(method, "open") == 0;
+  if (!open && strcmp(method, "save") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  GtkFileChooserNative* dialog = gtk_file_chooser_native_new(
+      get_string(args, "title"), window,
+      open ? GTK_FILE_CHOOSER_ACTION_OPEN : GTK_FILE_CHOOSER_ACTION_SAVE,
+      nullptr, nullptr);
+  GtkFileChooser* chooser = GTK_FILE_CHOOSER(dialog);
+  gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(dialog), TRUE);
+  GtkFileFilter* all = gtk_file_filter_new();
+  gtk_file_filter_set_name(all, get_string(args, "all_files"));
+  gtk_file_filter_add_pattern(all, "*");
+  gtk_file_chooser_add_filter(chooser, all);
+  const gchar* folder = get_string(args, "folder");
+  if (folder[0] != '\0') gtk_file_chooser_set_current_folder(chooser, folder);
+  if (open) {
+    gtk_file_chooser_set_select_multiple(chooser, TRUE);
+  } else {
+    gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
+    const gchar* name = get_string(args, "name");
+    if (name[0] != '\0') gtk_file_chooser_set_current_name(chooser, name);
+  }
+  g_signal_connect(dialog, "response", G_CALLBACK(dialog_response_cb),
+                   g_object_ref(call));
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(dialog));
+}
+
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
   gtk_widget_show(gtk_widget_get_toplevel(GTK_WIDGET(view)));
@@ -150,6 +216,11 @@ static void my_application_activate(GApplication* application) {
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->window_channel,
                                             window_call_cb, self, nullptr);
+  self->dialogs_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)), "aued/dialogs",
+      FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->dialogs_channel,
+                                            dialogs_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -198,6 +269,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->dialogs_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

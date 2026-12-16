@@ -218,7 +218,7 @@ help-text-app =
     F10 / Ctrl+H    This help
     Ctrl+Q          Quit (asks if there are unsaved changes)
     F11             Full screen on or off; the Window menu also maximizes, enlarges, shrinks or fits the window to the screen
-    View menu       Line numbers: show or hide them; Highlight selection matches: other places with the selected text (one line, 2 characters or more, ignoring case and accents) get a soft background and marks on the scroll bar; Keyboard suggestions (phones): the keyboard suggests and corrects words, checks spelling and grammar, and takes voice; off, it leaves what is typed alone; Keyboard on tap (phones): off, a tap only moves the cursor and the keyboard comes with ⌨ or a long press; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
+    View menu       Line numbers: show or hide them; Highlight selection matches: other places with the selected text (one line, 2 characters or more, ignoring case and accents) get a soft background and marks on the scroll bar; Keyboard suggestions (phones): the keyboard suggests and corrects words, checks spelling and grammar, and takes voice; off, it leaves what is typed alone; Keyboard on tap (phones): off, a tap only moves the cursor and the keyboard comes with ⌨ or a long press; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop; System file dialogs (desktops): Open and Save as use the system's own dialogs; off, the app's file browser
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
 context-show-keyboard = Show keyboard
 context-hide-keyboard = Hide keyboard
@@ -294,6 +294,10 @@ theme-light = Light
 theme-dark = Dark
 menu-edit-panel = Edit panel
 menu-key-bar = Key bar
+menu-system-file-dialogs = System file dialogs
+dialog-open-title = Open
+dialog-save-title = Save as
+dialog-all-files = All files
 menu-keyboard-on-tap = Keyboard on tap
 menu-keyboard-suggestions = Keyboard suggestions
 keybar-esc = Esc

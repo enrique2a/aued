@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi.dart';
 import 'editor_view.dart';
+import 'file_dialogs.dart';
 import 'window.dart';
 import 'preferences.dart';
 import 'recent.dart';
@@ -154,7 +155,11 @@ class AuedApp extends StatefulWidget {
     this.askPasswords = const [],
     this.window,
     this.storage,
+    this.fileDialogs,
   });
+
+  /// The platform's Open and Save dialogs (desktops).
+  final FileDialogs? fileDialogs;
 
   /// Files from the command line that need their password.
   final List<String> askPasswords;
@@ -247,6 +252,7 @@ class _AuedAppState extends State<AuedApp> {
     askPasswords: widget.askPasswords,
     window: widget.window,
     storage: widget.storage,
+    fileDialogs: widget.fileDialogs,
     recent: _recent,
     preferences: _preferences,
     remoteSession: _remoteSession,
@@ -283,7 +289,11 @@ class EditorApp extends StatefulWidget {
     this.recent,
     this.preferences,
     this.remoteSession = false,
+    this.fileDialogs,
   });
+
+  /// The platform's Open and Save dialogs (desktops); null for none.
+  final FileDialogs? fileDialogs;
 
   /// The app's settings; null keeps them for this run only.
   final Preferences? preferences;
@@ -369,6 +379,7 @@ class _EditorAppState extends State<EditorApp> {
           languageChoice: widget.languageChoice,
           window: widget.window,
           storage: widget.storage,
+          fileDialogs: widget.fileDialogs,
           recent: widget.recent,
           preferences: widget.preferences,
           remoteSession: widget.remoteSession,
