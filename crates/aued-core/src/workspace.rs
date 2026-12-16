@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use crate::buffer::{Buffer, Caret};
 use crate::crypt::Keys;
 
+mod groups;
+
+pub use groups::{GroupSide, MAX_COLUMNS, MAX_ROWS};
+
 /// A collection of open documents (tabs), with one active at a time.
 ///
 /// Always holds at least one buffer; closing the last one replaces it with
@@ -14,17 +18,24 @@ use crate::crypt::Keys;
 /// interface can keep its own state per tab (such as the scroll position)
 /// while tabs move and close.
 ///
-/// The window may be split into two views (see [`Workspace::split`]),
-/// each showing a tab, the same one or not; each view has its own cursor
-/// and selection in it. The focused view's tab is the active tab.
+/// The window may be split into groups (views), as VS Code does: up to
+/// [`MAX_COLUMNS`] columns of up to [`MAX_ROWS`] groups each. Each group
+/// holds tabs of its own and shows one of them; a document can be in
+/// several groups at once (a clone), each with its own cursor and
+/// selection in it. The focused group's tab is the active tab. See
+/// [`Workspace::split_right`].
 pub struct Workspace {
     buffers: Vec<Buffer>,
     /// Alongside `buffers`, one per tab.
     tabs: Vec<TabMeta>,
     next_id: u64,
     active: usize,
-    /// One or two; `views[focused]` shows the active tab.
+    /// The groups, column by column and top to bottom in each;
+    /// `views[focused]` shows the active tab. Every tab is in one at
+    /// least.
     views: Vec<View>,
+    /// How many groups each column has, left to right.
+    columns: Vec<usize>,
     focused: usize,
     next_view: u32,
     /// The key for encrypted files; none until [`Workspace::use_key_file`].
@@ -43,16 +54,16 @@ struct TabMeta {
     name: Option<String>,
 }
 
-/// A view: the tab it shows, by tab id, and its own id, under which the
-/// documents keep its caret while another view edits them.
-#[derive(Clone, Copy, Debug)]
+/// A group (a view): its own id, under which the documents keep its
+/// caret while another group edits them, the tabs it holds and the one
+/// it shows, by tab id.
+#[derive(Clone, Debug)]
 struct View {
     id: u32,
     tab: u64,
+    /// Its tabs, among them `tab`; shown in the workspace's tab order.
+    members: Vec<u64>,
 }
-
-/// The most views the window is split into.
-pub const MAX_VIEWS: usize = 2;
 
 impl TabMeta {
     fn new(id: u64) -> Self {
@@ -71,7 +82,12 @@ impl Workspace {
             tabs: vec![TabMeta::new(0)],
             next_id: 1,
             active: 0,
-            views: vec![View { id: 0, tab: 0 }],
+            views: vec![View {
+                id: 0,
+                tab: 0,
+                members: vec![0],
+            }],
+            columns: vec![1],
             focused: 0,
             next_view: 1,
             keys: Keys::new(None),
@@ -158,33 +174,34 @@ impl Workspace {
         Ok(self.add(Buffer::new_with_path(path)))
     }
 
-    /// Adds `buffer` as the active tab: in place of the active tab if that
-    /// is empty, untitled and unchanged (and no other view shows it), else
-    /// after the others.
+    /// Adds `buffer` as the active tab, in the focused group: in place of
+    /// the active tab if that is empty, untitled and unchanged (and in no
+    /// other group), else after the others.
     fn add(&mut self, buffer: Buffer) -> usize {
         let id = self.fresh_id();
         let current = &self.buffers[self.active];
         let active_id = self.tabs[self.active].id;
-        let shown_elsewhere = self
-            .views
-            .iter()
-            .enumerate()
-            .any(|(i, v)| i != self.focused && v.tab == active_id);
         // A name given to it is a reason to keep it, as text would be.
         if current.path().is_none()
             && current.len_chars() == 0
             && !current.is_dirty()
             && self.tabs[self.active].name.is_none()
-            && !shown_elsewhere
+            && self.holders(active_id) == 1
         {
             self.buffers[self.active] = buffer;
             self.tabs[self.active] = TabMeta::new(id);
+            let view = &mut self.views[self.focused];
+            view.tab = id;
+            for member in &mut view.members {
+                if *member == active_id {
+                    *member = id;
+                }
+            }
         } else {
             self.buffers.push(buffer);
             self.tabs.push(TabMeta::new(id));
-            self.active = self.buffers.len() - 1;
+            self.show(self.focused, id);
         }
-        self.sync_views();
         self.active
     }
 
@@ -276,14 +293,13 @@ impl Workspace {
     }
 
     /// Adds an empty, untitled tab right after the active one, as VS Code
-    /// does, and makes it active.
+    /// does, in the focused group, and makes it active.
     pub fn new_tab(&mut self) -> usize {
         let id = self.fresh_id();
         let at = self.active + 1;
         self.buffers.insert(at, Buffer::new());
         self.tabs.insert(at, TabMeta::new(id));
-        self.active = at;
-        self.sync_views();
+        self.show(self.focused, id);
         self.active
     }
 
@@ -311,173 +327,38 @@ impl Workspace {
         true
     }
 
-    /// Closes the buffer at `index`. If it was the only one, a fresh empty
-    /// buffer takes its place.
+    /// Closes the document at `index`, in every group. A group showing it
+    /// shows its next tab instead, except that a group other than the
+    /// focused one goes, its other tabs joining the focused group (as the
+    /// other view of a split did). If it was the only document, a fresh
+    /// empty one takes its place. See [`Workspace::close_in_group`].
     pub fn close(&mut self, index: usize) {
-        if index >= self.buffers.len() {
+        let Some(id) = self.id(index) else {
             return;
-        }
-        self.buffers.remove(index);
-        self.tabs.remove(index);
-        if self.buffers.is_empty() {
-            let id = self.fresh_id();
-            self.buffers.push(Buffer::new());
-            self.tabs.push(TabMeta::new(id));
-        }
-        // Tabs after the closed one shift left, so the active document
-        // keeps its index only if it was before it.
-        if index < self.active || self.active >= self.buffers.len() {
-            self.active -= 1;
-        }
-        self.sync_views();
-    }
-
-    /// Shows the tab at `index` in the focused view, as the active tab.
-    pub fn switch_to(&mut self, index: usize) -> bool {
-        if index < self.buffers.len() {
-            self.active = index;
-            self.sync_views();
-            true
-        } else {
-            false
-        }
-    }
-
-    // ------------------------------------------------------------ views
-
-    /// After the active tab changed: the focused view shows it, keeping
-    /// its caret in the tab it left and taking back the one it had in
-    /// this tab; a view whose tab was closed goes, unsplitting.
-    fn sync_views(&mut self) {
-        let now = self.tabs[self.active].id;
-        let View { id, tab: before } = self.views[self.focused];
-        if before != now {
-            if let Some(i) = self.index_of(before) {
-                self.buffers[i].park(id);
-            }
-            self.buffers[self.active].unpark(id);
-            self.views[self.focused].tab = now;
-        }
-        let gone: Vec<u32> = self
-            .views
-            .iter()
-            .enumerate()
-            .filter(|&(i, v)| i != self.focused && self.index_of(v.tab).is_none())
-            .map(|(_, v)| v.id)
-            .collect();
-        for id in gone {
-            self.drop_view(id);
-        }
-    }
-
-    /// Removes the view with `id` (never the focused one) and what the
-    /// documents kept for it.
-    fn drop_view(&mut self, id: u32) {
-        let focused_id = self.views[self.focused].id;
-        self.views.retain(|v| v.id != id);
-        self.focused = self
-            .views
-            .iter()
-            .position(|v| v.id == focused_id)
-            .unwrap_or(0);
-        for buffer in &mut self.buffers {
-            buffer.forget(id);
-        }
-    }
-
-    /// How many views the window is split into: 1 or 2.
-    pub fn view_count(&self) -> usize {
-        self.views.len()
-    }
-
-    /// The view being edited, whose tab is the active tab.
-    pub fn focused_view(&self) -> usize {
-        self.focused
-    }
-
-    /// The index of the tab `view` shows.
-    pub fn view_tab(&self, view: usize) -> Option<usize> {
-        self.index_of(self.views.get(view)?.tab)
-    }
-
-    /// Where `view` has its cursor, mark and column selection in its tab.
-    pub fn view_caret(&self, view: usize) -> Option<Caret> {
-        if view == self.focused {
-            return Some(self.active().caret());
-        }
-        let v = self.views.get(view)?;
-        let buffer = &self.buffers[self.index_of(v.tab)?];
-        // Parked when it lost the focus; failing that, where the tab is.
-        Some(buffer.parked(v.id).unwrap_or_else(|| buffer.caret()))
-    }
-
-    /// Splits the window: a second view shows the active tab, from the
-    /// same place, and takes the focus. False if there are two already.
-    pub fn split(&mut self) -> bool {
-        if self.views.len() >= MAX_VIEWS {
-            return false;
-        }
-        let old = self.views[self.focused].id;
-        self.buffers[self.active].park(old);
-        let id = self.next_view;
-        self.next_view += 1;
-        self.views.insert(
-            self.focused + 1,
-            View {
-                id,
-                tab: self.tabs[self.active].id,
-            },
-        );
-        self.focused += 1;
-        true
-    }
-
-    /// Back to one view: the focused one stays.
-    pub fn unsplit(&mut self) {
-        let others: Vec<u32> = self
-            .views
-            .iter()
-            .enumerate()
-            .filter(|&(i, _)| i != self.focused)
-            .map(|(_, v)| v.id)
-            .collect();
-        for id in others {
-            self.drop_view(id);
-        }
-    }
-
-    /// Edits in `view` from now on: its tab becomes the active tab, with
-    /// its caret. False if there is no such view.
-    pub fn focus_view(&mut self, view: usize) -> bool {
-        if view >= self.views.len() {
-            return false;
-        }
-        if view == self.focused {
-            return true;
-        }
-        let Some(index) = self.index_of(self.views[view].tab) else {
-            return false;
         };
-        let leaving = self.views[self.focused].id;
-        self.buffers[self.active].park(leaving);
-        self.focused = view;
-        self.active = index;
-        self.buffers[index].unpark(self.views[view].id);
-        true
+        let going: Vec<u32> = self
+            .views
+            .iter()
+            .enumerate()
+            .filter(|&(g, v)| g != self.focused && v.tab == id)
+            .map(|(_, v)| v.id)
+            .collect();
+        for view in going {
+            self.drop_group(view);
+        }
+        self.remove_document(index);
     }
 
-    /// Shows the tab at `index` in the other view, splitting the window
-    /// first if it isn't, and edits there (a tab's "Open in other view").
-    pub fn show_in_other_view(&mut self, index: usize) -> bool {
-        if index >= self.buffers.len() {
-            return false;
+    /// Shows the tab at `index` in the focused group (taking it in if it
+    /// wasn't there), as the active tab.
+    pub fn switch_to(&mut self, index: usize) -> bool {
+        match self.id(index) {
+            Some(id) => {
+                self.show(self.focused, id);
+                true
+            }
+            None => false,
         }
-        if self.views.len() < MAX_VIEWS {
-            self.split();
-        } else {
-            self.focus_view((self.focused + 1) % self.views.len());
-        }
-        self.switch_to(index)
     }
 
     pub fn active_index(&self) -> usize {

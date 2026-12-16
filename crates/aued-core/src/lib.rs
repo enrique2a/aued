@@ -13,7 +13,7 @@ pub mod settings;
 mod workspace;
 
 pub use buffer::{Block, BlockMove, Buffer, Caret};
-pub use workspace::Workspace;
+pub use workspace::{GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 pub const NAME: &str = "aued-core";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
