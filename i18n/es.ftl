@@ -220,7 +220,7 @@ help-text-app =
     F10 / Ctrl+H    Esta ayuda
     Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
     F11             Pantalla completa sí o no; el menú Ventana también maximiza, agranda, achica o ajusta la ventana a la pantalla
-    Menú Ver        Números de línea: mostrarlos u ocultarlos; Resaltar coincidencias de la selección: los otros lugares con el texto seleccionado (una línea, 2 caracteres o más, sin distinguir mayúsculas ni acentos) se marcan con un fondo suave y en la barra de desplazamiento; Sugerencias del teclado (teléfonos): el teclado sugiere y corrige palabras, revisa ortografía y gramática, y acepta voz; si se quita, no cambia lo que se escribe; Teclado al tocar (teléfonos): si se quita, tocar solo mueve el cursor y el teclado sale con ⌨ o una pulsación larga; Barra de teclas: Esc, Ctrl, Alt, Mayús, flechas y más sobre el teclado del teléfono (toca Ctrl, Alt o Mayús para la siguiente tecla, mantén pulsado para dejarla activa; ⌨ oculta o muestra el teclado); Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto; Diálogos de archivos del sistema (escritorio): Abrir y Guardar como usan los diálogos del sistema; desactivado, el explorador de archivos de la aplicación
+    Menú Ver        Números de línea: mostrarlos u ocultarlos; Resaltar coincidencias de la selección: los otros lugares con el texto seleccionado (una línea, 2 caracteres o más, sin distinguir mayúsculas ni acentos) se marcan con un fondo suave y en la barra de desplazamiento; Sugerencias del teclado (teléfonos): el teclado sugiere y corrige palabras, revisa ortografía y gramática, y acepta voz; si se quita, no cambia lo que se escribe; Teclado al tocar (teléfonos): si se quita, tocar solo mueve el cursor y el teclado sale con ⌨ o una pulsación larga; Barra de teclas: Esc, Ctrl, Alt, Mayús, flechas y más sobre el teclado del teléfono (toca Ctrl, Alt o Mayús para la siguiente tecla, mantén pulsado para dejarla activa; ⌨ oculta o muestra el teclado); Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto; Diálogos de archivos del sistema (escritorio): Abrir y Guardar como usan los diálogos del sistema; desactivado, el explorador de archivos de la aplicación; Reabrir archivos al iniciar: los archivos de cada vista se vuelven a abrir en ella la próxima vez (desactivado, las vistas y sus tamaños vuelven igual)
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
 context-show-keyboard = Mostrar teclado
 context-hide-keyboard = Ocultar teclado
@@ -302,6 +302,8 @@ theme-dark = Oscuro
 menu-edit-panel = Panel de edición
 menu-key-bar = Barra de teclas
 menu-system-file-dialogs = Diálogos de archivos del sistema
+menu-reopen-files = Reabrir archivos al iniciar
+reopen-failed = No se pudieron reabrir { $count } archivos de la última sesión
 dialog-open-title = Abrir
 dialog-save-title = Guardar como
 dialog-all-files = Todos los archivos

@@ -5,6 +5,7 @@
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
+import 'package:aued/src/layout.dart';
 import 'package:aued/src/preferences.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -27,6 +28,10 @@ void main() {
     saved = {};
   });
   tearDown(() => ws.dispose());
+
+  /// The views as kept for next time.
+  SavedLayout? layout() =>
+      SavedLayout.decode(saved['layout'], maxColumns: 5, maxRows: 3);
 
   String tr(String key, [Map<String, String> args = const {}]) =>
       lib.translate('en', key, args);
@@ -63,12 +68,12 @@ void main() {
     expect(divider, findsOneWidget);
     // A phone puts the other view above.
     expect(tester.getCenter(other).dy, lessThan(tester.getCenter(divider).dy));
-    expect(saved['split'], 'down');
+    expect(layout()!.columns, [2], reason: 'kept for next time');
 
     await ctrlBackslash(tester);
     expect(ws.viewCount, 1);
     expect(other, findsNothing);
-    expect(saved['split'], 'off');
+    expect(layout()!.columns, [1]);
   });
 
   testWidgets('a tap on the other view edits there, the cursor where it '
@@ -146,21 +151,21 @@ void main() {
       await show(tester, 'uno');
       await pickMenu(tester, 'menu-group-view', 'menu-split-right');
       expect(ws.viewCount, 2);
-      expect(saved['split'], 'right');
+      expect(layout()!.columns, [1, 1]);
       final left = tester.getCenter(other).dx;
       expect(left, lessThan(tester.getCenter(divider).dx));
       final before = tester.getCenter(divider).dx;
       await tester.drag(divider, const Offset(100, 0));
       await tester.pumpAndSettle();
       expect(tester.getCenter(divider).dx, closeTo(before + 100, 2));
-      expect(double.parse(saved['split_ratio']!), greaterThan(0.5));
+      expect(layout()!.widths.first, greaterThan(0.5));
 
       await tester.tap(divider);
       await tester.pump(const Duration(milliseconds: 50));
       await tester.tap(divider);
       await tester.pumpAndSettle();
       expect(tester.getCenter(divider).dx, closeTo(before, 2));
-      expect(saved['split_ratio'], '0.500');
+      expect(layout()!.widths.first, 0.5);
 
       await pickMenu(tester, 'menu-group-view', 'menu-unsplit');
       expect(ws.viewCount, 1);
@@ -168,7 +173,7 @@ void main() {
     variant: TargetPlatformVariant.only(TargetPlatform.linux),
   );
 
-  testWidgets('a saved split comes back', (tester) async {
+  testWidgets('a split saved by an older version comes back', (tester) async {
     saved['split'] = 'down';
     await show(tester, 'uno');
     expect(ws.viewCount, 2);
@@ -184,6 +189,6 @@ void main() {
     );
     await pickMenu(tester, 'menu-group-view', 'menu-split-down');
     expect(find.byKey(const Key('menu-split-right')), findsNothing);
-    expect(saved['split'], 'down');
+    expect(layout()!.columns, [2]);
   });
 }

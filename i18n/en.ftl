@@ -218,7 +218,7 @@ help-text-app =
     F10 / Ctrl+H    This help
     Ctrl+Q          Quit (asks if there are unsaved changes)
     F11             Full screen on or off; the Window menu also maximizes, enlarges, shrinks or fits the window to the screen
-    View menu       Line numbers: show or hide them; Highlight selection matches: other places with the selected text (one line, 2 characters or more, ignoring case and accents) get a soft background and marks on the scroll bar; Keyboard suggestions (phones): the keyboard suggests and corrects words, checks spelling and grammar, and takes voice; off, it leaves what is typed alone; Keyboard on tap (phones): off, a tap only moves the cursor and the keyboard comes with ⌨ or a long press; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop; System file dialogs (desktops): Open and Save as use the system's own dialogs; off, the app's file browser
+    View menu       Line numbers: show or hide them; Highlight selection matches: other places with the selected text (one line, 2 characters or more, ignoring case and accents) get a soft background and marks on the scroll bar; Keyboard suggestions (phones): the keyboard suggests and corrects words, checks spelling and grammar, and takes voice; off, it leaves what is typed alone; Keyboard on tap (phones): off, a tap only moves the cursor and the keyboard comes with ⌨ or a long press; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop; System file dialogs (desktops): Open and Save as use the system's own dialogs; off, the app's file browser; Reopen files at start: each view's files open again in it next time (off, the views and their sizes still come back)
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
 context-show-keyboard = Show keyboard
 context-hide-keyboard = Hide keyboard
@@ -300,6 +300,8 @@ theme-dark = Dark
 menu-edit-panel = Edit panel
 menu-key-bar = Key bar
 menu-system-file-dialogs = System file dialogs
+menu-reopen-files = Reopen files at start
+reopen-failed = Could not reopen { $count } of the last session's files
 dialog-open-title = Open
 dialog-save-title = Save as
 dialog-all-files = All files

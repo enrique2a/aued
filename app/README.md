@@ -65,8 +65,17 @@ Work in progress. What works:
   to resize them (a double click evens out the two beside it). A narrow
   view's strip keeps its + button, leaving Open, Save and the list
   (still in the menus) out. Phones split in two, one above the other
-  (Ctrl+\\ again unsplits). With two views, how the window is split and
-  the sizes are kept for next time (`split`, `split_ratio`).
+  (Ctrl+\\ again unsplits).
+- The views come back next time as they were left: their columns and
+  rows, their sizes, the one being edited and, while View ▸ Reopen files
+  at start is on (saved as `reopen_files`), each view's files, in order,
+  showing the one it showed. Untitled tabs and files with a password
+  aren't kept; a file that can't be opened any more is left out, and the
+  status line says how many were. Files named on the command line (or
+  opened with aued from a file manager) open in the view being edited,
+  shown. Everything is kept in the `layout` setting as it changes, so it
+  holds even if aued doesn't close normally. Off, the views and sizes
+  still come back, each on the tab aued starts with.
 - Open and Save buttons at the end of the strip, before the list button
   and +: Open shows the file browser as Ctrl+O does, and Save saves as
   Ctrl+S does (asking for a name if the tab is untitled); Save is shown
@@ -271,7 +280,7 @@ Work in progress. What works:
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands, Duplicate line, Delete line and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,
-  Unsplit, Next view, Edit panel, Key bar, System file dialogs (desktops), Keyboard on tap and Keyboard suggestions (phones),
+  Unsplit, Next view, Reopen files at start, Edit panel, Key bar, System file dialogs (desktops), Keyboard on tap and Keyboard suggestions (phones),
   Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to

@@ -2,9 +2,12 @@
 // above the other and its own tab strip; F6 going round them; a clone
 // closing without asking.
 
+import 'dart:io';
+
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
+import 'package:aued/src/layout.dart';
 import 'package:aued/src/preferences.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +28,10 @@ void main() {
     saved = {};
   });
   tearDown(() => ws.dispose());
+
+  /// The views as kept for next time.
+  SavedLayout? layout() =>
+      SavedLayout.decode(saved['layout'], maxColumns: 5, maxRows: 3);
 
   String tr(String key, [Map<String, String> args = const {}]) =>
       lib.translate('en', key, args);
@@ -72,7 +79,7 @@ void main() {
     expect(ws.groupColumns, [1, 1, 1, 1, 1]);
     await ctrlBackslash(tester);
     expect(ws.viewCount, 5, reason: 'five columns at most');
-    expect(saved['split'], 'right');
+    expect(layout()!.columns, [1, 1, 1, 1, 1], reason: 'kept');
     expect(find.byKey(const Key('tab-strip-bar')), findsNWidgets(5));
     expect(inGroup(0, 'tab-new'), findsOneWidget);
     expect(inGroup(0, 'tab-open'), findsNothing, reason: 'in the menu');
@@ -89,7 +96,7 @@ void main() {
 
     await pickMenu(tester, 'menu-group-view', 'menu-unsplit');
     expect(ws.viewCount, 1);
-    expect(saved['split'], 'off');
+    expect(layout()!.columns, [1]);
   }, variant: desktop);
 
   testWidgets('each group has its own tabs; a click on another group\'s '
@@ -224,5 +231,75 @@ void main() {
     expect(ws.groupTabs(0), [0, 1]);
     expect(ws.groupTabs(1), [0], reason: 'it left');
     expect((ws.focusedView, ws.activeTab), (0, 1));
+  }, variant: desktop);
+
+  /// Ends this run and starts aued again on the same settings, with a new
+  /// workspace (as from a command line naming no files).
+  Future<EditorViewState> restart(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    ws.dispose();
+    ws = lib.newWorkspace();
+    await tester.pumpWidget(
+      EditorApp(workspace: ws, tr: tr, preferences: Preferences.memory(saved)),
+    );
+    await tester.pump();
+    return tester.state<EditorViewState>(find.byType(EditorView));
+  }
+
+  String names(int view) =>
+      [for (final i in ws.groupTabs(view)) ws.tabPath(i)?.split('/').last]
+          .join(' ');
+
+  testWidgets('the views and their files come back next time; a missing '
+      'file is told', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('aued_groups_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    for (final name in ['a', 'b', 'c']) {
+      File('${dir.path}/$name.txt').writeAsStringSync(name);
+    }
+    ws.open('${dir.path}/a.txt');
+    ws.open('${dir.path}/b.txt');
+    await show(tester, '');
+    await ctrlBackslash(tester); // a clone of b.txt, to the right
+    ws.open('${dir.path}/c.txt');
+    await pickMenu(tester, 'menu-group-view', 'menu-split-down');
+    await tester.drag(
+      find.byKey(const Key('split-divider')).first,
+      const Offset(-100, 0),
+    );
+    await tester.pumpAndSettle();
+    final width = layout()!.widths.first;
+    expect(width, lessThan(0.5));
+
+    File('${dir.path}/a.txt').deleteSync();
+    await restart(tester);
+    expect(ws.groupColumns, [1, 2]);
+    expect(names(0), 'b.txt', reason: 'a.txt is gone');
+    expect(names(1), 'b.txt c.txt');
+    expect(names(2), 'c.txt');
+    expect(ws.focusedView, 2);
+    expect(layout()!.widths.first, closeTo(width, 0.001));
+    expect(
+      find.text("Could not reopen 1 of the last session's files"),
+      findsOneWidget,
+    );
+  }, variant: desktop);
+
+  testWidgets('with Reopen files at start off, the views come back without '
+      'their files', (tester) async {
+    final dir = Directory.systemTemp.createTempSync('aued_groups_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    File('${dir.path}/a.txt').writeAsStringSync('a');
+    ws.open('${dir.path}/a.txt');
+    await show(tester, '');
+    await ctrlBackslash(tester);
+    await pickMenu(tester, 'menu-group-view', 'menu-reopen-files');
+    expect(saved['reopen_files'], 'off');
+
+    final s = await restart(tester);
+    expect(s.reopenFiles, isFalse);
+    expect(ws.groupColumns, [1, 1]);
+    expect(ws.tabCount, 1);
+    expect(ws.tabPath(0), isNull, reason: 'an empty tab in both');
   }, variant: desktop);
 }

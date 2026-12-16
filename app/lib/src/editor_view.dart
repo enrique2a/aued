@@ -10,6 +10,7 @@ import 'about.dart';
 import 'rename.dart';
 import 'ask.dart';
 import 'file_dialogs.dart';
+import 'layout.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
 import 'editor_app.dart'
@@ -269,10 +270,38 @@ class EditorViewState extends State<EditorView>
   final Map<int, GlobalKey> _groupKeys = {};
   List<double> _columnShares = [1.0];
   final Map<int, List<double>> _rowShares = {};
-  late double _splitRatio = _savedSplitRatio();
+  late final double _splitRatio = _savedSplitRatio();
   final GlobalKey _editorKey = GlobalKey();
+  // Before the layout was kept whole: how a window of two views was
+  // split, and the first one's share. Read when there is no layout.
   static const _splitSetting = 'split';
   static const _splitRatioSetting = 'split_ratio';
+
+  /// The views as they are, kept for next time (see layout.dart): what was
+  /// last written, and a cheap summary of the views to see when to write
+  /// again.
+  static const _layoutSetting = 'layout';
+  String? _layoutSaved;
+  String? _layoutSummary;
+  bool _layoutPending = false;
+
+  /// A line between views being dragged: the sizes are kept once it is
+  /// let go.
+  bool _resizing = false;
+
+  /// View ▸ Reopen files at start: each view's files open again in it
+  /// next time. Off, the views and their sizes still come back. Saved.
+  late bool _reopenFiles =
+      widget.preferences?.flag(_reopenSetting, orElse: true) ?? true;
+  static const _reopenSetting = 'reopen_files';
+
+  @visibleForTesting
+  bool get reopenFiles => _reopenFiles;
+
+  void _toggleReopenFiles() {
+    setState(() => _reopenFiles = !_reopenFiles);
+    widget.preferences?.setFlag(_reopenSetting, _reopenFiles);
+  }
 
   /// Asks before the app quits with unsaved changes.
   late final AppLifecycleListener _lifecycle;
@@ -326,11 +355,7 @@ class EditorViewState extends State<EditorView>
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
-    // Split as it was last time, the other group on the same tab.
-    final split = _savedSplit();
-    if (split != null && _ws.viewCount == 1) {
-      _ws.splitGroup(below: split == Axis.vertical || touchPlatform);
-    }
+    _restoreLayout();
     if (widget.askPasswords.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         for (final path in widget.askPasswords) {
@@ -1190,11 +1215,78 @@ class EditorViewState extends State<EditorView>
   /// The tabs of the group being edited, as indices, in the tab order.
   List<int> get _myTabs => _ws.groupTabs(_ws.focusedView);
 
-  void _saveSplit() => widget.preferences?[_splitSetting] = !_split
-      ? 'off'
-      : _ws.groupColumns.length > 1
-      ? 'right'
-      : 'down';
+  /// The views as they were last time, with their files if Reopen files
+  /// at start is on; else, from older settings, a split in two.
+  void _restoreLayout() {
+    _layoutSaved = widget.preferences?[_layoutSetting];
+    final layout = SavedLayout.decode(
+      _layoutSaved,
+      maxColumns: _ws.maxGroupColumns,
+      maxRows: _ws.maxGroupRows,
+    );
+    // A phone splits in two, one above the other, at most.
+    final fits =
+        layout != null &&
+        (!touchPlatform ||
+            layout.columns.length == 1 && layout.columns.first <= 2);
+    if (fits) {
+      final failed = restoreLayout(_ws, layout, reopen: _reopenFiles);
+      _columnShares = [...layout.widths];
+      for (var c = 0; c < layout.heights.length; c++) {
+        _rowShares[c] = [...layout.heights[c]];
+      }
+      if (failed > 0) {
+        _message ??= widget.tr('reopen-failed', {'count': '$failed'});
+      }
+      return;
+    }
+    final split = _savedSplit();
+    if (split != null && _ws.viewCount == 1) {
+      _ws.splitGroup(below: split == Axis.vertical || touchPlatform);
+    }
+  }
+
+  /// After a frame that changed the views (their tabs, sizes, the one
+  /// being edited), keeps them for next time. Nothing is written for one
+  /// view with no files, until something else was.
+  void _keepLayout() {
+    if (widget.preferences == null || _layoutPending || _resizing) return;
+    _layoutPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _layoutPending = false;
+      if (!mounted || _resizing) return;
+      final columns = _ws.groupColumns;
+      final heights = [
+        for (var c = 0; c < columns.length; c++)
+          _fit(_rowShares[c], columns[c]),
+      ];
+      final widths = _fit(_columnShares, columns.length);
+      final summary = [
+        columns,
+        widths,
+        heights,
+        _ws.focusedView,
+        for (var g = 0; g < _ws.viewCount; g++) ...[
+          _ws.viewTab(g),
+          for (final i in _ws.groupTabs(g))
+            '${_ws.tabId(i)} ${_ws.tabPath(i)} ${_ws.tabIsDirty(i)}',
+        ],
+      ].toString();
+      if (summary == _layoutSummary) return;
+      _layoutSummary = summary;
+      final layout = SavedLayout.of(_ws, widths, heights);
+      final text = layout.encode();
+      if (text == _layoutSaved) return;
+      if (_layoutSaved == null &&
+          columns.length == 1 &&
+          columns.first == 1 &&
+          layout.views.first.files.isEmpty) {
+        return;
+      }
+      _layoutSaved = text;
+      widget.preferences?[_layoutSetting] = text;
+    });
+  }
 
   /// Whether a new group fits to the right of the one being edited
   /// (desktops only), or below it (on a phone, only a second one).
@@ -1223,7 +1315,6 @@ class EditorViewState extends State<EditorView>
     if (!_ws.splitGroup(below: below)) return;
     _scrolls[left] = scroll;
     setState(() {});
-    _saveSplit();
     _focusEditor();
   }
 
@@ -1234,7 +1325,6 @@ class EditorViewState extends State<EditorView>
     _ws.unsplit();
     _scrolls.clear();
     setState(() {});
-    _saveSplit();
     _focusEditor();
   }
 
@@ -1281,7 +1371,6 @@ class EditorViewState extends State<EditorView>
     }
     final now = _ws.tabIndexOf(id);
     if (now != null) _switchTab(now);
-    _saveSplit();
   }
 
   /// Shows the tab at `index` where it is: in the group being edited if
@@ -1351,6 +1440,7 @@ class EditorViewState extends State<EditorView>
             behavior: HitTestBehavior.opaque,
             // The line follows the pointer.
             onPanUpdate: (d) => setState(() {
+              _resizing = true;
               final box = context.findRenderObject() as RenderBox?;
               if (room <= 0 || box == null) return;
               final at = box.globalToLocal(d.globalPosition);
@@ -1367,15 +1457,12 @@ class EditorViewState extends State<EditorView>
               shares[i] = size / room;
               shares[i + 1] = pair / room - shares[i];
             }),
-            onPanEnd: (_) => _saveShares(shares),
-            onDoubleTap: () {
-              setState(() {
-                final half = (shares[i] + shares[i + 1]) / 2;
-                shares[i] = half;
-                shares[i + 1] = half;
-              });
-              _saveShares(shares);
-            },
+            onPanEnd: (_) => setState(() => _resizing = false),
+            onDoubleTap: () => setState(() {
+              final half = (shares[i] + shares[i + 1]) / 2;
+              shares[i] = half;
+              shares[i + 1] = half;
+            }),
             child: SizedBox(
               width: across ? grip : null,
               height: across ? null : grip,
@@ -1408,13 +1495,6 @@ class EditorViewState extends State<EditorView>
         );
       },
     );
-  }
-
-  /// With two groups, the first one's share is kept for next time.
-  void _saveShares(List<double> shares) {
-    if (_ws.viewCount != 2) return;
-    _splitRatio = shares.first;
-    widget.preferences?[_splitRatioSetting] = shares.first.toStringAsFixed(3);
   }
 
   /// Group `view`: its own tab strip over its text. The focused group
@@ -3176,7 +3256,6 @@ class EditorViewState extends State<EditorView>
     if (action != null) {
       _closeBrowser();
       _changeTabs(action);
-      _saveSplit();
     }
     _focusEditor();
   }
@@ -3191,7 +3270,6 @@ class EditorViewState extends State<EditorView>
       if (!box.paintBounds.contains(box.globalToLocal(at))) continue;
       _closeBrowser();
       _changeTabs(() => _ws.moveToGroup(from, index, g));
-      _saveSplit();
       return;
     }
   }
@@ -3264,7 +3342,6 @@ class EditorViewState extends State<EditorView>
       index = now;
     }
     if (index == _ws.activeTab) _closeBrowser();
-    final wasSplit = _split;
     final group = _ws.focusedView;
     _changeTabs(() {
       if (_ws.groupTabs(group).contains(index)) {
@@ -3274,8 +3351,6 @@ class EditorViewState extends State<EditorView>
       }
     });
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
-    // A group left without tabs goes.
-    if (wasSplit) _saveSplit();
     return true;
   }
 
@@ -4318,6 +4393,7 @@ class EditorViewState extends State<EditorView>
 
   @override
   Widget build(BuildContext context) {
+    _keepLayout();
     final name = _tabLabel(_ws.activeTab);
     final browser = _browser;
     final scheme = Theme.of(context).colorScheme;
@@ -4816,6 +4892,7 @@ class EditorViewState extends State<EditorView>
           _split ? () => _nextView(1) : null,
           keys: const SingleActivator(LogicalKeyboardKey.f6),
         ),
+        item('menu-reopen-files', _toggleReopenFiles, checked: _reopenFiles),
         const MenuLine(),
         if (widget.onThemeMode case final onThemeMode?)
           MenuGroup('menu-theme', tr('menu-theme'), [
