@@ -59,7 +59,13 @@ class TabStrip extends StatefulWidget {
     this.onRename,
     this.trailing,
     this.focused = true,
+    this.onDropOutside,
   });
+
+  /// A tab dragged out of the strip, let go at a global position: the
+  /// window may move it to another group there. Without it, a tab only
+  /// moves along the strip.
+  final void Function(int index, Offset at)? onDropOutside;
 
   /// Whether this strip's group is the one being edited: its active tab
   /// is marked in the theme's color, another group's more quietly.
@@ -118,6 +124,9 @@ class _TabStripState extends State<TabStrip> {
   // itself switches at once rather than waiting to see if one follows.
   int? _lastTap;
   DateTime _lastTapAt = DateTime(0);
+
+  // Where the pointer last was on its way from a press on the strip.
+  Offset? _pointer;
 
   // The last press on the strip's empty space and when: a second one
   // soon after is a double-click there, which opens a new tab.
@@ -267,6 +276,9 @@ class _TabStripState extends State<TabStrip> {
             behavior: HitTestBehavior.translucent,
             onPointerDown: _blankDown,
             onPointerSignal: _wheel,
+            // Where a dragged tab is let go, to tell a drop outside.
+            onPointerMove: (event) => _pointer = event.position,
+            onPointerUp: (event) => _pointer = event.position,
             child: Scrollbar(
               key: const Key('tab-scroll-bar'),
               controller: _scroll,
@@ -280,7 +292,18 @@ class _TabStripState extends State<TabStrip> {
                 buildDefaultDragHandles: false,
                 itemCount: widget.tabs.length,
                 onReorderItem: (from, to) {
-                  if (to != from) widget.onMove(from, to);
+                  final pointer = _pointer;
+                  final box = context.findRenderObject();
+                  if (widget.onDropOutside case final drop?
+                      when pointer != null &&
+                          box is RenderBox &&
+                          !box.paintBounds.contains(
+                            box.globalToLocal(pointer),
+                          )) {
+                    drop(from, pointer);
+                  } else if (to != from) {
+                    widget.onMove(from, to);
+                  }
                 },
                 proxyDecorator: (child, index, animation) =>
                     Material(elevation: 4, color: scheme.surface, child: child),

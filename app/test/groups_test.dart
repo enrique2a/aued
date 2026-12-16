@@ -6,6 +6,7 @@ import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
 import 'package:aued/src/preferences.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -163,5 +164,65 @@ void main() {
     expect(s.topLine, 0, reason: 'the first group was at the top');
     await key(tester, LogicalKeyboardKey.f6);
     expect(s.topLine, below);
+  }, variant: desktop);
+
+  /// Right-clicks `finder`, a tab: its menu.
+  Future<void> rightClick(WidgetTester tester, Finder finder) async {
+    final g = await tester.startGesture(
+      tester.getCenter(finder),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g.up();
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> tapKey(WidgetTester tester, String key) async {
+    await tester.tap(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a tab\'s menu moves it to a new view, or clones it into '
+      'another', (tester) async {
+    await show(tester, 'uno');
+    await key(tester, LogicalKeyboardKey.keyT, ctrl: true); // tab 1
+    await rightClick(tester, find.byKey(const Key('tab-1')));
+    await tapKey(tester, 'tab-menu-move-to');
+    expect(find.byKey(const Key('group-choice-below')), findsOneWidget);
+    await tapKey(tester, 'group-choice-right');
+    expect(ws.groupColumns, [1, 1]);
+    expect(ws.groupTabs(0), [0], reason: 'it left');
+    expect(ws.groupTabs(1), [1]);
+    expect((ws.focusedView, ws.activeTab), (1, 1));
+
+    // Clone "uno" from the first view into the second.
+    await rightClick(tester, inGroup(0, 'tab-0'));
+    await tapKey(tester, 'tab-menu-clone-to');
+    expect(find.text('View 2: [Untitled]'), findsOneWidget);
+    await tapKey(tester, 'group-choice-1');
+    expect(ws.groupTabs(0), [0], reason: 'still there');
+    expect(ws.groupTabs(1), [0, 1]);
+    expect((ws.focusedView, ws.activeTab), (1, 0));
+    expect(ws.groupsHolding(0), 2);
+  }, variant: desktop);
+
+  testWidgets('a tab dragged onto another view moves there', (tester) async {
+    await show(tester, 'uno');
+    await ctrlBackslash(tester);
+    await key(tester, LogicalKeyboardKey.keyT, ctrl: true); // in view 2
+    expect(ws.groupTabs(1), [0, 1]);
+    final from = tester.getCenter(inGroup(1, 'tab-1'));
+    final to = tester.getCenter(find.byKey(ValueKey('group-${ws.groupId(0)}')));
+    final g = await tester.startGesture(from, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 50));
+    for (var i = 1; i <= 10; i++) {
+      await g.moveTo(Offset.lerp(from, to, i / 10)!);
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(ws.groupTabs(0), [0, 1]);
+    expect(ws.groupTabs(1), [0], reason: 'it left');
+    expect((ws.focusedView, ws.activeTab), (0, 1));
   }, variant: desktop);
 }

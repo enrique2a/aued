@@ -264,6 +264,9 @@ class EditorViewState extends State<EditorView>
   // two groups, how the window is split and the first one's share are
   // saved.
   final Map<int, _ViewScroll> _scrolls = {};
+
+  /// Each group's place on screen, to drop a dragged tab on, by group id.
+  final Map<int, GlobalKey> _groupKeys = {};
   List<double> _columnShares = [1.0];
   final Map<int, List<double>> _rowShares = {};
   late double _splitRatio = _savedSplitRatio();
@@ -1301,6 +1304,7 @@ class EditorViewState extends State<EditorView>
     final columns = _ws.groupColumns;
     final ids = [for (var g = 0; g < _ws.viewCount; g++) _ws.groupId(g)];
     _scrolls.removeWhere((id, _) => !ids.contains(id));
+    _groupKeys.removeWhere((id, _) => !ids.contains(id));
     _rowShares.removeWhere((column, _) => column >= columns.length);
     _columnShares = _fit(_columnShares, columns.length);
     final cells = <Widget>[];
@@ -1442,6 +1446,9 @@ class EditorViewState extends State<EditorView>
       onList: () => inGroup(_openFiles),
       onMenu: (at, position) => inGroup(() => _showTabMenu(tabs[at], position)),
       onRename: (at) => inGroup(() => _renameTab(tabs[at])),
+      onDropOutside: _split
+          ? (at, position) => _dropTab(view, tabs[at], position)
+          : null,
       // A phone has the menus behind ⋮, on the top strip.
       trailing: touchPlatform && view == 0
           ? AppMenuButton(groups: _menuGroups())
@@ -1482,13 +1489,16 @@ class EditorViewState extends State<EditorView>
     } else {
       area = KeyedSubtree(key: _editorKey, child: _area());
     }
-    return Column(
-      key: ValueKey('group-$id'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        strip,
-        Expanded(child: area),
-      ],
+    return KeyedSubtree(
+      key: _groupKeys.putIfAbsent(id, GlobalKey.new),
+      child: Column(
+        key: ValueKey('group-$id'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          strip,
+          Expanded(child: area),
+        ],
+      ),
     );
   }
 
@@ -3084,6 +3094,20 @@ class EditorViewState extends State<EditorView>
           '',
           () => _openInOtherView(index),
         ),
+        _menuItem(
+          'tab-menu-move-to',
+          tr('tab-menu-move-to'),
+          '',
+          () => _sendTab(index, at, move: true),
+          enabled: _split || _canSplitRight || _canSplitDown,
+        ),
+        _menuItem(
+          'tab-menu-clone-to',
+          tr('tab-menu-clone-to'),
+          '',
+          () => _sendTab(index, at, move: false),
+          enabled: _split || _canSplitRight || _canSplitDown,
+        ),
         const PopupMenuDivider(),
         for (final (id, digit, action, enabled) in _tabNavigation())
           _menuItem(
@@ -3098,6 +3122,78 @@ class EditorViewState extends State<EditorView>
     if (!mounted) return;
     _focusEditor();
     action?.call();
+  }
+
+  /// A tab's Move to… and Clone to…: asks where, another view or a new
+  /// one to the right or below, and moves the tab there (out of this
+  /// view) or shows it there too, editing there.
+  Future<void> _sendTab(int index, Offset at, {required bool move}) async {
+    final tr = widget.tr;
+    final from = _ws.focusedView;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final action = await showMenu<void Function()>(
+      context: context,
+      position: RelativeRect.fromRect(
+        at & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (var g = 0; g < _ws.viewCount; g++)
+          if (g != from)
+            _menuItem(
+              'group-choice-$g',
+              tr('group-choice-view', {
+                'number': '${g + 1}',
+                'name': _tabLabel(_ws.viewTab(g) ?? 0),
+              }),
+              '',
+              () => move
+                  ? _ws.moveToGroup(from, index, g)
+                  : _ws.cloneToGroup(index, g),
+            ),
+        if (_canSplitRight)
+          _menuItem(
+            'group-choice-right',
+            tr('group-choice-right'),
+            '',
+            () => move
+                ? _ws.moveToNewGroup(from, index)
+                : _ws.cloneToNewGroup(index),
+          ),
+        if (_canSplitDown)
+          _menuItem(
+            'group-choice-below',
+            tr('group-choice-below'),
+            '',
+            () => move
+                ? _ws.moveToNewGroup(from, index, below: true)
+                : _ws.cloneToNewGroup(index, below: true),
+          ),
+      ],
+    );
+    if (!mounted) return;
+    if (action != null) {
+      _closeBrowser();
+      _changeTabs(action);
+      _saveSplit();
+    }
+    _focusEditor();
+  }
+
+  /// A tab dragged out of group `from`'s strip and let go at `at` (a
+  /// global position): over another group, it moves there.
+  void _dropTab(int from, int index, Offset at) {
+    for (var g = 0; g < _ws.viewCount; g++) {
+      final box = _groupKeys[_ws.groupId(g)]?.currentContext
+          ?.findRenderObject();
+      if (g == from || box is! RenderBox || !box.attached) continue;
+      if (!box.paintBounds.contains(box.globalToLocal(at))) continue;
+      _closeBrowser();
+      _changeTabs(() => _ws.moveToGroup(from, index, g));
+      _saveSplit();
+      return;
+    }
   }
 
   /// First tab, Last tab and Go to tab…, for a tab's menu and the

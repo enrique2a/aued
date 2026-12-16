@@ -53,7 +53,11 @@ Work in progress. What works:
   stays on its text. Closing a tab in one view leaves it open in the
   others (without asking, even if unsaved); the last copy asks about
   unsaved changes, and a view whose last tab closes goes. A tab's Open
-  in other view shows it in the next view, splitting first if needed.
+  in other view shows it in the next view, splitting first if needed;
+  its Move to… and Clone to… ask where (another view, by number and the
+  file it shows, or a new view to the right or below) and move the tab
+  there, out of its view, or show it there too. A tab dragged out of
+  its strip and let go over another view moves there.
   A click or tap on another view edits there, the cursor where it was
   clicked; F6 or View ▸ Next view goes to the next view and Shift+F6 to
   the previous one; the strip of the view being edited marks its tab in

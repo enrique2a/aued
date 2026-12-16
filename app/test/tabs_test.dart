@@ -233,6 +233,9 @@ void main() {
       );
       await g.up();
       await tester.pumpAndSettle();
+      // A long menu scrolls in a small window.
+      await tester.ensureVisible(find.byKey(Key('tab-menu-$item')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(Key('tab-menu-$item')));
       await tester.pumpAndSettle();
     }
