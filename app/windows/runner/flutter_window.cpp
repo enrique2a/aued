@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "file_dialogs.h"
 #include "flutter/generated_plugin_registrant.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -37,6 +38,14 @@ bool FlutterWindow::OnCreate() {
   window_channel_->SetMethodCallHandler(
       [this](const auto& call, auto result) {
         HandleWindowCall(call, std::move(result));
+      });
+  dialogs_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "aued/dialogs",
+          &flutter::StandardMethodCodec::GetInstance());
+  dialogs_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        HandleDialogsCall(call, std::move(result));
       });
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -73,7 +82,46 @@ int GetInt(const flutter::EncodableMap& args, const char* name) {
   return 0;
 }
 
+// A string from the map `args`, empty if missing.
+std::string GetString(const flutter::EncodableMap& args, const char* name) {
+  auto it = args.find(Key(name));
+  if (it == args.end()) return std::string();
+  const auto* value = std::get_if<std::string>(&it->second);
+  return value != nullptr ? *value : std::string();
+}
+
 }  // namespace
+
+// "open" and "save": Explorer's dialog, modal over this window (Flutter
+// keeps drawing while it is up). The texts come from the app, translated.
+// Answers the chosen paths, none if cancelled, or an error if the dialog
+// could not be shown (the app then uses its own file browser).
+void FlutterWindow::HandleDialogsCall(
+    const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  const std::string& method = call.method_name();
+  if (method != "open" && method != "save") {
+    result->NotImplemented();
+    return;
+  }
+  FileDialogRequest request;
+  request.open = method == "open";
+  if (const auto* args =
+          std::get_if<flutter::EncodableMap>(call.arguments())) {
+    request.folder = GetString(*args, "folder");
+    request.name = GetString(*args, "name");
+    request.title = GetString(*args, "title");
+    request.all_files = GetString(*args, "all_files");
+  }
+  auto paths = ShowFileDialog(GetHandle(), request);
+  if (!paths) {
+    result->Error("no-dialog", "the file dialog could not be shown");
+    return;
+  }
+  flutter::EncodableList list;
+  for (const auto& path : *paths) list.emplace_back(path);
+  result->Success(flutter::EncodableValue(list));
+}
 
 void FlutterWindow::HandleWindowCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
@@ -168,6 +216,7 @@ void FlutterWindow::SetFullscreen(bool on) {
 
 void FlutterWindow::OnDestroy() {
   window_channel_ = nullptr;
+  dialogs_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

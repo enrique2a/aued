@@ -39,6 +39,14 @@ class FlutterWindow : public Win32Window {
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
   void SetFullscreen(bool on);
 
+  // aued/dialogs: Explorer's Open and Save dialogs
+  // (lib/src/file_dialogs.dart).
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      dialogs_channel_;
+  void HandleDialogsCall(
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
   // Asked to maximize before the first frame: shown maximized then.
   bool maximize_on_show_ = false;
   bool fullscreen_ = false;

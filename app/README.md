@@ -347,7 +347,9 @@ The Windows build runs `cargo build -p aued-ffi` itself (debug or release,
 matching the app) and puts `aued_ffi.dll` next to `aued.exe`. The
 translations are built into both programs, so there is no `i18n` folder
 to copy. The window code is in `windows/runner/flutter_window.cpp`
-(`aued/window`), and in `linux/runner/my_application.cc` for Linux.
+(`aued/window`), and in `linux/runner/my_application.cc` for Linux; the
+system file dialogs (`aued/dialogs`) are in
+`windows/runner/file_dialogs.cpp` and that same Linux file.
 
 ### What to copy
 
