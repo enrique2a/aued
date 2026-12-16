@@ -291,20 +291,108 @@ reload) or `--release`.
 The Linux build runs `cargo build -p aued-ffi` itself (debug or release,
 matching the app) and puts `libaued_ffi.so` in the bundle's `lib/` folder.
 
-## Run (Windows)
+## Run and build (Windows)
 
-Needs Visual Studio with "Desktop development with C++", and Rust with
-its default MSVC target.
+These steps are for Windows 11 x64.
 
-```sh
-cd app
-flutter run -d windows
-flutter build windows    # build\windows\x64\runner\Release\aued.exe
+### Tools (once)
+
+1. Visual Studio 2022 (Community is enough; VS Code is not) with the
+   **Desktop development with C++** workload, keeping its defaults (MSVC,
+   the Windows 11 SDK and CMake).
+2. Rust from <https://rustup.rs>, with the default
+   `stable-x86_64-pc-windows-msvc` toolchain.
+3. Git for Windows.
+4. The Flutter SDK, the same version as on the other machines (3.47 or
+   later, which `material_ui` needs), with its `bin` folder in `PATH`.
+
+In a new terminal, check them; `flutter doctor` must show a ✓ for
+"Visual Studio - develop Windows apps":
+
+```powershell
+rustc --version
+flutter --version
+flutter doctor
 ```
 
-The Windows build also runs cargo itself and puts `aued_ffi.dll` next to
-`aued.exe`. The window code is in `windows/runner/flutter_window.cpp`
+### Build
+
+A short path without spaces, such as `C:\src\aued`, keeps CMake happy.
+
+```powershell
+git clone https://github.com/enrique2a/aued.git C:\src\aued
+cd C:\src\aued
+cargo build --release -p aued-tui    # the console: target\release\aued.exe
+
+cd app
+flutter pub get
+flutter run -d windows               # try it (a debug build, slower)
+flutter build windows --release      # build\windows\x64\runner\Release\
+```
+
+The Windows build runs `cargo build -p aued-ffi` itself (debug or release,
+matching the app) and puts `aued_ffi.dll` next to `aued.exe`. The
+translations are built into both programs, so there is no `i18n` folder
+to copy. The window code is in `windows/runner/flutter_window.cpp`
 (`aued/window`), and in `linux/runner/my_application.cc` for Linux.
+
+### What to copy
+
+The app is the whole `build\windows\x64\runner\Release\` folder; copy it
+as it is, for example to `C:\Program Files\aued\`:
+
+```
+Release\
+├── aued.exe              the app
+├── aued_ffi.dll          the Rust core
+├── flutter_windows.dll   the Flutter engine
+└── data\
+    ├── app.so            the compiled Dart code
+    ├── icudtl.dat
+    └── flutter_assets\   fonts, icons and other assets
+```
+
+The console is the single file `target\release\aued.exe`. Both programs
+are named `aued.exe`, so keep them in different folders, or rename the
+console one (for example to `aued-console.exe`); the name doesn't matter
+to it.
+
+Both need the **Microsoft Visual C++ Redistributable x64 (2015–2022)**.
+A machine with Visual Studio has it; on another, install
+`vc_redist.x64.exe` from Microsoft once, or copy `msvcp140.dll`,
+`vcruntime140.dll` and `vcruntime140_1.dll` from `C:\Windows\System32\`
+of the build machine next to each `aued.exe`.
+
+Settings are not copied: each user's live in `%APPDATA%\aued\settings`,
+made on first use and shared by the app and the console.
+
+### Run
+
+```powershell
+aued.exe                    # the app, an empty untitled document
+aued.exe notes.txt          # opens a file
+aued.exe -r notes.txt       # locked against edits
+```
+
+The console runs best in Windows Terminal. To open `.txt` files with the
+app from Explorer: right-click a file ▸ Open with ▸ Choose another app,
+and pick its `aued.exe`.
+
+### Update
+
+`git pull`, build both again as above, and copy the whole `Release`
+folder again, overwriting everything. An old `aued_ffi.dll` left next to
+a new `aued.exe` stops the app at start-up with "aued library version N,
+but this app needs M".
+
+### Troubleshooting
+
+- `cargo` not found while `flutter build windows` runs: open a new
+  terminal after installing Rust, or run `rustup default stable-msvc`.
+- `flutter doctor` complains about Visual Studio: in the Visual Studio
+  Installer, Modify ▸ tick "Desktop development with C++".
+- The app closes at once without a message: the Visual C++
+  Redistributable is missing, or the copied folder lacks `data\` or a DLL.
 
 ## Run (Android)
 
