@@ -4,6 +4,10 @@
 //! after it: every terminal answers that one, so its answer says all
 //! answers are in, with no need to wait out a timer.
 
+// Only Unix terminals are asked: elsewhere the asking and the reading of
+// answers are left for the tests.
+#![cfg_attr(not(unix), allow(dead_code))]
+
 use ratatui::style::Color;
 
 /// What the terminal said about its background.
