@@ -221,6 +221,7 @@ help-text-app =
     View menu       Line numbers: show or hide them; Highlight selection matches: other places with the selected text (one line, 2 characters or more, ignoring case and accents) get a soft background and marks on the scroll bar; Keyboard suggestions (phones): the keyboard suggests and corrects words, checks spelling and grammar, and takes voice; off, it leaves what is typed alone; Keyboard on tap (phones): off, a tap only moves the cursor and the keyboard comes with ⌨ or a long press; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop
     Mouse           Click moves the cursor, drag selects, double-click selects a word, the wheel scrolls; a middle click closes a tab; a right-click (a long press on touch) shows Undo, Cut, Copy, Paste…
 context-show-keyboard = Show keyboard
+context-hide-keyboard = Hide keyboard
 context-undo = Undo
 context-redo = Redo
 context-cut = Cut

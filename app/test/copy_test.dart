@@ -292,6 +292,8 @@ void main() {
     await g.down(onText(tester, s, 0));
     await g.up();
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byKey(const Key('context-paste')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('context-paste')));
     await tester.pumpAndSettle();
     expect(ws.text, 'uno dos');

@@ -102,7 +102,9 @@ Work in progress. What works:
   only moves the cursor and the app starts without it; it comes with the
   key bar's ⌨ or Show keyboard at the top of the long-press menu, and
   stays up while typing. A locked tab (Ctrl+L) never brings it up on a
-  tap, whichever the setting; ⌨ still does.
+  tap, whichever the setting; ⌨ still does. The long-press menu starts
+  with Show keyboard (Hide keyboard while it is up) and Keyboard on tap,
+  checked when on: the same setting as in the View menu.
 - Keyboard space in the View menu (desktops only) leaves a band at the
   bottom of the window, Off or 25%, 33%, 40% or 50% of its height, for a
   phone's on-screen keyboard over remote desktop, which the app can't see.

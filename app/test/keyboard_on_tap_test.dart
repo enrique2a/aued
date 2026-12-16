@@ -7,6 +7,8 @@ import 'package:aued/src/editor_app.dart';
 import 'package:aued/src/editor_view.dart';
 import 'package:aued/src/preferences.dart';
 import 'package:aued/src/tab_strip.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -103,8 +105,81 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue, reason: '⌨ still does');
   });
 
+  testWidgets('the long-press menu has the same setting, with its check '
+      'mark', (tester) async {
+    final s = await show(tester, 'hola mundo');
+    Future<CheckedPopupMenuItem<void Function()>> menuEntry() async {
+      await tester.longPressAt(at(s, 2));
+      await tester.pumpAndSettle();
+      return tester.widget<CheckedPopupMenuItem<void Function()>>(
+        find.byKey(const Key('context-keyboard-on-tap')),
+      );
+    }
+
+    expect((await menuEntry()).checked, isTrue);
+    await tester.tap(find.byKey(const Key('context-keyboard-on-tap')));
+    await tester.pumpAndSettle();
+    expect(s.keyboardOnTap, isFalse);
+    expect(saved['keyboard_on_tap'], 'off', reason: 'saved, as from View');
+
+    expect((await menuEntry()).checked, isFalse);
+    await tester.tapAt(const Offset(1, 1)); // closes the menu
+    await tester.pumpAndSettle();
+
+    // View ▸ Keyboard on tap turns it back on, and the menu follows.
+    await pickMenu(tester, 'menu-group-view', 'menu-keyboard-on-tap');
+    expect(s.keyboardOnTap, isTrue);
+    expect((await menuEntry()).checked, isTrue);
+  });
+
+  testWidgets('Show keyboard while it is down, Hide keyboard while it is up', (
+    tester,
+  ) async {
+    final s = await show(tester, 'hola mundo');
+    addTearDown(tester.view.resetViewInsets);
+
+    // Down: the menu offers to show it.
+    await hideKeyboard(tester);
+    await tester.longPressAt(at(s, 2));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('context-hide-keyboard')), findsNothing);
+    await tester.tap(find.byKey(const Key('context-show-keyboard')));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+
+    // Up (it takes room at the bottom): the menu offers to hide it.
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    await tester.longPressAt(at(s, 2));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('context-show-keyboard')), findsNothing);
+    await tester.tap(find.byKey(const Key('context-hide-keyboard')));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('desktops have no such setting', (tester) async {
-    await show(tester, 'uno');
+    final s = await show(tester, 'uno');
+    // Below the menu bar and the tabs, on the first line.
+    final top = tester.getBottomLeft(find.byKey(const Key('tab-strip-bar')));
+    final g = await tester.startGesture(
+      Offset(s.textLeft + 2, top.dy + rowH / 2),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await g.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('context-undo')), findsOneWidget);
+    for (final key in [
+      'context-keyboard-on-tap',
+      'context-show-keyboard',
+      'context-hide-keyboard',
+    ]) {
+      expect(find.byKey(Key(key)), findsNothing, reason: key);
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
     await openMenu(tester, 'menu-group-view');
     expect(find.byKey(const Key('menu-keyboard-on-tap')), findsNothing);
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));

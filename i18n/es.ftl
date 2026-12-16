@@ -223,6 +223,7 @@ help-text-app =
     Menú Ver        Números de línea: mostrarlos u ocultarlos; Resaltar coincidencias de la selección: los otros lugares con el texto seleccionado (una línea, 2 caracteres o más, sin distinguir mayúsculas ni acentos) se marcan con un fondo suave y en la barra de desplazamiento; Sugerencias del teclado (teléfonos): el teclado sugiere y corrige palabras, revisa ortografía y gramática, y acepta voz; si se quita, no cambia lo que se escribe; Teclado al tocar (teléfonos): si se quita, tocar solo mueve el cursor y el teclado sale con ⌨ o una pulsación larga; Barra de teclas: Esc, Ctrl, Alt, Mayús, flechas y más sobre el teclado del teléfono (toca Ctrl, Alt o Mayús para la siguiente tecla, mantén pulsado para dejarla activa; ⌨ oculta o muestra el teclado); Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto
     Ratón           Clic mueve el cursor, arrastrar selecciona, doble clic selecciona una palabra, la rueda desplaza; clic central cierra una pestaña; clic derecho (pulsación larga en pantallas táctiles) muestra Deshacer, Cortar, Copiar, Pegar…
 context-show-keyboard = Mostrar teclado
+context-hide-keyboard = Ocultar teclado
 context-undo = Deshacer
 context-redo = Rehacer
 context-cut = Cortar

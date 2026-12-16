@@ -1320,11 +1320,16 @@ class EditorViewState extends State<EditorView>
   /// The bar's ⌨: hides the phone's keyboard, or brings it back.
   void _toggleKeyboard() {
     if (_keyboardUp) {
-      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
+      _hideKeyboard();
     } else {
       _showKeyboard();
     }
   }
+
+  /// Puts the phone's keyboard away (⌨, or Hide keyboard in the
+  /// long-press menu); the text keeps the focus.
+  void _hideKeyboard() =>
+      SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
 
   /// Brings up the phone's keyboard (⌨, or Show keyboard in the
   /// long-press menu).
@@ -2297,13 +2302,28 @@ class EditorViewState extends State<EditorView>
       ),
       items: [
         // On a phone the keyboard may be down on purpose: here it comes
-        // back without the key bar.
-        if (touchPlatform && !_keyboardUp) ...[
-          _menuItem(
-            'context-show-keyboard',
-            tr('context-show-keyboard'),
-            '',
-            _showKeyboard,
+        // back, or goes away, without the key bar; and the choice of
+        // View ▸ Keyboard on tap, the same setting.
+        if (touchPlatform) ...[
+          if (_keyboardUp)
+            _menuItem(
+              'context-hide-keyboard',
+              tr('context-hide-keyboard'),
+              '',
+              _hideKeyboard,
+            )
+          else
+            _menuItem(
+              'context-show-keyboard',
+              tr('context-show-keyboard'),
+              '',
+              _showKeyboard,
+            ),
+          CheckedPopupMenuItem<void Function()>(
+            key: const Key('context-keyboard-on-tap'),
+            value: _toggleTapKeyboard,
+            checked: _tapKeyboard,
+            child: Text(tr('menu-keyboard-on-tap')),
           ),
           const PopupMenuDivider(),
         ],
@@ -2418,6 +2438,15 @@ class EditorViewState extends State<EditorView>
       ],
     );
     if (!mounted) return;
+    if (action == _hideKeyboard) {
+      // The text gets the focus back first, which may bring the
+      // keyboard up; then it goes away.
+      _focusEditor();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _hideKeyboard();
+      });
+      return;
+    }
     action?.call();
     _focusEditor();
   }
