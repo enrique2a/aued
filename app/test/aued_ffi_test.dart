@@ -35,6 +35,20 @@ void main() {
     if (!Platform.isWindows) expect(lib.remoteSession(), isFalse);
   });
 
+  test('password strength: the level, and why when weak', () {
+    PasswordRating rate(String p) => lib.passwordStrength(p);
+    expect(rate('x7#Kq9!mPz2w'), (
+      strength: PasswordStrength.strong,
+      weakness: null,
+    ));
+    expect(rate('kmphvdzgbj').strength, PasswordStrength.fair);
+    expect(rate('Zq8#pL2').weakness, PasswordWeakness.short);
+    expect(rate('contraseña').weakness, PasswordWeakness.common);
+    expect(rate('aaaaaaaaaaaa').weakness, PasswordWeakness.predictable);
+    expect(rate('3810572946').weakness, PasswordWeakness.simple);
+    expect(rate('').weakness, PasswordWeakness.short);
+  });
+
   test('text in and out keeps every character', () {
     ws.insert('hola ñandú\n你好 🙂 end');
     expect(ws.lineCount, 2);

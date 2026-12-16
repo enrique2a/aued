@@ -10,6 +10,7 @@ pub mod files;
 pub mod i18n;
 pub mod recent;
 pub mod settings;
+pub mod strength;
 mod workspace;
 
 pub use buffer::{Block, BlockMove, Buffer, Caret};

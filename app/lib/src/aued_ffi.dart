@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 9;
+const int apiVersion = 10;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -764,6 +764,12 @@ class AuedLib {
         bool Function(Pointer<Uint8>, int, Pointer<Uint8>, int)
       >('aued_matches_filter');
 
+  late final _passwordStrength = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size),
+        int Function(Pointer<Uint8>, int)
+      >('aued_password_strength');
+
   late final _pathKind = _lib
       .lookupFunction<
         Int32 Function(Pointer<Uint8>, Size),
@@ -1016,6 +1022,22 @@ class AuedLib {
         final b = handle.value;
         return (b == nullptr ? null : FileBrowser._(this, b, mode), action);
       });
+
+  /// How strong a new password is, as a guide, and why if weak.
+  PasswordRating passwordStrength(String password) {
+    final code = _withSecret(password, (p, n) => _passwordStrength(p, n));
+    return switch (code) {
+      0 => (strength: PasswordStrength.strong, weakness: null),
+      1 => (strength: PasswordStrength.fair, weakness: null),
+      3 => (strength: PasswordStrength.weak, weakness: PasswordWeakness.common),
+      4 => (
+        strength: PasswordStrength.weak,
+        weakness: PasswordWeakness.predictable,
+      ),
+      5 => (strength: PasswordStrength.weak, weakness: PasswordWeakness.simple),
+      _ => (strength: PasswordStrength.weak, weakness: PasswordWeakness.short),
+    };
+  }
 
   /// What is at `path`.
   PathKind pathKind(String path) =>
@@ -1540,6 +1562,19 @@ enum BlockMove { up, down, left, right }
 /// What is at a path: for Save as, a folder can't be saved over and a
 /// file needs consent.
 enum PathKind { missing, file, folder }
+
+/// How strong a new password is (a guide, not a guarantee).
+enum PasswordStrength { weak, fair, strong }
+
+/// Why a password is weak: under ten characters, one of the most used,
+/// mostly repeats or sequences, or too few kinds of characters.
+enum PasswordWeakness { short, common, predictable, simple }
+
+/// A password's strength and, when weak, its main reason.
+typedef PasswordRating = ({
+  PasswordStrength strength,
+  PasswordWeakness? weakness,
+});
 
 /// The kinds of rows the browser shows.
 enum RowKind {

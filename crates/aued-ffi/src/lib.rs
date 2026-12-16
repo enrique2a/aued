@@ -53,12 +53,13 @@ use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
 use aued_core::settings::{self, Settings};
+use aued_core::strength::{self, Strength, Weakness};
 use aued_core::BlockMove;
 use aued_core::{Buffer, GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 9;
+pub const API_VERSION: u32 = 10;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1963,6 +1964,29 @@ pub unsafe extern "C" fn aued_path_kind(path: *const u8, len: usize) -> i32 {
     .unwrap_or(0)
 }
 
+/// How strong a new password is, as a guide: 0 strong, 1 fair; weak, by
+/// its main reason: 2 too short, 3 too common, 4 too predictable
+/// (repeats, sequences), 5 too few kinds of characters. Bad input
+/// (not UTF-8): -1.
+#[no_mangle]
+pub unsafe extern "C" fn aued_password_strength(password: *const u8, len: usize) -> i32 {
+    let Some(password) = in_str(password, len) else {
+        return -1;
+    };
+    catch_unwind(|| {
+        let rating = strength::rate(password);
+        match (rating.strength, rating.weakness) {
+            (Strength::Strong, _) => 0,
+            (Strength::Fair, _) => 1,
+            (Strength::Weak, Some(Weakness::Short) | None) => 2,
+            (Strength::Weak, Some(Weakness::Common)) => 3,
+            (Strength::Weak, Some(Weakness::Predictable)) => 4,
+            (Strength::Weak, Some(Weakness::Simple)) => 5,
+        }
+    })
+    .unwrap_or(-1)
+}
+
 /// Whether `text` contains `filter`, ignoring case and accents (as the
 /// file browser filters): for the list of open tabs. Bad input: false.
 #[no_mangle]
@@ -2832,6 +2856,22 @@ mod tests {
             assert_eq!(take_action(aued_browser_activate(null)).0, 0);
             aued_browser_free(null);
         }
+    }
+
+    #[test]
+    fn password_strengths() {
+        let rate = |p: &str| unsafe { aued_password_strength(p.as_ptr(), p.len()) };
+        assert_eq!(rate("x7#Kq9!mPz2w"), 0);
+        assert_eq!(rate("kmphvdzgbj"), 1);
+        assert_eq!(rate("Zq8#pL2"), 2);
+        assert_eq!(rate("contraseña"), 3);
+        assert_eq!(rate("aaaaaaaaaaaa"), 4);
+        assert_eq!(rate("3810572946"), 5);
+        let bad = [0xffu8, 0xfe];
+        assert_eq!(
+            unsafe { aued_password_strength(bad.as_ptr(), bad.len()) },
+            -1
+        );
     }
 
     #[test]
