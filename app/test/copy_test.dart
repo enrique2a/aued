@@ -318,6 +318,31 @@ void main() {
     expect(clipboard, 'dos');
   });
 
+  testWidgets('the Menu key and Shift+F10 open the menu at the cursor; '
+      'F10 alone is still help', (tester) async {
+    final s = await show(tester, 'uno dos\ntres', cursor: 5);
+    await press(tester, LogicalKeyboardKey.contextMenu);
+    final word = find.byKey(const Key('context-copy-word'));
+    expect(word, findsOneWidget);
+    // Its left edge at the cursor, in "dos".
+    final left = tester
+        .getRect(find.byType(PopupMenuItem<void Function()>).first)
+        .left;
+    expect(left, closeTo(onText(tester, s, 5).dx, 16));
+    await tester.tap(word);
+    await tester.pumpAndSettle();
+    expect((clipboard, status()), ('dos', 'Copied word'));
+
+    await press(tester, LogicalKeyboardKey.f10, shift: true);
+    expect(word, findsOneWidget);
+    await press(tester, LogicalKeyboardKey.escape);
+    expect(word, findsNothing);
+
+    await press(tester, LogicalKeyboardKey.f10);
+    expect(word, findsNothing);
+    expect(find.text('This help'), findsOneWidget);
+  });
+
   testWidgets('the menu copies the word and the line right-clicked', (
     tester,
   ) async {

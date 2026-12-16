@@ -253,7 +253,10 @@ Work in progress. What works:
   Paste, Duplicate line and Delete line (see below),
   Select all, Select word and Select line (with its line break, so Cut
   takes the whole line out), greyed where they can't act, as in a
-  locked tab.
+  locked tab. From the keyboard, the Menu key or Shift+F10 opens it just
+  below the cursor (at the text's top left if the cursor is out of
+  sight), Copy word then taking the cursor's word; F10 alone is still
+  help.
 - Ctrl+D duplicates the cursor's line right below it, the cursor moving
   to the copy at the same column; Ctrl+E deletes the line with its line
   break, the cursor keeping its column on the line that moves up. With a

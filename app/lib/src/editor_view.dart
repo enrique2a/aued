@@ -2582,6 +2582,18 @@ class EditorViewState extends State<EditorView>
     return mark != null && mark != _ws.cursor;
   }
 
+  /// The right-click menu from the keyboard: just below the cursor, or
+  /// at the text's top left if the cursor is out of sight; Copy word
+  /// takes the cursor's word.
+  void _menuAtCursor() {
+    final box = _areaKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    final caret = _caretRect;
+    _showContextMenu(
+      box.localToGlobal(caret == null ? Offset.zero : caret.bottomLeft),
+    );
+  }
+
   /// Whether Copy and Cut have something: a selection, or a column
   /// selection.
   bool get _canCopy => _hasSelection || _ws.hasBlock;
@@ -3509,7 +3521,8 @@ class EditorViewState extends State<EditorView>
   /// The keys of [_onTabKey]; true if `press` was one.
   bool _tabKey(KeyPress press) {
     final shift = press.shift;
-    if (press.key == LogicalKeyboardKey.f10) {
+    // Shift+F10 is the right-click menu, in the text.
+    if (press.key == LogicalKeyboardKey.f10 && !shift) {
       _showHelp();
       return true;
     }
@@ -3625,6 +3638,13 @@ class EditorViewState extends State<EditorView>
 
     void move(Motion motion) => _move(motion, select: shift);
     void vertical(int rows) => _moveRows(rows, select: shift);
+
+    // The Menu key and Shift+F10: the right-click menu, at the cursor.
+    if (key == LogicalKeyboardKey.contextMenu ||
+        key == LogicalKeyboardKey.f10 && shift && !ctrl && !alt) {
+      _menuAtCursor();
+      return true;
+    }
 
     if (alt && shift && !ctrl) {
       final dir = switch (key) {
