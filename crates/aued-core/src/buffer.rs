@@ -231,6 +231,21 @@ impl Buffer {
         Ok(created)
     }
 
+    /// Saves the buffer to `path` encrypted to the key in `keys` (made
+    /// first if there is none yet), whatever the name, and keeps doing so
+    /// on later saves: a buffer with a password switches to the key.
+    /// Returns whether the key was just made. If saving fails, nothing
+    /// changes.
+    pub fn save_as_with_key(
+        &mut self,
+        path: impl AsRef<Path>,
+        keys: &mut Keys,
+    ) -> io::Result<bool> {
+        let (public, created) = own_public_key(keys)?;
+        self.save_encrypted_as(path.as_ref(), Encryption::Keys(vec![public]))?;
+        Ok(created)
+    }
+
     /// Saves the buffer to `path` encrypted with `password`, whatever the
     /// name, and keeps doing so on later saves (a buffer encrypted to a
     /// key switches to the password). If saving fails, nothing changes.

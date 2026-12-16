@@ -214,7 +214,13 @@ Work in progress. What works:
   `key.txt` next to `settings` (the status line says where: keep a copy),
   or with a password, typed twice. Encrypted files open with the key or
   ask for their password (a wrong one asks again), show a key icon on
-  their tab and stay encrypted. See "Encrypted files" in the main README.
+  their tab and stay encrypted. File ▸ Save encrypted… does the same
+  without having to know the rule: Save as with `.age` already added to
+  the name (`notas.txt` → `notas.txt.age`; added back if typed without
+  it, asking before replacing a file of that name), and it always asks
+  the key or a password, so it can also switch an encrypted tab from one
+  to the other. The plain file a tab came from stays on disk, and the
+  status line says so. See "Encrypted files" in the main README.
 - View ▸ Language: English, Español or 中文, each name in its own
   language; the same choice as in help, applied at once and saved in
   `settings`.

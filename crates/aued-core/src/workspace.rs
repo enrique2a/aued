@@ -144,6 +144,12 @@ impl Workspace {
         self.buffers[self.active].save_as_with(path, &mut self.keys)
     }
 
+    /// Saves the active tab to `path` encrypted to the workspace's key (see
+    /// [`Buffer::save_as_with_key`]); whether the key was just made.
+    pub fn save_active_with_key(&mut self, path: impl AsRef<Path>) -> io::Result<bool> {
+        self.buffers[self.active].save_as_with_key(path, &mut self.keys)
+    }
+
     /// Saves the active tab to `path` encrypted with `password` (see
     /// [`Buffer::save_as_with_password`]).
     pub fn save_active_with_password(
@@ -888,6 +894,32 @@ mod tests {
         assert!(other.is_encrypted(index));
         assert!(!other.is_encrypted(99));
         assert!(!other.has_password(index));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_password_file_switches_to_the_key() {
+        let dir = std::env::temp_dir().join(format!("aued-ws-switch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut ws = Workspace::new();
+        ws.use_key_file(dir.join("key.txt"));
+        ws.active_mut().insert("secret");
+        ws.save_active_with_password(dir.join("a.age"), "pw")
+            .unwrap();
+        assert!(ws.has_password(0));
+
+        // Plain Save as keeps the password; this takes the key instead.
+        assert!(ws.save_active_with_key(dir.join("b.age")).unwrap(), "made");
+        assert!(ws.is_encrypted(0) && !ws.has_password(0));
+        assert!(
+            !ws.save_active_with_key(dir.join("c.txt")).unwrap(),
+            "any name"
+        );
+        let mut other = Workspace::new();
+        other.use_key_file(dir.join("key.txt"));
+        other.open(dir.join("c.txt")).unwrap();
+        assert_eq!(other.active().text(), "secret");
         fs::remove_dir_all(&dir).unwrap();
     }
 

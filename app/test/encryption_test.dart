@@ -10,7 +10,11 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:aued/src/file_dialogs.dart';
+
 import 'aued_ffi_test.dart' show loadLib;
+import 'file_dialogs_test.dart' show FakeDialogs;
+import 'menu_helper.dart';
 import 'save_as_test.dart' show statusText;
 
 void main() {
@@ -38,8 +42,13 @@ void main() {
   String tr(String key, [Map<String, String> args = const {}]) =>
       lib.translate('en', key, args);
 
-  Future<EditorViewState> show(WidgetTester tester) async {
-    await tester.pumpWidget(EditorApp(workspace: ws, tr: tr));
+  Future<EditorViewState> show(
+    WidgetTester tester, {
+    FileDialogs? dialogs,
+  }) async {
+    await tester.pumpWidget(
+      EditorApp(workspace: ws, tr: tr, fileDialogs: dialogs),
+    );
     await tester.pump();
     return tester.state<EditorViewState>(find.byType(EditorView));
   }
@@ -124,6 +133,99 @@ void main() {
     await saveAs(tester, '${dir.path}/otro.age');
     await tap(tester, 'encrypt-with-key');
     expect(status(), 'Saved as otro.age');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  /// The text in the browser's name field.
+  String browserField(WidgetTester tester) => tester
+      .widget<EditableText>(
+        find.descendant(
+          of: find.byKey(const Key('browser-field')),
+          matching: find.byType(EditableText),
+        ),
+      )
+      .controller
+      .text;
+
+  Future<void> saveEncrypted(WidgetTester tester) =>
+      pickMenu(tester, 'menu-group-file', 'menu-save-encrypted');
+
+  testWidgets('File ▸ Save encrypted offers the name with .age, adds it '
+      'back, and says the plain file is still there', (tester) async {
+    ws.useKey(settings);
+    final s = await show(tester);
+    ws.insert('secreto');
+    final plain = '${dir.path}/nota.txt';
+    ws.saveAs(plain);
+    await tester.pump();
+
+    await saveEncrypted(tester);
+    expect(s.browser, isNotNull);
+    expect(browserField(tester), 'nota.txt.age');
+    // Typed without .age: it is added back.
+    await tester.enterText(
+      find.byKey(const Key('browser-field')),
+      '${dir.path}/oculta',
+    );
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    expect(find.byKey(const Key('encrypt-dialog')), findsOneWidget);
+    await tap(tester, 'encrypt-with-password');
+    await givePassword(tester, 'contraseña');
+    final path = '${dir.path}/oculta.age';
+    expect(isPasswordFile(path), isTrue);
+    expect(File('${dir.path}/oculta').existsSync(), isFalse);
+    expect(ws.tabPath(0), path);
+    expect(
+      status(),
+      'Saved encrypted as oculta.age; nota.txt is still on disk, unencrypted',
+    );
+    expect(File(plain).readAsStringSync(), 'secreto');
+
+    // Again, on the encrypted tab: it asks again, and the key replaces
+    // the password.
+    await saveEncrypted(tester);
+    expect(browserField(tester), 'oculta.age');
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await settle(tester);
+    await tap(tester, 'yes');
+    expect(find.byKey(const Key('encrypt-dialog')), findsOneWidget);
+    await tap(tester, 'encrypt-with-key');
+    expect(s.browser, isNull);
+    expect(isPasswordFile(path), isFalse);
+    expect(ws.tabIsEncrypted(0), isTrue);
+    expect(ws.tabHasPassword(0), isFalse);
+    expect(status(), startsWith('Saved encrypted as oculta.age'));
+    expect(status(), contains(keyPath));
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+  testWidgets('Save encrypted through the system dialog: the name with '
+      '.age, added back, asking before replacing that one', (tester) async {
+    ws.useKey(settings);
+    File('${dir.path}/usada.age').writeAsStringSync('x');
+    final dialogs = FakeDialogs([
+      ['${dir.path}/usada'],
+      ['${dir.path}/nueva'],
+    ]);
+    await show(tester, dialogs: dialogs);
+    ws.insert('secreto');
+    ws.saveAs('${dir.path}/a.txt');
+    await tester.pump();
+
+    await saveEncrypted(tester);
+    expect(dialogs.calls.single['name'], 'a.txt.age');
+    expect(dialogs.calls.single['title'], 'Save encrypted');
+    // usada.age exists: asked, and No saves nothing.
+    expect(find.byKey(const Key('question')), findsOneWidget);
+    await tap(tester, 'no');
+    expect(status(), 'Not saved');
+    expect(File('${dir.path}/usada.age').readAsStringSync(), 'x');
+
+    await saveEncrypted(tester);
+    await tap(tester, 'encrypt-with-password');
+    await givePassword(tester, 'contraseña');
+    expect(isPasswordFile('${dir.path}/nueva.age'), isTrue);
+    expect(ws.tabPath(0), '${dir.path}/nueva.age');
   }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('a .age name can save with a password, typed twice', (

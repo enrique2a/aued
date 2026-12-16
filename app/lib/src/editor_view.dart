@@ -809,6 +809,26 @@ class EditorViewState extends State<EditorView>
     await _browseFrom(BrowserMode.save);
   }
 
+  /// File ▸ Save encrypted…: Save as with the name ending in `.age` (added
+  /// back if typed without it), always asking the key or a password, so
+  /// it never saves the text unencrypted.
+  Future<void> _openSaveEncrypted() async {
+    if (await _saveAsInDialog(encrypt: true)) return;
+    await _browseFrom(BrowserMode.save, encrypt: true);
+  }
+
+  /// Whether the browser open now is Save encrypted's.
+  bool _encrypting = false;
+
+  /// The name Save as offers: an untitled tab's name, else the file's;
+  /// with `.age` added for Save encrypted.
+  String? _offeredName({required bool encrypt}) {
+    final tab = _ws.activeTab;
+    final path = _ws.tabPath(tab);
+    final name = _ws.tabName(tab) ?? (path == null ? null : shortName(path));
+    return encrypt && name != null ? withAge(name) : name;
+  }
+
   /// Ctrl+O: the platform's dialog (several files at once, each in a
   /// tab) or the browser in Open mode, in the current file's folder.
   Future<void> _openOpen() async {
@@ -861,27 +881,41 @@ class EditorViewState extends State<EditorView>
   /// Saves the active tab where the platform's dialog says, which asked
   /// itself before replacing a file. False if there is no dialog (or it
   /// failed), for the browser to be used instead.
-  Future<bool> _saveAsInDialog() async {
+  Future<bool> _saveAsInDialog({bool encrypt = false}) async {
     final dialogs = _dialogs;
     if (dialogs == null) return false;
-    final tab = _ws.activeTab;
-    final path = _ws.tabPath(tab);
+    final tr = widget.tr;
     final paths = await dialogs.save(
-      folder: folderOf(path),
-      name: _ws.tabName(tab) ?? (path == null ? '' : shortName(path)),
-      title: widget.tr('dialog-save-title'),
-      allFiles: widget.tr('dialog-all-files'),
+      folder: folderOf(_ws.tabPath(_ws.activeTab)),
+      name: _offeredName(encrypt: encrypt) ?? '',
+      title: tr(encrypt ? 'dialog-save-encrypted-title' : 'dialog-save-title'),
+      allFiles: tr('dialog-all-files'),
     );
     if (paths == null || !mounted) return paths != null;
     if (_browser != null) _closeBrowser();
-    if (paths.isNotEmpty) await _saveTo(paths.first);
+    if (paths.isNotEmpty) {
+      final picked = paths.first;
+      final path = encrypt ? withAge(picked) : picked;
+      // The dialog asked about the name picked, not the one with `.age`.
+      if (path != picked &&
+          _ws.lib.pathKind(path) == PathKind.file &&
+          !await askYesNo(
+            context,
+            tr,
+            tr('confirm-overwrite', {'file': shortName(path)}),
+          )) {
+        if (mounted) _say(tr('not-saved'));
+      } else if (mounted) {
+        await _saveTo(path, encrypt: encrypt);
+      }
+    }
     _focusEditor();
     return true;
   }
 
-  Future<void> _browseFrom(BrowserMode mode) async {
+  Future<void> _browseFrom(BrowserMode mode, {bool encrypt = false}) async {
     final (dir, note) = await _startFolder();
-    _showBrowser(mode, dir);
+    _showBrowser(mode, dir, encrypt: encrypt);
     if (note != null && mounted && _browser != null) _say(note);
   }
 
@@ -909,20 +943,24 @@ class EditorViewState extends State<EditorView>
     return (await storage.appFolder(), widget.tr('storage-app-folder-only'));
   }
 
-  void _showBrowser(BrowserMode mode, String dir) {
+  void _showBrowser(BrowserMode mode, String dir, {bool encrypt = false}) {
     if (!mounted) return;
     final (browser, error) = _ws.lib.openBrowser(mode, dir);
     if (browser == null) {
       _onBrowserAction(error);
       return;
     }
-    // An untitled tab with a name offers it as the file's.
-    final given = _ws.tabName(_ws.activeTab);
+    // An untitled tab with a name offers it as the file's; Save encrypted
+    // offers the file's name too, with `.age`.
+    final given = encrypt
+        ? _offeredName(encrypt: true)
+        : _ws.tabName(_ws.activeTab);
     if (mode == BrowserMode.save && given != null) browser.setFilter(given);
     _browser?.dispose();
     // Another browser in place of a Save as a close waits on.
     _finishSaveAs();
     setState(() {
+      _encrypting = encrypt && mode == BrowserMode.save;
       _browser = browser;
       _message = null;
     });
@@ -930,7 +968,10 @@ class EditorViewState extends State<EditorView>
 
   void _closeBrowser() {
     _browser?.dispose();
-    setState(() => _browser = null);
+    setState(() {
+      _browser = null;
+      _encrypting = false;
+    });
     _finishSaveAs();
     // The editor's focus node is back in the tree after this frame.
     WidgetsBinding.instance.addPostFrameCallback((_) => _focus.requestFocus());
@@ -940,14 +981,16 @@ class EditorViewState extends State<EditorView>
     final tr = widget.tr;
     switch (action) {
       case BrowserSave(:final path):
-        switch (_ws.lib.pathKind(path)) {
+        final encrypt = _encrypting;
+        final to = encrypt ? withAge(path) : path;
+        switch (_ws.lib.pathKind(to)) {
           // Stay in the browser so another name can be picked.
           case PathKind.folder:
-            _say(tr('is-folder', {'name': shortName(path)}));
+            _say(tr('is-folder', {'name': shortName(to)}));
           case PathKind.file:
-            _confirmOverwrite(path);
+            _confirmOverwrite(to, encrypt: encrypt);
           case PathKind.missing:
-            _saveTo(path);
+            _saveTo(to, encrypt: encrypt);
         }
       case BrowserFolderFailed(:final dir, :final error):
         _say(tr('folder-open-failed', {'dir': dir, 'error': error}));
@@ -960,8 +1003,10 @@ class EditorViewState extends State<EditorView>
     }
   }
 
-  Future<void> _saveTo(String path) async {
-    if (_ws.asksHowToEncrypt(path)) {
+  /// Saves the tab to `path`; `encrypt` (Save encrypted) always asks the
+  /// key or a password.
+  Future<void> _saveTo(String path, {bool encrypt = false}) async {
+    if (encrypt || _ws.asksHowToEncrypt(path)) {
       if (await _saveEncrypted(path)) {
         if (mounted && _browser != null) _closeBrowser();
       } else if (mounted && _browser != null) {
@@ -993,6 +1038,20 @@ class EditorViewState extends State<EditorView>
   Future<bool> _saveEncrypted(String path) async {
     final tr = widget.tr;
     final file = shortName(path);
+    // A plain file this tab came from stays on disk: say so after.
+    final tab = _ws.activeTab;
+    final before = _ws.tabPath(tab);
+    final plain =
+        before != null &&
+        before != path &&
+        !_ws.tabIsEncrypted(tab) &&
+        _ws.lib.pathKind(before) == PathKind.file;
+    final leftNote = plain
+        ? tr('saved-encrypted-plain-left', {
+            'file': file,
+            'plain': shortName(before),
+          })
+        : null;
     final how = await askEncryption(context, tr, file);
     if (!mounted) return false;
     if (how == null) {
@@ -1001,11 +1060,12 @@ class EditorViewState extends State<EditorView>
     }
     try {
       if (how == EncryptWith.key) {
-        final keyMade = _ws.saveAs(path);
+        // With the key even if the tab had a password.
+        final keyMade = _ws.saveAsWithKey(path);
         _say(
           keyMade
               ? tr('key-created', {'file': file, 'path': _ws.keyPath!})
-              : tr('saved-as', {'file': file}),
+              : leftNote ?? tr('saved-as', {'file': file}),
         );
       } else {
         final password = await askNewPassword(context, tr, file);
@@ -1015,7 +1075,7 @@ class EditorViewState extends State<EditorView>
           return false;
         }
         _ws.saveAsWithPassword(path, password);
-        _say(tr('saved-with-password', {'file': file}));
+        _say(leftNote ?? tr('saved-with-password', {'file': file}));
       }
     } on AuedFileException catch (e) {
       _say(tr('save-failed', {'error': _fileError(e)}));
@@ -1031,7 +1091,7 @@ class EditorViewState extends State<EditorView>
 
   /// Asks before replacing a file: yes saves, no goes back to the
   /// browser to pick another name.
-  Future<void> _confirmOverwrite(String path) async {
+  Future<void> _confirmOverwrite(String path, {bool encrypt = false}) async {
     final yes = await askYesNo(
       context,
       widget.tr,
@@ -1039,7 +1099,7 @@ class EditorViewState extends State<EditorView>
     );
     if (!mounted || _browser == null) return;
     if (yes) {
-      _saveTo(path);
+      _saveTo(path, encrypt: encrypt);
     } else {
       _fieldFocus.requestFocus();
     }
@@ -4731,6 +4791,7 @@ class EditorViewState extends State<EditorView>
             _openSaveAs,
             keys: ctrl(LogicalKeyboardKey.keyS, control: true, shift: true),
           ),
+          item('menu-save-encrypted', _openSaveEncrypted),
           const MenuLine(),
           item(
             'menu-close-tab',

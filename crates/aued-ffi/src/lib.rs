@@ -58,7 +58,7 @@ use aued_core::{Buffer, GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 8;
+pub const API_VERSION: u32 = 9;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1165,6 +1165,36 @@ pub unsafe extern "C" fn aued_doc_save_as(
             return AuedStatus::IsFolder;
         }
         match ws.save_active_as(&path) {
+            Ok(made) => {
+                write(out_key_made, made);
+                AuedStatus::Ok
+            }
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+/// Like `aued_doc_save_as`, but encrypted to the key, whatever the name
+/// and however the tab was encrypted before (a tab with a password
+/// switches to the key); later saves use it again. `out_key_made` as in
+/// `aued_doc_save_as`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_save_as_with_key(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    out_key_made: *mut bool,
+) -> AuedStatus {
+    write(out_key_made, false);
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    file_op(ws, |ws| {
+        if Path::new(&path).is_dir() {
+            set_error(format!("{} is a folder", path.display()));
+            return AuedStatus::IsFolder;
+        }
+        match ws.save_active_with_key(&path) {
             Ok(made) => {
                 write(out_key_made, made);
                 AuedStatus::Ok
@@ -2864,6 +2894,23 @@ mod tests {
                 "it has its password"
             );
             assert!(crypt::is_password_file(&fs::read(&file).unwrap()));
+
+            // Saved with the key instead: no password any more.
+            let settings = dir.join("settings").display().to_string();
+            assert!(aued_workspace_use_key(
+                ws,
+                settings.as_ptr(),
+                settings.len()
+            ));
+            let keyed = dir.join("llave.age").display().to_string();
+            let mut made = false;
+            assert_eq!(
+                aued_doc_save_as_with_key(ws, keyed.as_ptr(), keyed.len(), &mut made),
+                AuedStatus::Ok
+            );
+            assert!(made, "the key file was made");
+            assert!(aued_tab_is_encrypted(ws, 0) && !aued_tab_has_password(ws, 0));
+            assert!(!crypt::is_password_file(&fs::read(&keyed).unwrap()));
             aued_workspace_free(ws);
 
             let ws = aued_workspace_new();

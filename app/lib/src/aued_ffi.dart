@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 8;
+const int apiVersion = 9;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -470,6 +470,16 @@ class AuedLib {
         ),
         int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Bool>)
       >('aued_doc_save_as');
+  late final _docSaveAsWithKey = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Bool>,
+        ),
+        int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Bool>)
+      >('aued_doc_save_as_with_key');
   late final _tabOpenWithPassword = _lib
       .lookupFunction<
         Int32 Function(
@@ -1265,6 +1275,16 @@ class Workspace {
   bool saveAs(String path) => _l._withOut(8, (out) {
     final made = out.cast<Bool>();
     _check(_l._withText(path, (p, n) => _l._docSaveAs(_ws, p, n, made)));
+    return made.value;
+  });
+
+  /// Saves the active tab to `path` encrypted to the key, whatever the
+  /// name and however it was encrypted before (a password switches to the
+  /// key); later saves use it again. Returns whether the key file was just
+  /// made; throws [AuedFileException].
+  bool saveAsWithKey(String path) => _l._withOut(8, (out) {
+    final made = out.cast<Bool>();
+    _check(_l._withText(path, (p, n) => _l._docSaveAsWithKey(_ws, p, n, made)));
     return made.value;
   });
 
