@@ -179,13 +179,59 @@ fn save_to(buffer: &mut Buffer, path: &Path, keys: &mut Keys) -> String {
     }
 }
 
+/// Saves `buffer` to `path` encrypted to the key, even if it had a
+/// password; the status-bar message.
+fn save_with_key(buffer: &mut Buffer, path: &Path, keys: &mut Keys) -> String {
+    let file = short_name(path);
+    let note = plain_left(buffer, path);
+    match buffer.save_as_with_key(path, keys) {
+        Ok(true) => {
+            let key = keys.path().map(|p| p.display().to_string());
+            tf(
+                "key-created",
+                &[("file", &file), ("path", &key.unwrap_or_default())],
+            )
+        }
+        Ok(false) => note.unwrap_or_else(|| tf("saved-as", &[("file", &file)])),
+        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
+    }
+}
+
 /// Saves `buffer` to `path` encrypted with `password`; the status-bar
 /// message.
 fn save_with_password(buffer: &mut Buffer, path: &Path, password: &str, keys: &Keys) -> String {
+    let note = plain_left(buffer, path);
     match buffer.save_as_with_password(path, password) {
-        Ok(()) => tf("saved-with-password", &[("file", &short_name(path))]),
+        Ok(()) => note.unwrap_or_else(|| tf("saved-with-password", &[("file", &short_name(path))])),
         Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
     }
+}
+
+/// Before `buffer` is saved encrypted to `to`: if it came from a plain
+/// file elsewhere, which stays on disk, the message saying so.
+fn plain_left(buffer: &Buffer, to: &Path) -> Option<String> {
+    let from = buffer.path()?;
+    (from != to && !buffer.is_encrypted() && from.is_file()).then(|| {
+        tf(
+            "saved-encrypted-plain-left",
+            &[("file", &short_name(to)), ("plain", &short_name(from))],
+        )
+    })
+}
+
+/// Alt+S, Save encrypted: the save browser in the file's folder, offering
+/// its name with `.age`.
+fn start_save_encrypted(buffer: &Buffer, browser: &mut Option<Browser>) -> String {
+    let status = open_browser(Mode::Save, buffer, browser);
+    if let Some(b) = browser.as_mut() {
+        let name = buffer.path().and_then(Path::file_name).map(|n| {
+            crypt::with_age_name(Path::new(n))
+                .to_string_lossy()
+                .into_owned()
+        });
+        b.encrypt(name.as_deref());
+    }
+    status
 }
 
 /// An error for the status bar: the encryption's reasons translated,
@@ -1119,6 +1165,8 @@ fn run(
     // password?" before it is saved.
     let mut password = ask_password.map(|path| PasswordPrompt::new(Purpose::Open(path)));
     let mut encrypt_choice: Option<PathBuf> = None;
+    // Save encrypted, between its browser and its questions.
+    let mut encrypting = false;
     // A quit or an open waiting on "save, discard or cancel?", and then
     // on the save it started (through the browser or the encryption
     // questions when it needs them).
@@ -1502,31 +1550,42 @@ fn run(
                 Action::None => {}
                 Action::Cancel => {
                     browser = None;
+                    encrypting = false;
                     if buffer.path().is_none() {
                         status = t("not-saved");
                     }
                 }
-                Action::Save(path) => match files::path_kind(&path) {
-                    // Stay in the browser so another name can be picked.
-                    PathKind::Folder => {
-                        status = tf("is-folder", &[("name", &short_name(&path))]);
-                    }
-                    PathKind::File => {
-                        browser = None;
-                        confirm_overwrite = Some(path);
-                    }
-                    PathKind::Missing if buffer.asks_how_to_encrypt(&path, false) => {
-                        browser = None;
-                        encrypt_choice = Some(path);
-                    }
-                    PathKind::Missing => {
-                        status = save_to(buffer, &path, keys);
-                        // On failure, stay in the browser to pick elsewhere.
-                        if buffer.path() == Some(path.as_path()) {
+                Action::Save(picked) => {
+                    encrypting = browser.as_ref().is_some_and(Browser::encrypts);
+                    let path = if encrypting {
+                        crypt::with_age_name(&picked)
+                    } else {
+                        picked
+                    };
+                    match files::path_kind(&path) {
+                        // Stay in the browser so another name can be picked.
+                        PathKind::Folder => {
+                            status = tf("is-folder", &[("name", &short_name(&path))]);
+                        }
+                        PathKind::File => {
                             browser = None;
+                            confirm_overwrite = Some(path);
+                        }
+                        PathKind::Missing
+                            if encrypting || buffer.asks_how_to_encrypt(&path, false) =>
+                        {
+                            browser = None;
+                            encrypt_choice = Some(path);
+                        }
+                        PathKind::Missing => {
+                            status = save_to(buffer, &path, keys);
+                            // On failure, stay in the browser to pick elsewhere.
+                            if buffer.path() == Some(path.as_path()) {
+                                browser = None;
+                            }
                         }
                     }
-                },
+                }
                 Action::Message(msg) => status = msg,
                 Action::Open(path) => match load_file(&path, keys) {
                     Ok(new_buffer) => {
@@ -1611,8 +1670,11 @@ fn run(
         }
 
         if let Some(path) = confirm_overwrite.take() {
+            let encrypt = std::mem::take(&mut encrypting);
             status = match key.code {
-                KeyCode::Char(c) if tr::is_yes(c) && buffer.asks_how_to_encrypt(&path, false) => {
+                KeyCode::Char(c)
+                    if tr::is_yes(c) && (encrypt || buffer.asks_how_to_encrypt(&path, false)) =>
+                {
                     encrypt_choice = Some(path);
                     String::new()
                 }
@@ -1624,7 +1686,7 @@ fn run(
 
         if let Some(path) = encrypt_choice.take() {
             status = match key.code {
-                KeyCode::Char('1') => save_to(buffer, &path, keys),
+                KeyCode::Char('1') => save_with_key(buffer, &path, keys),
                 KeyCode::Char('2') => {
                     password = Some(PasswordPrompt::new(Purpose::Save(path)));
                     String::new()
@@ -1883,6 +1945,9 @@ fn run(
             }
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
                 buffer.move_line_middle();
+            }
+            KeyCode::Char('s' | 'S') if key.modifiers.contains(KeyModifiers::ALT) => {
+                status = start_save_encrypted(buffer, &mut browser);
             }
             KeyCode::Char('w' | 'W') if key.modifiers.contains(KeyModifiers::ALT) => {
                 if let Some(word) = buffer.copy_word() {
@@ -2803,6 +2868,76 @@ mod tests {
         assert!(keyed.is_encrypted());
         assert!(!keyed.asks_how_to_encrypt(&path, true));
         assert!(keyed.asks_how_to_encrypt(&dir.join("otra.age"), false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn alt_s_offers_the_name_with_age_and_always_asks() {
+        let dir = temp_dir("save_encrypted");
+        let plain = dir.join("notas.txt");
+        let mut buffer = Buffer::new();
+        buffer.insert("hola");
+        buffer.save_as(&plain).unwrap();
+
+        let mut browser = None;
+        start_save_encrypted(&buffer, &mut browser);
+        let b = browser.as_mut().expect("the save browser");
+        assert!(b.encrypts());
+        assert_eq!(
+            b.handle_key(crossterm::event::KeyEvent::new(
+                KeyCode::Enter,
+                KeyModifiers::NONE
+            )),
+            Action::Save(dir.join("notas.txt.age")),
+            "its name, with .age"
+        );
+        // An untitled buffer: no name offered, still Save encrypted's.
+        let mut untitled = None;
+        start_save_encrypted(&Buffer::new(), &mut untitled);
+        assert!(untitled.is_some_and(|b| b.encrypts()));
+        let mut other = None;
+        open_browser(Mode::Save, &buffer, &mut other);
+        assert!(!other.unwrap().encrypts(), "plain Save as");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saving_encrypted_tells_the_plain_file_stays_and_can_switch() {
+        let dir = temp_dir("plain_left");
+        let mut keys = Keys::new(Some(dir.join("key.txt")));
+        let plain = dir.join("notas.txt");
+        let mut buffer = Buffer::new();
+        buffer.insert("hola");
+        buffer.save_as(&plain).unwrap();
+
+        let hidden = dir.join("oculta.age");
+        assert_eq!(
+            save_with_password(&mut buffer, &hidden, "pw", &keys),
+            "Saved encrypted as oculta.age; notas.txt is still on disk, unencrypted"
+        );
+        assert!(buffer.has_password() && plain.is_file());
+        // Already encrypted: no note; the key replaces the password.
+        let msg = save_with_key(&mut buffer, &hidden, &mut keys);
+        assert!(msg.starts_with("Saved encrypted as oculta.age"), "{msg}");
+        assert!(msg.contains("key.txt"), "the key was made: {msg}");
+        assert!(buffer.is_encrypted() && !buffer.has_password());
+        assert!(!crypt::is_password_file(&std::fs::read(&hidden).unwrap()));
+        assert_eq!(
+            save_with_key(&mut buffer, &dir.join("otra.age"), &mut keys),
+            "Saved as otra.age"
+        );
+
+        // A plain file with the key made already: the note.
+        let mut again = Buffer::new();
+        again.insert("adiós");
+        again.save_as(&plain).unwrap();
+        assert_eq!(
+            save_with_key(&mut again, &dir.join("b.age"), &mut keys),
+            "Saved encrypted as b.age; notas.txt is still on disk, unencrypted"
+        );
+        // Never saved there (a new file named on the command line): none.
+        let new = Buffer::new_with_path(dir.join("nueva.txt"));
+        assert_eq!(plain_left(&new, &dir.join("nueva.txt.age")), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

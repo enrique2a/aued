@@ -5,6 +5,8 @@
 
 help-text =
     Ctrl+S          Save (untitled: pick a folder and type a name)
+    Alt+S           Save encrypted: the name gets .age; 1 = my key,
+                    2 = a password (also switches between them)
     Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
                     goes up, typing filters (asks first if unsaved)
     Ctrl+Z          Undo (a word at a time when typing)
@@ -161,6 +163,7 @@ copy-osc52-failed = { $label } (OSC 52 failed: { $error })
 
 browser-title-open = Open — { $dir }
 browser-title-save = Save in — { $dir }
+browser-title-save-encrypted = Save encrypted in — { $dir }
 browser-hint-open = ↑↓ move  Enter open  Backspace up  type to filter  Esc cancel
 browser-hint-save = Type a name  ↑↓ move  Enter save/open folder  Backspace up  Esc cancel
 browser-new-file = New file: { $name }

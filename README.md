@@ -167,9 +167,14 @@ aued opens and saves files encrypted in the age format
 - To encrypt a file, save it with a name ending in `.age` (Save as, or
   Ctrl+S on an untitled file or one started as `aued notes.age`). The
   console asks `1` = my key, `2` = a password; the app asks the same in
-  a dialog (where `1` and `2` work too). In the app, File ▸ Save
-  encrypted… adds the `.age` for you and always asks; the plain file
-  stays on disk until you delete it.
+  a dialog (where `1` and `2` work too).
+- Easier still, without knowing that rule: **Alt+S** in the console (or
+  Esc then S) and **File ▸ Save encrypted…** in the app open Save as
+  with `.age` already added to the file's name (`notas.txt` →
+  `notas.txt.age`; added back if typed without it) and always ask
+  `1` / `2`, so they also switch an encrypted file between the key and
+  a password. The plain file stays on disk until you delete it; the
+  status line says so.
 - With the key: the first time, aued makes a key in `key.txt` next
   to the settings file (readable only by you on Linux and macOS) and says
   where it is. **Keep a copy of it somewhere safe: without it the files

@@ -5,6 +5,8 @@
 
 help-text =
     Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
+    Alt+S           Guardar cifrado: el nombre lleva .age; 1 = mi clave,
+                    2 = una contraseña (también cambia de una a otra)
     Ctrl+O          Abrir archivo: navega con flechas, Enter abre, Retroceso
                     sube, escribir filtra (pregunta si hay cambios sin guardar)
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -163,6 +165,7 @@ copy-osc52-failed = { $label } (falló OSC 52: { $error })
 
 browser-title-open = Abrir — { $dir }
 browser-title-save = Guardar en — { $dir }
+browser-title-save-encrypted = Guardar cifrado en — { $dir }
 browser-hint-open = ↑↓ mover  Enter abrir  Retroceso subir  escribe para filtrar  Esc cancelar
 browser-hint-save = Escribe un nombre  ↑↓ mover  Enter guardar/abrir carpeta  Retroceso subir  Esc cancelar
 browser-new-file = Archivo nuevo: { $name }

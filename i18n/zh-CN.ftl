@@ -5,6 +5,8 @@
 
 help-text =
     Ctrl+S          保存（未命名：选择文件夹并输入名称）
+    Alt+S           加密保存：文件名加上 .age；1 = 我的密钥，
+                    2 = 密码（也可在两者之间切换）
     Ctrl+O          打开文件：用方向键浏览，Enter 打开，Backspace
                     返回上级，输入文字可筛选（有未保存的更改时会先询问）
     Ctrl+Z          撤销（输入时一次撤销一个词）
@@ -161,6 +163,7 @@ copy-osc52-failed = { $label }（OSC 52 失败：{ $error }）
 
 browser-title-open = 打开 — { $dir }
 browser-title-save = 保存到 — { $dir }
+browser-title-save-encrypted = 加密保存到 — { $dir }
 browser-hint-open = ↑↓ 移动  Enter 打开  Backspace 上级  输入以筛选  Esc 取消
 browser-hint-save = 输入名称  ↑↓ 移动  Enter 保存/打开文件夹  Backspace 上级  Esc 取消
 browser-new-file = 新文件：{ $name }

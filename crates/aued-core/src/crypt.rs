@@ -35,6 +35,17 @@ pub fn is_age_name(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("age"))
 }
 
+/// `path` named as an age file: as is if it already is one (see
+/// [`is_age_name`]), else with `.age` added, as in `notes.txt.age`.
+pub fn with_age_name(path: &Path) -> PathBuf {
+    if is_age_name(path) {
+        return path.to_path_buf();
+    }
+    let mut name = path.as_os_str().to_owned();
+    name.push(".age");
+    PathBuf::from(name)
+}
+
 /// Where the key lives: `key.txt` next to the settings file.
 pub fn key_path(settings: &Path) -> PathBuf {
     settings.with_file_name("key.txt")
@@ -539,6 +550,15 @@ mod tests {
         assert!(is_age_name(Path::new("/a/B.AGE")));
         assert!(!is_age_name(Path::new("age")));
         assert!(!is_age_name(Path::new("notes.age.txt")));
+    }
+
+    #[test]
+    fn with_age_name_adds_the_extension_once() {
+        let named = |p: &str| with_age_name(Path::new(p));
+        assert_eq!(named("/a/notes.txt"), Path::new("/a/notes.txt.age"));
+        assert_eq!(named("/a/notes"), Path::new("/a/notes.age"));
+        assert_eq!(named("/a/B.AGE"), Path::new("/a/B.AGE"));
+        assert_eq!(named("age"), Path::new("age.age"));
     }
 
     #[test]

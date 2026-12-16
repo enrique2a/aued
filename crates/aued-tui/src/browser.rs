@@ -64,6 +64,9 @@ pub struct Browser {
     page: usize,
     /// Screen rows of the list as last drawn: (first row, row count).
     list_rows: (u16, usize),
+    /// Save encrypted's browser: the name gets `.age`, and saving always
+    /// asks the key or a password.
+    encrypt: bool,
 }
 
 impl Browser {
@@ -76,7 +79,21 @@ impl Browser {
             scroll: 0,
             page: 10,
             list_rows: (0, 0),
+            encrypt: false,
         })
+    }
+
+    /// Makes this Save encrypted's browser, offering `name` (if any).
+    pub fn encrypt(&mut self, name: Option<&str>) {
+        self.encrypt = true;
+        if let Some(name) = name {
+            self.inner.set_filter(name);
+        }
+    }
+
+    /// Whether this is Save encrypted's browser.
+    pub fn encrypts(&self) -> bool {
+        self.encrypt
     }
 
     /// Adds pasted text to the filter, e.g. a full path.
@@ -155,6 +172,7 @@ impl Browser {
 
         let title_key = match self.inner.mode() {
             Mode::Open => "browser-title-open",
+            Mode::Save if self.encrypt => "browser-title-save-encrypted",
             Mode::Save => "browser-title-save",
         };
         let mut lines = vec![Line::styled(
