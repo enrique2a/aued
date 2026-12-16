@@ -270,7 +270,10 @@ Work in progress. What works:
   after asking once for "All files access"; without it they use the
   app's own folder, and say so. The settings live in the app's folder.
 
-The look is Material 3, light or dark as chosen in View ▸ Theme. Linux and
+The look is Material 3, light or dark as chosen in View ▸ Theme. The
+top bar and the key bar share one color, a thin line under the top bar
+marks where the text starts, and the active tab is a tone between the
+bar and the page. Linux and
 Windows desktops and Android are set up; the touch layout for phones
 comes next.
 

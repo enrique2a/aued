@@ -231,7 +231,13 @@ class _TabStripState extends State<TabStrip> {
     _keys.removeWhere((id, _) => !widget.tabs.any((t) => t.id == id));
     _revealActive();
     return Material(
-      color: scheme.surfaceContainer,
+      key: const Key('tab-strip-bar'),
+      // As the key bar at the bottom: the text sits between two bars of
+      // one color, and a thin line (drawn inside, under the tabs too)
+      // marks where it starts, so its highlighted first line never looks
+      // part of the bar.
+      color: scheme.surfaceContainerHigh,
+      shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       child: SizedBox(
         height: TabStrip.height,
         child: Row(
@@ -376,7 +382,9 @@ class _Tab extends StatelessWidget {
     );
     return Material(
       key: Key('tab-$index'),
-      color: active ? scheme.surface : Colors.transparent,
+      // Between the bar and the page: it stands out from the others
+      // without glaring.
+      color: active ? scheme.surfaceContainerLow : Colors.transparent,
       shape: Border(
         top: BorderSide(
           color: active ? scheme.primary : Colors.transparent,
