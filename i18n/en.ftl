@@ -9,7 +9,8 @@ help-text =
                     goes up, typing filters (asks first if unsaved)
     Ctrl+Z          Undo (a word at a time when typing)
     Ctrl+Y          Redo
-    Ctrl+Q          Quit (asks if there are unsaved changes)
+    Ctrl+Q          Quit. With unsaved changes it asks: S (or Y) saves
+                    first, D discards them, Esc cancels; Ctrl+O asks the same
     Ctrl+G          Go to line
     Arrows          Move cursor (↑/↓ by screen row, keeping the column)
     PgUp / PgDn     Move a screen up / down
@@ -56,8 +57,8 @@ status-block = -- COLUMNS --  type on every line  Ctrl+C copy  Esc cancel
 
 ## Questions. The answer key for "yes" is y (and also s in Spanish).
 
-confirm-quit = Unsaved changes. Quit anyway? (y/n)
-confirm-discard = Unsaved changes. Discard them and open another file? (y/n)
+confirm-quit = Unsaved changes. Save before quitting? S save, D discard, Esc cancel
+confirm-discard = Unsaved changes. Save before opening? S save, D discard, Esc cancel
 tab-new = New tab (Ctrl+T)
 tab-open = Open… (Ctrl+O)
 tab-save = Save (Ctrl+S)

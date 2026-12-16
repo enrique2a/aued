@@ -9,7 +9,8 @@ help-text =
                     返回上级，输入文字可筛选（有未保存的更改时会先询问）
     Ctrl+Z          撤销（输入时一次撤销一个词）
     Ctrl+Y          重做
-    Ctrl+Q          退出（有未保存的更改时会询问）
+    Ctrl+Q          退出。有未保存的更改时会询问：S（或 Y）先保存，
+                    D 放弃更改，Esc 取消；Ctrl+O 也会这样询问
     Ctrl+G          跳转到行
     方向键          移动光标（↑/↓ 按屏幕行移动，保持列位置）
     PgUp / PgDn     向上 / 向下翻一屏
@@ -56,8 +57,8 @@ status-block = -- 列选择 --  在每一行输入  Ctrl+C 复制  Esc 取消
 
 ## 询问。按 y 表示“是”。
 
-confirm-quit = 有未保存的更改。仍要退出吗？(y/n)
-confirm-discard = 有未保存的更改。放弃更改并打开其他文件吗？(y/n)
+confirm-quit = 有未保存的更改。退出前保存吗？S 保存，D 放弃，Esc 取消
+confirm-discard = 有未保存的更改。打开前保存吗？S 保存，D 放弃，Esc 取消
 tab-new = 新建标签页 (Ctrl+T)
 tab-open = 打开… (Ctrl+O)
 tab-save = 保存 (Ctrl+S)

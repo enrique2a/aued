@@ -40,8 +40,13 @@ the same file browser to pick a folder, where you type the new name (or pick
 an existing file to overwrite, after confirming). With a file that doesn't exist yet, it is created on the
 first save. Ctrl+O opens a file browser: move with the arrows, Enter opens a
 file or folder, Backspace goes up, and typing filters the list (or offers to
-create a new file with that name). It asks first if there are unsaved
-changes.
+create a new file with that name).
+
+With unsaved changes, Ctrl+O and Ctrl+Q (quit) ask first, on the status
+line: S (or Y) saves, then opens or quits; D discards the changes and goes
+on; Esc or any other key cancels. Saving an untitled file this way goes
+through the browser, and the open or quit follows once it is saved there;
+leaving the browser, or a save that fails, cancels it.
 
 F10 or Ctrl+H shows the list of shortcuts. It fits any screen width: long
 lines wrap, under the description column when there is room. ↑/↓, PgUp/PgDn,

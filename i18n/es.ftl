@@ -9,7 +9,8 @@ help-text =
                     sube, escribir filtra (pregunta si hay cambios sin guardar)
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
     Ctrl+Y          Rehacer
-    Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
+    Ctrl+Q          Salir. Con cambios sin guardar pregunta: S (o Y) guarda
+                    antes, D los descarta, Esc cancela; Ctrl+O pregunta igual
     Ctrl+G          Ir a la línea
     Flechas         Mover el cursor (↑/↓ por fila en pantalla, mantiene la columna)
     RePág / AvPág   Subir / bajar una pantalla
@@ -58,8 +59,8 @@ status-block = -- COLUMNAS --  escribe en cada línea  Ctrl+C copiar  Esc quitar
 
 ## Preguntas. En español, s o y responden «sí».
 
-confirm-quit = Hay cambios sin guardar. ¿Salir de todos modos? (s/n)
-confirm-discard = Hay cambios sin guardar. ¿Descartarlos y abrir otro archivo? (s/n)
+confirm-quit = Cambios sin guardar. ¿Guardar antes de salir? S guardar, D descartar, Esc cancelar
+confirm-discard = Cambios sin guardar. ¿Guardar antes de abrir? S guardar, D descartar, Esc cancelar
 tab-new = Pestaña nueva (Ctrl+T)
 tab-open = Abrir… (Ctrl+O)
 tab-save = Guardar (Ctrl+S)

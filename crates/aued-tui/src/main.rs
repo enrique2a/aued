@@ -1050,6 +1050,61 @@ fn line_edit(buffer: &mut Buffer, read_only: bool, edit: LineEdit) -> String {
     String::new()
 }
 
+/// What waits on unsaved changes: quitting (Ctrl+Q) or opening another
+/// file (Ctrl+O).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unsaved {
+    Quit,
+    Open,
+}
+
+/// An answer to "unsaved changes: save, discard or cancel?".
+#[derive(Debug, PartialEq, Eq)]
+enum Answer {
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// S or Y saves (in every language), D discards; Esc and any other key
+/// cancel, so a slip never loses work.
+fn unsaved_answer(code: KeyCode) -> Answer {
+    match code {
+        KeyCode::Char('s' | 'S' | 'y' | 'Y') => Answer::Save,
+        KeyCode::Char('d' | 'D') => Answer::Discard,
+        _ => Answer::Cancel,
+    }
+}
+
+/// After a save the question started: `None` while it is still going on
+/// (`busy`: the browser or an encryption question is open), then whether
+/// the quit or open goes on, which it does only once nothing is unsaved.
+fn resume_after_save(busy: bool, dirty: bool) -> Option<bool> {
+    (!busy).then_some(!dirty)
+}
+
+/// Ctrl+S: saves a file that has a name, and gives the status line; an
+/// untitled one opens the browser to pick a place and a name, and a new
+/// `.age` file asks first how to encrypt it.
+fn start_save(
+    buffer: &mut Buffer,
+    keys: &Keys,
+    browser: &mut Option<Browser>,
+    encrypt_choice: &mut Option<PathBuf>,
+) -> String {
+    let Some(path) = buffer.path().map(Path::to_path_buf) else {
+        return open_browser(Mode::Save, buffer, browser);
+    };
+    if buffer.asks_how_to_encrypt(&path, true) {
+        *encrypt_choice = Some(path);
+        return String::new();
+    }
+    match buffer.save() {
+        Ok(()) => t("saved"),
+        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
+    }
+}
+
 fn run(
     terminal: &mut DefaultTerminal,
     buffer: &mut Buffer,
@@ -1064,11 +1119,14 @@ fn run(
     // password?" before it is saved.
     let mut password = ask_password.map(|path| PasswordPrompt::new(Purpose::Open(path)));
     let mut encrypt_choice: Option<PathBuf> = None;
-    let mut confirm_quit = false;
+    // A quit or an open waiting on "save, discard or cancel?", and then
+    // on the save it started (through the browser or the encryption
+    // questions when it needs them).
+    let mut confirm_unsaved: Option<Unsaved> = None;
+    let mut after_save: Option<Unsaved> = None;
     let mut goto_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
     let mut browser: Option<Browser> = None;
-    let mut confirm_discard = false;
     let mut help_visible = false;
     // Help scroll position, and its visible rows from the last draw.
     let mut help_scroll: usize = 0;
@@ -1091,6 +1149,25 @@ fn run(
     // slow screen doesn't fall behind a wheel or a drag.
     let mut mouse_only = false;
     loop {
+        // A save started from the question is over: once saved, the quit
+        // or open goes on; not saved (cancelled or failed), it is dropped.
+        if let Some(next) = after_save {
+            let busy = browser.is_some()
+                || encrypt_choice.is_some()
+                || password.is_some()
+                || confirm_overwrite.is_some();
+            match resume_after_save(busy, buffer.is_dirty()) {
+                None => {}
+                Some(false) => after_save = None,
+                Some(true) => {
+                    after_save = None;
+                    match next {
+                        Unsaved::Quit => return Ok(()),
+                        Unsaved::Open => status = open_browser(Mode::Open, buffer, &mut browser),
+                    }
+                }
+            }
+        }
         let skip_draw = mouse_only && event::poll(std::time::Duration::ZERO)?;
         if !skip_draw {
             terminal.draw(|frame| {
@@ -1226,10 +1303,11 @@ fn run(
                 // key always explains itself.
                 let read_only_hint = t("read-only-hint");
                 let help_hint = t("status-help-hint");
-                let status_line = if confirm_quit {
-                    t("confirm-quit")
-                } else if confirm_discard {
-                    t("confirm-discard")
+                let status_line = if let Some(next) = confirm_unsaved {
+                    match next {
+                        Unsaved::Quit => t("confirm-quit"),
+                        Unsaved::Open => t("confirm-discard"),
+                    }
                 } else if let Some(path) = &confirm_overwrite {
                     tf("confirm-overwrite", &[("file", &short_name(path))])
                 } else if let Some(path) = &encrypt_choice {
@@ -1347,8 +1425,7 @@ fn run(
             // The mouse is ignored while a question, a prompt or the find bar
             // has the keyboard.
             Event::Mouse(_)
-                if confirm_quit
-                    || confirm_discard
+                if confirm_unsaved.is_some()
                     || confirm_overwrite.is_some()
                     || encrypt_choice.is_some()
                     || password.is_some()
@@ -1513,23 +1590,22 @@ fn run(
             continue;
         }
 
-        if confirm_quit {
-            match key.code {
-                KeyCode::Char(c) if tr::is_yes(c) => return Ok(()),
-                _ => {
-                    confirm_quit = false;
-                    status.clear();
+        if let Some(next) = confirm_unsaved.take() {
+            match unsaved_answer(key.code) {
+                Answer::Save => {
+                    status = start_save(buffer, keys, &mut browser, &mut encrypt_choice);
+                    after_save = Some(next);
                 }
-            }
-            continue;
-        }
-
-        if confirm_discard {
-            confirm_discard = false;
-            if matches!(key.code, KeyCode::Char(c) if tr::is_yes(c)) {
-                status = open_browser(Mode::Open, buffer, &mut browser);
-            } else {
-                status = t("kept-current-file");
+                Answer::Discard => match next {
+                    Unsaved::Quit => return Ok(()),
+                    Unsaved::Open => status = open_browser(Mode::Open, buffer, &mut browser),
+                },
+                Answer::Cancel => {
+                    status = match next {
+                        Unsaved::Quit => String::new(),
+                        Unsaved::Open => t("kept-current-file"),
+                    };
+                }
             }
             continue;
         }
@@ -1707,22 +1783,8 @@ fn run(
             }
             KeyCode::F(8) => buffer.toggle_mark(),
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
-                's' | 'S' if buffer.path().is_none() => {
-                    status = open_browser(Mode::Save, buffer, &mut browser);
-                }
-                's' | 'S'
-                    if buffer
-                        .path()
-                        .is_some_and(|path| buffer.asks_how_to_encrypt(path, true)) =>
-                {
-                    encrypt_choice = buffer.path().map(Path::to_path_buf);
-                    status.clear();
-                }
                 's' | 'S' => {
-                    status = match buffer.save() {
-                        Ok(()) => t("saved"),
-                        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
-                    };
+                    status = start_save(buffer, keys, &mut browser, &mut encrypt_choice);
                 }
                 'z' | 'Z' | 'y' | 'Y' if read_only => {
                     status = t("read-only-hint");
@@ -1743,7 +1805,7 @@ fn run(
                 }
                 'o' | 'O' => {
                     if buffer.is_dirty() {
-                        confirm_discard = true;
+                        confirm_unsaved = Some(Unsaved::Open);
                         status.clear();
                     } else {
                         status = open_browser(Mode::Open, buffer, &mut browser);
@@ -1751,7 +1813,7 @@ fn run(
                 }
                 'q' | 'Q' => {
                     if buffer.is_dirty() {
-                        confirm_quit = true;
+                        confirm_unsaved = Some(Unsaved::Quit);
                     } else {
                         return Ok(());
                     }
@@ -2520,6 +2582,66 @@ mod tests {
         );
         assert_eq!(short_name(Path::new("notas.txt")), "notas.txt");
         assert_eq!(short_name(Path::new("/")), "/");
+    }
+
+    #[test]
+    fn unsaved_changes_s_or_y_save_d_discards_anything_else_cancels() {
+        for c in ['s', 'S', 'y', 'Y'] {
+            assert_eq!(unsaved_answer(KeyCode::Char(c)), Answer::Save, "{c}");
+        }
+        for c in ['d', 'D'] {
+            assert_eq!(unsaved_answer(KeyCode::Char(c)), Answer::Discard, "{c}");
+        }
+        for code in [
+            KeyCode::Esc,
+            KeyCode::Enter,
+            KeyCode::Char('n'),
+            KeyCode::Char('q'),
+        ] {
+            assert_eq!(unsaved_answer(code), Answer::Cancel, "{code:?}");
+        }
+    }
+
+    #[test]
+    fn after_save_waits_then_goes_on_only_if_saved() {
+        assert_eq!(resume_after_save(true, true), None, "still in the browser");
+        assert_eq!(resume_after_save(true, false), None);
+        assert_eq!(resume_after_save(false, false), Some(true), "saved: go on");
+        assert_eq!(resume_after_save(false, true), Some(false), "not saved");
+    }
+
+    #[test]
+    fn start_save_saves_a_named_file_and_browses_for_an_untitled_one() {
+        let dir = temp_dir("start_save");
+        let keys = Keys::new(None);
+        let mut browser = None;
+        let mut encrypt = None;
+
+        let mut untitled = Buffer::new();
+        untitled.insert("hola");
+        start_save(&mut untitled, &keys, &mut browser, &mut encrypt);
+        assert!(browser.is_some(), "Save as: pick a place and a name");
+        assert!(untitled.is_dirty());
+
+        browser = None;
+        let path = dir.join("a.txt");
+        let mut named = Buffer::new_with_path(&path);
+        named.insert("hola");
+        assert_eq!(
+            start_save(&mut named, &keys, &mut browser, &mut encrypt),
+            t("saved")
+        );
+        assert!(!named.is_dirty() && browser.is_none());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "hola");
+
+        let gone = dir.join("gone").join("b.txt");
+        let mut failing = Buffer::new_with_path(&gone);
+        failing.insert("x");
+        assert!(
+            start_save(&mut failing, &keys, &mut browser, &mut encrypt).starts_with("Save failed")
+        );
+        assert!(failing.is_dirty(), "a failed save keeps the changes");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
