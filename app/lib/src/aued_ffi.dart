@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 7;
+const int apiVersion = 8;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -385,6 +385,59 @@ class AuedLib {
           Pointer<Size>,
         )
       >('aued_view_block_range');
+
+  // ----------------------------------------------------------- groups
+
+  late final _groupMaxColumns = _lib
+      .lookupFunction<Size Function(), int Function()>(
+        'aued_group_max_columns',
+      );
+  late final _groupMaxRows = _lib
+      .lookupFunction<Size Function(), int Function()>('aued_group_max_rows');
+  late final _groupColumns = _size('aued_group_columns');
+  late final _groupColumnRows = _sizeAt('aued_group_column_rows');
+  late final _groupPlace = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Pointer<Size>, Pointer<Size>),
+        bool Function(Pointer<_Workspace>, int, Pointer<Size>, Pointer<Size>)
+      >('aued_group_place');
+  late final _groupTabCount = _sizeAt('aued_group_tab_count');
+  late final _groupTabAt = _lib
+      .lookupFunction<
+        Int64 Function(Pointer<_Workspace>, Size, Size),
+        int Function(Pointer<_Workspace>, int, int)
+      >('aued_group_tab_at');
+  late final _groupHolders = _sizeAt('aued_group_holders');
+  late final _groupSplit = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Bool),
+        bool Function(Pointer<_Workspace>, bool)
+      >('aued_group_split');
+  late final _groupClone = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Size),
+        bool Function(Pointer<_Workspace>, int, int)
+      >('aued_group_clone');
+  late final _groupCloneNew = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Bool),
+        bool Function(Pointer<_Workspace>, int, bool)
+      >('aued_group_clone_new');
+  late final _groupMove = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Size, Size),
+        bool Function(Pointer<_Workspace>, int, int, int)
+      >('aued_group_move');
+  late final _groupMoveNew = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Size, Bool),
+        bool Function(Pointer<_Workspace>, int, int, bool)
+      >('aued_group_move_new');
+  late final _groupClose = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size, Size),
+        bool Function(Pointer<_Workspace>, int, int)
+      >('aued_group_close');
   late final _tabLenChars = _sizeAt('aued_tab_len_chars');
   late final _tabLineCount = _sizeAt('aued_tab_line_count');
   late final _tabLineText = _lib
@@ -1057,12 +1110,12 @@ class Workspace {
 
   // ------------------------------------------------------------ views
   //
-  // The window may show two views, each on a tab (the same or not), each
-  // with its own cursor and selection. The focused view's tab is the
-  // active tab, which everything else here works on; these draw the
-  // other one.
+  // The window may show several views (groups), each on a tab (the same
+  // or not), each with its own cursor and selection. The focused view's
+  // tab is the active tab, which everything else here works on; these
+  // draw the others.
 
-  /// How many views the window is split into: 1 or 2.
+  /// How many views (groups) the window is split into.
   int get viewCount => _l._viewCount(_ws);
 
   /// The view being edited, whose tab is the active tab.
@@ -1105,6 +1158,64 @@ class Workspace {
         ? (start.value, end.value)
         : null;
   });
+
+  // Views are groups, as in VS Code: columns side by side, each with
+  // groups one above the other, numbered column by column, top to bottom.
+  // Each group holds tabs of its own; a tab in several groups (a clone) is
+  // one document with a cursor in each.
+
+  /// The most columns of groups, and the most groups in a column.
+  int get maxGroupColumns => _l._groupMaxColumns();
+  int get maxGroupRows => _l._groupMaxRows();
+
+  /// How many groups each column has, left to right.
+  List<int> get groupColumns => [
+    for (var c = 0; c < _l._groupColumns(_ws); c++) _l._groupColumnRows(_ws, c),
+  ];
+
+  /// (column, row) of group `view`, or null if there is no such group.
+  (int, int)? groupPlace(int view) => _l._withOut(16, (out) {
+    final column = out.cast<Size>();
+    final row = (out + 8).cast<Size>();
+    return _l._groupPlace(_ws, view, column, row)
+        ? (column.value, row.value)
+        : null;
+  });
+
+  /// The tabs group `view` holds, as indices, in the tab order.
+  List<int> groupTabs(int view) => [
+    for (var i = 0; i < _l._groupTabCount(_ws, view); i++)
+      _l._groupTabAt(_ws, view, i),
+  ];
+
+  /// How many groups hold the tab at `index`: more than 1 for a clone.
+  int groupsHolding(int index) => _l._groupHolders(_ws, index);
+
+  /// A new group on the active tab, right of the focused one (a new
+  /// column) or below it, focused. False if there is no room.
+  bool splitGroup({bool below = false}) => _l._groupSplit(_ws, below);
+
+  /// The tab at `index` also in group `to`, which shows it and is focused.
+  bool cloneToGroup(int index, int to) => _l._groupClone(_ws, index, to);
+
+  /// The tab at `index` also in a new group, right of the focused one or
+  /// below it, focused.
+  bool cloneToNewGroup(int index, {bool below = false}) =>
+      _l._groupCloneNew(_ws, index, below);
+
+  /// Moves the tab at `index` out of group `from` into group `to`,
+  /// focused; `from` shows its next tab, or goes if that was its last.
+  bool moveToGroup(int from, int index, int to) =>
+      _l._groupMove(_ws, from, index, to);
+
+  /// Moves the tab at `index` out of group `from` into a new group, right
+  /// of `from` or below it, focused.
+  bool moveToNewGroup(int from, int index, {bool below = false}) =>
+      _l._groupMoveNew(_ws, from, index, below);
+
+  /// Closes the tab at `index` in group `view`: a clone only leaves the
+  /// group, the last copy closes the document. True if it closed.
+  bool closeInGroup(int view, int index) => _l._groupClose(_ws, view, index);
 
   /// The tab at `index` read without switching to it, as [lengthChars],
   /// [lineCount], [lineText] and [lineStart] read the active one.

@@ -167,6 +167,37 @@ void main() {
     expect((ws.viewCount, ws.focusedView), (1, 0));
   });
 
+  test('groups: split, clone, move and close', () {
+    expect((ws.maxGroupColumns, ws.maxGroupRows), (5, 3));
+    ws.insert('a'); // tab 0
+    expect(ws.splitGroup(), isTrue);
+    expect(ws.splitGroup(below: true), isTrue);
+    expect(ws.groupColumns, [1, 2]);
+    expect(ws.groupPlace(2), (1, 1));
+    expect(ws.groupPlace(3), isNull);
+    expect(ws.groupsHolding(0), 3);
+
+    final b = ws.newTab(); // in group 2
+    expect(ws.groupTabs(2), [0, b]);
+    expect(ws.groupTabs(0), [0]);
+    expect(ws.cloneToGroup(b, 0), isTrue);
+    expect(ws.focusedView, 0);
+    expect(ws.groupsHolding(b), 2);
+    expect(ws.moveToGroup(2, b, 1), isTrue);
+    expect(ws.groupTabs(2), [0]);
+    expect(ws.moveToGroup(2, b, 1), isFalse, reason: 'not in group 2');
+
+    expect(ws.closeInGroup(0, b), isFalse, reason: 'a clone leaves');
+    expect(ws.tabCount, 2);
+    expect(ws.closeInGroup(1, b), isTrue, reason: 'the last copy closes');
+    expect(ws.tabCount, 1);
+
+    expect(ws.moveToNewGroup(2, 0, below: true), isTrue);
+    expect(ws.viewCount, 3, reason: 'group 2 lost its only tab');
+    expect(ws.cloneToNewGroup(0), isTrue);
+    expect(ws.groupColumns, [1, 2, 1], reason: 'right of the focused one');
+  });
+
   test('open or new, and tab ids', () {
     final path = '${dir.path}/nuevo 你好.txt';
     final first = ws.tabId(0);

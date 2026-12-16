@@ -54,11 +54,11 @@ use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
 use aued_core::settings::{self, Settings};
 use aued_core::BlockMove;
-use aued_core::{Buffer, Workspace};
+use aued_core::{Buffer, GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 7;
+pub const API_VERSION: u32 = 8;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -829,12 +829,13 @@ pub unsafe extern "C" fn aued_tab_is_dirty(ws: *mut Workspace, index: usize) -> 
 
 // ---------------------------------------------------------------- views
 //
-// The window may show two views, each on a tab, the same or not, each with
-// its own cursor and selection. The focused view's tab is the active tab,
-// so every aued_doc_* function works on it; the aued_view_* and the
-// aued_tab_* reading functions below draw the other one.
+// The window may show several views (groups), each on a tab, the same or
+// not, each with its own cursor and selection. The focused view's tab is
+// the active tab, so every aued_doc_* function works on it; the
+// aued_view_* and the aued_tab_* reading functions below draw the others.
+// The aued_group_* functions further down arrange them.
 
-/// How many views the window is split into: 1 or 2.
+/// How many views (groups) the window is split into.
 #[no_mangle]
 pub unsafe extern "C" fn aued_view_count(ws: *mut Workspace) -> usize {
     with_ws(ws, 1, |ws| ws.view_count())
@@ -920,6 +921,145 @@ pub unsafe extern "C" fn aued_view_block_range(
         }
         None => false,
     }
+}
+
+// --------------------------------------------------------------- groups
+//
+// Views are groups, as in VS Code: columns side by side, each with groups
+// one above the other, numbered column by column, top to bottom. Each
+// group holds tabs of its own; a tab in several groups (a clone) is one
+// document with a cursor in each.
+
+fn side(below: bool) -> GroupSide {
+    if below {
+        GroupSide::Below
+    } else {
+        GroupSide::Right
+    }
+}
+
+/// The most columns of groups.
+#[no_mangle]
+pub extern "C" fn aued_group_max_columns() -> usize {
+    MAX_COLUMNS
+}
+
+/// The most groups in a column.
+#[no_mangle]
+pub extern "C" fn aued_group_max_rows() -> usize {
+    MAX_ROWS
+}
+
+/// How many columns of groups there are.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_columns(ws: *mut Workspace) -> usize {
+    with_ws(ws, 1, |ws| ws.columns().len())
+}
+
+/// How many groups `column` has, 0 if there is no such column.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_column_rows(ws: *mut Workspace, column: usize) -> usize {
+    with_ws(ws, 0, |ws| ws.columns().get(column).copied().unwrap_or(0))
+}
+
+/// The column and row of group `view`. False, with nothing written, if
+/// there is no such group.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_place(
+    ws: *mut Workspace,
+    view: usize,
+    out_column: *mut usize,
+    out_row: *mut usize,
+) -> bool {
+    match with_ws(ws, None, |ws| ws.group_place(view)) {
+        Some((column, row)) => {
+            write(out_column, column);
+            write(out_row, row);
+            true
+        }
+        None => false,
+    }
+}
+
+/// How many tabs group `view` holds (0 if there is no such group).
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_tab_count(ws: *mut Workspace, view: usize) -> usize {
+    with_ws(ws, 0, |ws| ws.group_tabs(view).len())
+}
+
+/// The index of group `view`'s `nth` tab, in the tab order; -1 if there
+/// is none.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_tab_at(ws: *mut Workspace, view: usize, nth: usize) -> i64 {
+    with_ws(ws, -1, |ws| {
+        ws.group_tabs(view).get(nth).map_or(-1, |&i| i as i64)
+    })
+}
+
+/// How many groups hold the tab at `index`: more than 1 for a clone.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_holders(ws: *mut Workspace, index: usize) -> usize {
+    with_ws(ws, 0, |ws| ws.groups_holding(index))
+}
+
+/// A new group showing the active tab, to the right of the focused one
+/// (in a new column) or below it, and focused. False if there is no room.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_split(ws: *mut Workspace, below: bool) -> bool {
+    with_ws(ws, false, |ws| {
+        ws.clone_to_new_group(ws.active_index(), side(below))
+    })
+}
+
+/// The tab at `index` also in group `to`, which shows it and is focused.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_clone(ws: *mut Workspace, index: usize, to: usize) -> bool {
+    with_ws(ws, false, |ws| ws.clone_to_group(index, to))
+}
+
+/// The tab at `index` also in a new group, right of the focused one or
+/// below it, focused. False if there is no room or no such tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_clone_new(
+    ws: *mut Workspace,
+    index: usize,
+    below: bool,
+) -> bool {
+    with_ws(ws, false, |ws| ws.clone_to_new_group(index, side(below)))
+}
+
+/// Moves the tab at `index` out of group `from` into group `to`, focused.
+/// `from` shows its next tab, or goes if that was its last. False if
+/// `from` doesn't hold it, or `to` is `from` or no group.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_move(
+    ws: *mut Workspace,
+    from: usize,
+    index: usize,
+    to: usize,
+) -> bool {
+    with_ws(ws, false, |ws| ws.move_to_group(from, index, to))
+}
+
+/// Moves the tab at `index` out of group `from` into a new group, right
+/// of `from` or below it, focused.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_move_new(
+    ws: *mut Workspace,
+    from: usize,
+    index: usize,
+    below: bool,
+) -> bool {
+    with_ws(ws, false, |ws| {
+        ws.move_to_new_group(from, index, side(below))
+    })
+}
+
+/// Closes the tab at `index` in group `view`: a clone only leaves the
+/// group; otherwise the document closes. True if the document closed.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_close(ws: *mut Workspace, view: usize, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.close_in_group(view, index))
 }
 
 /// The number of chars in the tab at `index`; 0 if there is none.
@@ -2204,6 +2344,57 @@ mod tests {
 
             aued_view_unsplit(ws);
             assert_eq!((aued_view_count(ws), aued_view_focused(ws)), (1, 0));
+            aued_workspace_free(ws);
+        }
+    }
+
+    #[test]
+    fn groups_split_clone_move_and_close() {
+        unsafe {
+            let ws = aued_workspace_new();
+            assert_eq!((aued_group_max_columns(), aued_group_max_rows()), (5, 3));
+            aued_doc_insert(ws, "a".as_ptr(), 1); // tab 0
+            assert!(aued_group_split(ws, false)); // group 1, right
+            assert!(aued_group_split(ws, true)); // group 2, below it
+            assert_eq!(aued_group_columns(ws), 2);
+            assert_eq!(
+                (aued_group_column_rows(ws, 0), aued_group_column_rows(ws, 1)),
+                (1, 2)
+            );
+            assert_eq!(aued_group_column_rows(ws, 2), 0);
+            let (mut column, mut row) = (0usize, 0usize);
+            assert!(aued_group_place(ws, 2, &mut column, &mut row));
+            assert_eq!((column, row), (1, 1));
+            assert!(!aued_group_place(ws, 3, &mut column, &mut row));
+            assert_eq!(aued_group_holders(ws, 0), 3);
+
+            // A tab of its own in group 2, cloned to group 0, then moved
+            // out of group 2 into group 1.
+            let b = aued_tab_new(ws);
+            assert_eq!(
+                (aued_group_tab_count(ws, 2), aued_group_tab_at(ws, 2, 1)),
+                (2, b as i64)
+            );
+            assert_eq!(aued_group_tab_at(ws, 2, 2), -1);
+            assert_eq!(aued_group_tab_count(ws, 0), 1);
+            assert!(aued_group_clone(ws, b, 0));
+            assert_eq!(aued_view_focused(ws), 0);
+            assert_eq!(aued_group_holders(ws, b), 2);
+            assert!(aued_group_move(ws, 2, b, 1));
+            assert_eq!(aued_group_tab_count(ws, 2), 1);
+            assert!(!aued_group_move(ws, 2, b, 1), "group 2 hasn't it");
+
+            // Closing: a clone only leaves; the last copy closes.
+            assert!(!aued_group_close(ws, 0, b));
+            assert_eq!(aued_tab_count(ws), 2);
+            assert!(aued_group_close(ws, 1, b));
+            assert_eq!(aued_tab_count(ws), 1);
+
+            // Group 2's only tab moved below it: group 2 goes.
+            assert!(aued_group_move_new(ws, 2, 0, true));
+            assert_eq!(aued_view_count(ws), 3);
+            assert!(aued_group_clone_new(ws, 0, false));
+            assert_eq!(aued_view_count(ws), 4);
             aued_workspace_free(ws);
         }
     }
