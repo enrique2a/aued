@@ -3662,6 +3662,8 @@ class EditorViewState extends State<EditorView>
     _input = TextInput.attach(
       this,
       TextInputConfiguration(
+        // Windows won't connect a client that doesn't name its window.
+        viewId: View.of(context).viewId,
         inputType: TextInputType.multiline,
         inputAction: TextInputAction.newline,
         enableDeltaModel: true,

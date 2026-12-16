@@ -117,6 +117,14 @@ void main() {
       expect(imeValue(s).selection.isCollapsed, isFalse, reason: 'selected');
     });
 
+    testWidgets('the input method is told which window the editor is in', (
+      tester,
+    ) async {
+      // Windows refuses a client without one: no typing at all.
+      await show(tester, 'abc', cursor: 3);
+      expect(tester.testTextInput.setClientArgs?['viewId'], tester.view.viewId);
+    });
+
     testWidgets('Backspace from the phone keyboard', (tester) async {
       final s = await show(tester, 'abc', cursor: 3);
       imeBackspace(s);
