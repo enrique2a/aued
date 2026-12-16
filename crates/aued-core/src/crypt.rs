@@ -168,6 +168,105 @@ impl Keys {
     }
 }
 
+/// What restoring a key did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Restored {
+    /// There was no key: this one is it now.
+    Installed,
+    /// It already was the key; nothing changed.
+    Same,
+    /// It replaced another key, which was kept at this path.
+    Replaced(PathBuf),
+}
+
+#[cfg(feature = "encryption")]
+impl Keys {
+    /// Whether there is a key (its file can be read).
+    pub fn exists(&mut self) -> bool {
+        self.key().is_ok()
+    }
+
+    /// Writes a copy of the key file to `to`, encrypted with `password`
+    /// (age's scrypt mode, so `age -d` opens it too), replacing `to`
+    /// whole or not at all. No key gives [`CryptError::NoKey`].
+    pub fn back_up(&mut self, to: &Path, password: &Password) -> io::Result<()> {
+        self.key()?;
+        let path = self.path.as_deref().ok_or(CryptError::NoKey)?;
+        let text = std::fs::read_to_string(path)?;
+        let bytes = encrypt_with_password(&text, password)?;
+        crate::buffer::write_replacing(to, &bytes)
+    }
+
+    /// Makes the key in `from` this one: a backup made by
+    /// [`Keys::back_up`] (opened with `password`; none gives
+    /// [`CryptError::NeedsPassword`]) or a plain key file, as from
+    /// `age-keygen -pq`. Anything else is [`CryptError::BadKey`], and
+    /// nothing changes. A different key already here fails with
+    /// [`io::ErrorKind::AlreadyExists`] unless `replace`, which keeps it
+    /// as `key-old.txt` (`key-old-2.txt`, …) beside it.
+    pub fn restore(
+        &mut self,
+        from: &Path,
+        password: Option<&Password>,
+        replace: bool,
+    ) -> io::Result<Restored> {
+        let path = self.path.clone().ok_or(CryptError::NoKey)?;
+        let bytes = std::fs::read(from)?;
+        let text = if is_age(&bytes) {
+            if !is_password_file(&bytes) {
+                return Err(CryptError::BadKey.into());
+            }
+            let password = password.ok_or(CryptError::NeedsPassword)?;
+            decrypt_with_password(&bytes, password)?
+        } else {
+            String::from_utf8(bytes).map_err(|_| CryptError::BadKey)?
+        };
+        let key = Key::parse(&text)?;
+        let current = match self.key() {
+            Ok(current) => Some(current.public()),
+            Err(e) if CryptError::of(&e) == Some(CryptError::NoKey) => None,
+            // An unreadable key file: replaced like a different key.
+            Err(_) => Some(String::new()),
+        };
+        let restored = match current {
+            Some(public) if public == key.public() => return Ok(Restored::Same),
+            Some(_) if !replace => return Err(io::ErrorKind::AlreadyExists.into()),
+            Some(_) => {
+                let old = old_key_path(&path);
+                std::fs::rename(&path, &old)?;
+                if let Err(e) = key.save_new(&path) {
+                    let _ = std::fs::rename(&old, &path);
+                    return Err(e);
+                }
+                Restored::Replaced(old)
+            }
+            None => {
+                key.save_new(&path)?;
+                Restored::Installed
+            }
+        };
+        self.key = Some(key);
+        Ok(restored)
+    }
+}
+
+/// A free name beside the key file `path` to keep a replaced key:
+/// `key-old.txt`, else `key-old-2.txt`, and so on.
+#[cfg(feature = "encryption")]
+fn old_key_path(path: &Path) -> PathBuf {
+    (1..)
+        .map(|n| {
+            let name = if n == 1 {
+                "key-old.txt".to_string()
+            } else {
+                format!("key-old-{n}.txt")
+            };
+            path.with_file_name(name)
+        })
+        .find(|p| !p.exists())
+        .expect("some name is free")
+}
+
 /// A password to encrypt a file with, kept for later saves. Its memory is
 /// wiped when it is dropped.
 #[derive(Clone)]
@@ -384,6 +483,114 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aued-crypt-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    /// A key file in a fresh folder, as on a new computer.
+    fn keys_in(dir: &Path) -> Keys {
+        std::fs::create_dir_all(dir).unwrap();
+        Keys::new(Some(dir.join("key.txt")))
+    }
+
+    #[test]
+    fn a_backed_up_key_comes_back_on_a_new_computer() {
+        let dir = temp_dir("backup");
+        let mut keys = keys_in(&dir.join("old"));
+        let pw = Password::new("caballo verde nube");
+        let backup = dir.join("aued-key-backup.age");
+        assert_eq!(
+            CryptError::of(&keys.back_up(&backup, &pw).unwrap_err()),
+            Some(CryptError::NoKey),
+            "nothing to back up yet"
+        );
+        assert!(!keys.exists());
+        let public = keys.key_or_create().unwrap().0.public();
+        let secret_file = encrypt("secreto", std::slice::from_ref(&public)).unwrap();
+        keys.back_up(&backup, &pw).unwrap();
+        let bytes = std::fs::read(&backup).unwrap();
+        assert!(is_password_file(&bytes), "age's password mode");
+        assert!(!String::from_utf8_lossy(&bytes).contains("AGE-SECRET"));
+
+        let mut new = keys_in(&dir.join("new"));
+        let restore = |keys: &mut Keys, pw: Option<&Password>| keys.restore(&backup, pw, false);
+        assert_eq!(
+            CryptError::of(&restore(&mut new, None).unwrap_err()),
+            Some(CryptError::NeedsPassword)
+        );
+        let wrong = Password::new("nope");
+        assert_eq!(
+            CryptError::of(&restore(&mut new, Some(&wrong)).unwrap_err()),
+            Some(CryptError::WrongPassword)
+        );
+        assert!(!new.exists(), "nothing written on failure");
+        assert_eq!(restore(&mut new, Some(&pw)).unwrap(), Restored::Installed);
+        assert_eq!(
+            decrypt(&secret_file, new.key().unwrap()).unwrap(),
+            "secreto"
+        );
+        assert_eq!(restore(&mut new, Some(&pw)).unwrap(), Restored::Same);
+        // And from disk, as the next run reads it.
+        let mut again = Keys::new(Some(dir.join("new/key.txt")));
+        assert_eq!(again.key().unwrap().public(), public);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restoring_a_different_key_asks_and_keeps_the_old_one() {
+        let dir = temp_dir("replace");
+        let mut keys = keys_in(&dir);
+        let old_public = keys.key_or_create().unwrap().0.public();
+        // A plain key file, as from `age-keygen -pq`.
+        let other = Key::generate();
+        let plain = dir.join("other.txt");
+        other.save_new(&plain).unwrap();
+
+        let e = keys.restore(&plain, None, false).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(keys.key().unwrap().public(), old_public, "unchanged");
+        assert_eq!(
+            keys.restore(&plain, None, true).unwrap(),
+            Restored::Replaced(dir.join("key-old.txt"))
+        );
+        assert_eq!(keys.key().unwrap().public(), other.public());
+        let kept = Key::load(&dir.join("key-old.txt")).unwrap();
+        assert_eq!(kept.public(), old_public);
+        // Back again: the first is kept under the next free name.
+        let first = dir.join("key-old.txt");
+        assert_eq!(
+            keys.restore(&first, None, true).unwrap(),
+            Restored::Replaced(dir.join("key-old-2.txt"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_keys_can_be_restored() {
+        let dir = temp_dir("not_a_key");
+        let mut keys = keys_in(&dir);
+        let note = dir.join("note.txt");
+        std::fs::write(&note, "just a note").unwrap();
+        let bad = |keys: &mut Keys, path: &Path| {
+            CryptError::of(
+                &keys
+                    .restore(path, Some(&Password::new("pw")), false)
+                    .unwrap_err(),
+            )
+        };
+        assert_eq!(bad(&mut keys, &note), Some(CryptError::BadKey));
+        // A password file holding something else.
+        let secret = dir.join("secret.age");
+        std::fs::write(
+            &secret,
+            encrypt_with_password("hola", &Password::new("pw")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(bad(&mut keys, &secret), Some(CryptError::BadKey));
+        // A file encrypted to a key, not a backup.
+        let keyed = dir.join("keyed.age");
+        std::fs::write(&keyed, encrypt("x", &[Key::generate().public()]).unwrap()).unwrap();
+        assert_eq!(bad(&mut keys, &keyed), Some(CryptError::BadKey));
+        assert!(!keys.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

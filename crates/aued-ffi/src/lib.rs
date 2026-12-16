@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 use std::ptr;
 
 use aued_core::browser::{self, Browser, BrowserError, Row};
-use aued_core::crypt::{self, CryptError};
+use aued_core::crypt::{self, CryptError, Restored};
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
@@ -59,7 +59,7 @@ use aued_core::{Buffer, GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 10;
+pub const API_VERSION: u32 = 11;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -821,6 +821,80 @@ pub unsafe extern "C" fn aued_workspace_key_path(ws: *mut Workspace) -> AuedStr 
         ws.key_path().map(|p| p.display().to_string())
     });
     out_str(path.unwrap_or_default())
+}
+
+/// Whether there is a key (made the first time a file is saved with it,
+/// or restored). False for a bad handle.
+#[no_mangle]
+pub unsafe extern "C" fn aued_key_exists(ws: *mut Workspace) -> bool {
+    with_ws(ws, false, Workspace::has_key)
+}
+
+/// Writes a backup of the key to `path`, encrypted with `password` (age's
+/// password mode). `NoKey` if there is none yet; an empty password is
+/// `InvalidArgument`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_key_back_up(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    password: *const u8,
+    password_len: usize,
+) -> AuedStatus {
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    let Some(password) = in_str(password, password_len).filter(|p| !p.is_empty()) else {
+        return invalid("the password is empty or not UTF-8");
+    };
+    file_op(ws, |ws| match ws.back_up_key(&path, password) {
+        Ok(()) => AuedStatus::Ok,
+        Err(e) => status_of(&e),
+    })
+}
+
+/// Makes the key in the file at `path` this one: a backup (opened with
+/// `password`; none, `password_len` 0, gives `NeedsPassword`, a wrong one
+/// `WrongPassword`) or a plain key file. Not a key: `BadKey`. A different
+/// key already in use: `AlreadyExists`, unless `replace`, which keeps it
+/// as `key-old.txt` beside it. On success `out_result` is 0 installed
+/// (there was none), 1 the same key, 2 replaced, with `out_kept` the
+/// path the old one was kept at (else empty).
+#[no_mangle]
+pub unsafe extern "C" fn aued_key_restore(
+    ws: *mut Workspace,
+    path: *const u8,
+    path_len: usize,
+    password: *const u8,
+    password_len: usize,
+    replace: bool,
+    out_result: *mut i32,
+    out_kept: *mut AuedStr,
+) -> AuedStatus {
+    let Some(path) = in_path(path, path_len) else {
+        return invalid("the path is empty or not UTF-8");
+    };
+    let password = if password_len == 0 {
+        None
+    } else {
+        match in_str(password, password_len) {
+            Some(p) => Some(p),
+            None => return invalid("the password is not UTF-8"),
+        }
+    };
+    file_op(ws, |ws| match ws.restore_key(&path, password, replace) {
+        Ok(restored) => {
+            let (result, kept) = match restored {
+                Restored::Installed => (0, String::new()),
+                Restored::Same => (1, String::new()),
+                Restored::Replaced(old) => (2, old.display().to_string()),
+            };
+            write(out_result, result);
+            write(out_kept, out_str(kept));
+            AuedStatus::Ok
+        }
+        Err(e) => status_of(&e),
+    })
 }
 
 #[no_mangle]
@@ -2856,6 +2930,144 @@ mod tests {
             assert_eq!(take_action(aued_browser_activate(null)).0, 0);
             aued_browser_free(null);
         }
+    }
+
+    #[test]
+    fn the_key_backs_up_and_restores() {
+        let dir = temp_dir("key_backup");
+        let take = |s: &mut AuedStr| unsafe {
+            let s = std::mem::replace(
+                s,
+                AuedStr {
+                    ptr: ptr::null_mut(),
+                    len: 0,
+                },
+            );
+            let text = if s.ptr.is_null() {
+                String::new()
+            } else {
+                String::from_utf8(std::slice::from_raw_parts(s.ptr, s.len).to_vec()).unwrap()
+            };
+            aued_str_free(s);
+            text
+        };
+        let backup = dir.join("backup.age").display().to_string();
+        let pw = "caballo verde";
+        unsafe {
+            let ws = aued_workspace_new();
+            let settings = dir.join("old/settings").display().to_string();
+            assert!(aued_workspace_use_key(
+                ws,
+                settings.as_ptr(),
+                settings.len()
+            ));
+            assert!(!aued_key_exists(ws));
+            assert_eq!(
+                aued_key_back_up(ws, backup.as_ptr(), backup.len(), pw.as_ptr(), pw.len()),
+                AuedStatus::NoKey
+            );
+            let file = dir.join("old/a.age").display().to_string();
+            let mut made = false;
+            aued_doc_save_as_with_key(ws, file.as_ptr(), file.len(), &mut made);
+            assert!(made && aued_key_exists(ws));
+            assert_eq!(
+                aued_key_back_up(ws, backup.as_ptr(), backup.len(), pw.as_ptr(), 0),
+                AuedStatus::InvalidArgument
+            );
+            assert_eq!(
+                aued_key_back_up(ws, backup.as_ptr(), backup.len(), pw.as_ptr(), pw.len()),
+                AuedStatus::Ok
+            );
+            aued_workspace_free(ws);
+
+            let ws = aued_workspace_new();
+            let settings = dir.join("new/settings").display().to_string();
+            aued_workspace_use_key(ws, settings.as_ptr(), settings.len());
+            let mut result = -1;
+            let mut kept = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            let restore = |pw: &str, replace: bool, result: &mut i32, kept: &mut AuedStr| {
+                aued_key_restore(
+                    ws,
+                    backup.as_ptr(),
+                    backup.len(),
+                    pw.as_ptr(),
+                    pw.len(),
+                    replace,
+                    result,
+                    kept,
+                )
+            };
+            assert_eq!(
+                restore("", false, &mut result, &mut kept),
+                AuedStatus::NeedsPassword
+            );
+            assert_eq!(
+                restore("nope", false, &mut result, &mut kept),
+                AuedStatus::WrongPassword
+            );
+            assert_eq!(restore(pw, false, &mut result, &mut kept), AuedStatus::Ok);
+            assert_eq!((result, take(&mut kept)), (0, String::new()), "installed");
+            let mut index = 9;
+            assert_eq!(
+                aued_tab_open(ws, file.as_ptr(), file.len(), &mut index),
+                AuedStatus::Ok,
+                "its files open again"
+            );
+            assert_eq!(restore(pw, false, &mut result, &mut kept), AuedStatus::Ok);
+            assert_eq!(result, 1, "the same key");
+            take(&mut kept);
+
+            // A different key in use: refused, then replaced.
+            let other = dir.join("other").display().to_string();
+            let mut made = false;
+            let ws2 = aued_workspace_new();
+            let s2 = dir.join("other/settings").display().to_string();
+            aued_workspace_use_key(ws2, s2.as_ptr(), s2.len());
+            let f2 = format!("{other}/b.age");
+            aued_doc_save_as_with_key(ws2, f2.as_ptr(), f2.len(), &mut made);
+            let key2 = format!("{other}/key.txt");
+            aued_workspace_free(ws2);
+            let restore2 = |replace: bool, result: &mut i32, kept: &mut AuedStr| {
+                aued_key_restore(
+                    ws,
+                    key2.as_ptr(),
+                    key2.len(),
+                    ptr::null(),
+                    0,
+                    replace,
+                    result,
+                    kept,
+                )
+            };
+            assert_eq!(
+                restore2(false, &mut result, &mut kept),
+                AuedStatus::AlreadyExists
+            );
+            assert_eq!(restore2(true, &mut result, &mut kept), AuedStatus::Ok);
+            assert_eq!(result, 2);
+            assert!(take(&mut kept).ends_with("key-old.txt"));
+            let note = dir.join("note.txt");
+            fs::write(&note, "hola").unwrap();
+            let note = note.display().to_string();
+            assert_eq!(
+                aued_key_restore(
+                    ws,
+                    note.as_ptr(),
+                    note.len(),
+                    ptr::null(),
+                    0,
+                    false,
+                    &mut result,
+                    &mut kept
+                ),
+                AuedStatus::BadKey
+            );
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

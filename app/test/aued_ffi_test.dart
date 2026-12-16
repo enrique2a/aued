@@ -35,6 +35,61 @@ void main() {
     if (!Platform.isWindows) expect(lib.remoteSession(), isFalse);
   });
 
+  test('the key backs up with a password and comes back elsewhere', () {
+    ws.useKey('${dir.path}/old/settings');
+    expect(ws.hasKey, isFalse);
+    final backup = '${dir.path}/backup.age';
+    expect(
+      () => ws.backUpKey(backup, 'caballo verde'),
+      throwsA(
+        isA<AuedFileException>().having(
+          (e) => e.status,
+          'status',
+          AuedStatus.noKey,
+        ),
+      ),
+    );
+    ws.insert('secreto');
+    final file = '${dir.path}/old/a.age';
+    expect(ws.saveAsWithKey(file), isTrue);
+    ws.backUpKey(backup, 'caballo verde');
+
+    final other = lib.newWorkspace();
+    addTearDown(other.dispose);
+    other.useKey('${dir.path}/new/settings');
+    AuedStatus failure(void Function() f) {
+      try {
+        f();
+      } on AuedFileException catch (e) {
+        return e.status;
+      }
+      fail('no exception');
+    }
+
+    expect(failure(() => other.restoreKey(backup)), AuedStatus.needsPassword);
+    expect(
+      failure(() => other.restoreKey(backup, password: 'nope')),
+      AuedStatus.wrongPassword,
+    );
+    expect(other.restoreKey(backup, password: 'caballo verde'), (
+      result: KeyRestored.installed,
+      kept: null,
+    ));
+    other.open(file);
+    expect(other.text, 'secreto');
+
+    // Into the first: a different key, refused, then replaced.
+    final fresh = lib.newWorkspace();
+    addTearDown(fresh.dispose);
+    fresh.useKey('${dir.path}/third/settings');
+    fresh.saveAsWithKey('${dir.path}/third/b.age');
+    final third = '${dir.path}/third/key.txt';
+    expect(failure(() => ws.restoreKey(third)), AuedStatus.alreadyExists);
+    final done = ws.restoreKey(third, replace: true);
+    expect(done.result, KeyRestored.replaced);
+    expect(done.kept, endsWith('key-old.txt'));
+  });
+
   test('password strength: the level, and why when weak', () {
     PasswordRating rate(String p) => lib.passwordStrength(p);
     expect(rate('x7#Kq9!mPz2w'), (

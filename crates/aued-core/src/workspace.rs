@@ -144,6 +144,32 @@ impl Workspace {
         self.buffers[self.active].save_as_with(path, &mut self.keys)
     }
 
+    /// Whether there is a key to encrypt and open files with.
+    #[cfg(feature = "encryption")]
+    pub fn has_key(&mut self) -> bool {
+        self.keys.exists()
+    }
+
+    /// Backs the key up to `to`, encrypted with `password` (see
+    /// [`Keys::back_up`]).
+    #[cfg(feature = "encryption")]
+    pub fn back_up_key(&mut self, to: &Path, password: &str) -> io::Result<()> {
+        self.keys
+            .back_up(to, &crate::crypt::Password::new(password))
+    }
+
+    /// Makes the key in `from` this workspace's (see [`Keys::restore`]).
+    #[cfg(feature = "encryption")]
+    pub fn restore_key(
+        &mut self,
+        from: &Path,
+        password: Option<&str>,
+        replace: bool,
+    ) -> io::Result<crate::crypt::Restored> {
+        let password = password.map(crate::crypt::Password::new);
+        self.keys.restore(from, password.as_ref(), replace)
+    }
+
     /// Saves the active tab to `path` encrypted to the workspace's key (see
     /// [`Buffer::save_as_with_key`]); whether the key was just made.
     pub fn save_active_with_key(&mut self, path: impl AsRef<Path>) -> io::Result<bool> {

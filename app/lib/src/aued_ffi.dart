@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 10;
+const int apiVersion = 11;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -499,6 +499,47 @@ class AuedLib {
           Pointer<Size>,
         )
       >('aued_tab_open_with_password');
+  late final _keyExists = _bool('aued_key_exists');
+  late final _keyBackUp = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_key_back_up');
+  late final _keyRestore = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Bool,
+          Pointer<Int32>,
+          Pointer<_Str>,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          bool,
+          Pointer<Int32>,
+          Pointer<_Str>,
+        )
+      >('aued_key_restore');
   late final _docSaveAsWithPassword = _lib
       .lookupFunction<
         Int32 Function(
@@ -1333,6 +1374,49 @@ class Workspace {
       _l._withText(settings, (p, n) => _l._workspaceUseKey(_ws, p, n));
 
   /// The key file in use, or null.
+  /// Whether there is a key (made the first time a file is saved with
+  /// it, or restored).
+  bool get hasKey => _l._keyExists(_ws);
+
+  /// Writes a backup of the key to `path`, encrypted with `password`.
+  /// Throws [AuedFileException] (`noKey` if there is none yet).
+  void backUpKey(String path, String password) => _check(
+    _l._withText(
+      path,
+      (p, n) =>
+          _l._withSecret(password, (w, wn) => _l._keyBackUp(_ws, p, n, w, wn)),
+    ),
+  );
+
+  /// Makes the key in the file at `path` this one: a backup (opened with
+  /// `password`) or a plain key file. Returns what happened and, when it
+  /// replaced another key, where that one was kept. Throws
+  /// [AuedFileException]: `needsPassword`, `wrongPassword`, `badKey` (not
+  /// a key), `alreadyExists` (a different key is in use and `replace` is
+  /// false).
+  ({KeyRestored result, String? kept}) restoreKey(
+    String path, {
+    String? password,
+    bool replace = false,
+  }) => _l._withOut(2 * sizeOf<_Str>(), (out) {
+    final result = out.cast<Int32>();
+    final kept = Pointer<_Str>.fromAddress(out.address + sizeOf<_Str>());
+    _check(
+      _l._withText(
+        path,
+        (p, n) => _l._withSecret(
+          password ?? '',
+          (w, wn) => _l._keyRestore(_ws, p, n, w, wn, replace, result, kept),
+        ),
+      ),
+    );
+    final keptPath = _l._take(kept.ref);
+    return (
+      result: KeyRestored.values[result.value.clamp(0, 2)],
+      kept: keptPath.isEmpty ? null : keptPath,
+    );
+  });
+
   String? get keyPath {
     final path = _l._take(_l._workspaceKeyPath(_ws));
     return path.isEmpty ? null : path;
@@ -1562,6 +1646,10 @@ enum BlockMove { up, down, left, right }
 /// What is at a path: for Save as, a folder can't be saved over and a
 /// file needs consent.
 enum PathKind { missing, file, folder }
+
+/// What restoring a key did: there was none, it already was the key, or
+/// it replaced another (kept beside it).
+enum KeyRestored { installed, same, replaced }
 
 /// How strong a new password is (a guide, not a guarantee).
 enum PasswordStrength { weak, fair, strong }

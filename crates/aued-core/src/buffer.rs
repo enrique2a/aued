@@ -1139,7 +1139,7 @@ fn own_public_key(_keys: &mut Keys) -> io::Result<(String, bool)> {
 
 /// Writes `bytes` to a temporary file beside `path`, then moves it over
 /// `path`, keeping an existing file's permissions.
-fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(name);
