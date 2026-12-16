@@ -401,6 +401,11 @@ class AuedLib {
         Bool Function(Pointer<_Workspace>, Size, Pointer<Size>, Pointer<Size>),
         bool Function(Pointer<_Workspace>, int, Pointer<Size>, Pointer<Size>)
       >('aued_group_place');
+  late final _groupId = _lib
+      .lookupFunction<
+        Int64 Function(Pointer<_Workspace>, Size),
+        int Function(Pointer<_Workspace>, int)
+      >('aued_group_id');
   late final _groupTabCount = _sizeAt('aued_group_tab_count');
   late final _groupTabAt = _lib
       .lookupFunction<
@@ -1181,6 +1186,13 @@ class Workspace {
         ? (column.value, row.value)
         : null;
   });
+
+  /// The permanent id of group `view`, never reused; null if there is no
+  /// such group.
+  int? groupId(int view) {
+    final id = _l._groupId(_ws, view);
+    return id < 0 ? null : id;
+  }
 
   /// The tabs group `view` holds, as indices, in the tab order.
   List<int> groupTabs(int view) => [

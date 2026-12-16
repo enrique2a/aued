@@ -105,7 +105,7 @@ void main() {
   });
 
   testWidgets('a tab opens in the other view from its menu; closing it '
-      'leaves one view', (tester) async {
+      'there leaves that view, and a view without tabs goes', (tester) async {
     await show(tester, 'first');
     ws.newTab(); // empty: it closes without asking
     await tester.pumpAndSettle();
@@ -123,17 +123,20 @@ void main() {
     expect(ws.viewTab(1 - ws.focusedView), 1);
     expect(ws.text, 'first');
 
-    final h = await tester.startGesture(
-      tester.getCenter(find.byKey(const Key('tab-1'))),
-      kind: PointerDeviceKind.mouse,
-      buttons: kSecondaryMouseButton,
+    // The edited view's strip: "first", then the empty tab.
+    Finder mine(String key) => find.descendant(
+      of: find.byKey(ValueKey('group-${ws.groupId(ws.focusedView)}')),
+      matching: find.byKey(Key(key)),
     );
-    await h.up();
+    await tester.tap(mine('tab-close-0'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('tab-menu-close')));
+    expect(ws.tabCount, 2, reason: 'still open in the first view');
+    expect(ws.viewCount, 2);
+    await tester.tap(mine('tab-close-0'));
     await tester.pumpAndSettle();
-    expect(ws.viewCount, 1);
+    expect(ws.viewCount, 1, reason: 'its last tab closed');
     expect(other, findsNothing);
+    expect(ws.tabCount, 2);
   });
 
   testWidgets(

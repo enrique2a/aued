@@ -258,12 +258,14 @@ class EditorViewState extends State<EditorView>
   /// What each tab not on screen was showing, by tab id.
   final Map<int, _TabView> _tabViews = {};
 
-  // Split views: the editor is the view being edited; `_other` is where
-  // the other one is scrolled, while there is one. Side by side
-  // (horizontal) or one above the other, and the first view's share of
-  // the room; saved, with whether the window is split.
-  _ViewScroll? _other;
-  late Axis _splitAxis = _savedSplit() ?? Axis.horizontal;
+  // Groups (views): the editor is the focused group's; `_scrolls` keeps
+  // where each other group is scrolled, by group id. Each column's share
+  // of the width and, by column, each group's share of its height. With
+  // two groups, how the window is split and the first one's share are
+  // saved.
+  final Map<int, _ViewScroll> _scrolls = {};
+  List<double> _columnShares = [1.0];
+  final Map<int, List<double>> _rowShares = {};
   late double _splitRatio = _savedSplitRatio();
   final GlobalKey _editorKey = GlobalKey();
   static const _splitSetting = 'split';
@@ -321,8 +323,11 @@ class EditorViewState extends State<EditorView>
     _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
-    // Split as it was last time, the other view on the same tab.
-    if (_savedSplit() != null && _ws.viewCount == 1) _ws.split();
+    // Split as it was last time, the other group on the same tab.
+    final split = _savedSplit();
+    if (split != null && _ws.viewCount == 1) {
+      _ws.splitGroup(below: split == Axis.vertical || touchPlatform);
+    }
     if (widget.askPasswords.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         for (final path in widget.askPasswords) {
@@ -1176,56 +1181,78 @@ class EditorViewState extends State<EditorView>
     return value != null && value > 0.1 && value < 0.9 ? value : 0.5;
   }
 
-  /// Whether the window shows two views.
+  /// Whether the window shows more than one group.
   bool get _split => _ws.viewCount > 1;
 
-  /// Side by side needs a desktop's width; phones split one above the
-  /// other.
-  Axis get _axis => touchPlatform ? Axis.vertical : _splitAxis;
+  /// The tabs of the group being edited, as indices, in the tab order.
+  List<int> get _myTabs => _ws.groupTabs(_ws.focusedView);
 
   void _saveSplit() => widget.preferences?[_splitSetting] = !_split
       ? 'off'
-      : _axis == Axis.horizontal
+      : _ws.groupColumns.length > 1
       ? 'right'
       : 'down';
 
-  /// View ▸ Split right or Split down: a second view on this tab, from
-  /// the same place, which takes the focus; split already, the views are
-  /// laid out that way instead.
-  void _splitView(Axis axis) {
-    if (_preedit.isNotEmpty) _commitIme();
-    if (!_split) {
-      _other = _ViewScroll(
-        _ws.tabId(_ws.activeTab),
-        _topLine,
-        _topOffset,
-        _scrollX,
-      );
-      _ws.split();
-    }
-    setState(() => _splitAxis = axis);
-    _saveSplit();
-    _focusEditor();
+  /// Whether a new group fits to the right of the one being edited
+  /// (desktops only), or below it (on a phone, only a second one).
+  bool get _canSplitRight =>
+      !touchPlatform && _ws.groupColumns.length < _ws.maxGroupColumns;
+
+  bool get _canSplitDown {
+    if (touchPlatform) return !_split;
+    final (column, _) = _ws.groupPlace(_ws.focusedView)!;
+    return _ws.groupColumns[column] < _ws.maxGroupRows;
   }
 
-  /// View ▸ Unsplit: back to one view, the one being edited.
-  void _unsplit() {
-    if (!_split) return;
-    _ws.unsplit();
-    _other = null;
+  /// View ▸ Split right or Split down: a new group on this tab, from the
+  /// same place, which takes the focus; the group it came from stays
+  /// where it was.
+  void _splitGroup({required bool below}) {
+    if (_preedit.isNotEmpty) _commitIme();
+    if (!(below ? _canSplitDown : _canSplitRight)) return;
+    final left = _ws.groupId(_ws.focusedView)!;
+    final scroll = _ViewScroll(
+      _ws.tabId(_ws.activeTab),
+      _topLine,
+      _topOffset,
+      _scrollX,
+    );
+    if (!_ws.splitGroup(below: below)) return;
+    _scrolls[left] = scroll;
     setState(() {});
     _saveSplit();
     _focusEditor();
   }
 
-  /// Ctrl+\: splits (side by side on a desktop), or unsplits.
-  void _toggleSplit() => _split ? _unsplit() : _splitView(_axis);
+  /// View ▸ Unsplit: back to one group, the one being edited, which
+  /// takes every tab.
+  void _unsplit() {
+    if (!_split) return;
+    _ws.unsplit();
+    _scrolls.clear();
+    setState(() {});
+    _saveSplit();
+    _focusEditor();
+  }
 
-  /// Edits in `view` (a tap on it, F6), its cursor at `at` if given: the
-  /// two views swap where they are scrolled to.
+  /// Ctrl+\: on a desktop, a new group to the right; on a phone, split
+  /// (one above the other) or unsplit.
+  void _ctrlBackslash() {
+    if (!touchPlatform) {
+      _splitGroup(below: false);
+    } else if (_split) {
+      _unsplit();
+    } else {
+      _splitGroup(below: true);
+    }
+  }
+
+  /// Edits in group `view` (a tap on it, F6), its cursor at `at` if
+  /// given.
   void _focusView(int view, {int? at}) {
-    if (!_split || view == _ws.focusedView) return;
-    _swapViews(() => _ws.focusView(view));
+    if (view == _ws.focusedView || view >= _ws.viewCount) return;
+    _closeBrowser();
+    _changeTabs(() => _ws.focusView(view));
     if (at != null) {
       _beforeMove(false);
       _ws.clearBlock();
@@ -1234,80 +1261,84 @@ class EditorViewState extends State<EditorView>
     }
   }
 
-  /// F6: the other view.
-  void _otherView() => _focusView(1 - _ws.focusedView);
+  /// F6 and Shift+F6: the next or the previous group, round.
+  void _nextView(int delta) {
+    final count = _ws.viewCount;
+    if (count > 1) _focusView((_ws.focusedView + delta) % count);
+  }
 
-  /// A tab's "Open in other view": shows it there, splitting first if
-  /// needed, and edits there.
+  /// A tab's "Open in other view": shows it in the next group, splitting
+  /// first if there is one group, and edits there.
   void _openInOtherView(int index) {
-    final axis = _axis;
-    _swapViews(() => _ws.showInOtherView(index));
-    if (_split) _splitAxis = axis;
+    final id = _ws.tabId(index);
+    if (_split) {
+      _nextView(1);
+    } else {
+      _splitGroup(below: touchPlatform);
+    }
+    final now = _ws.tabIndexOf(id);
+    if (now != null) _switchTab(now);
     _saveSplit();
   }
 
-  /// Runs `change`, which moves the focus to the other view: the editor
-  /// takes up where that view was scrolled, if it still shows the same
-  /// tab, and leaves its own place to the view it leaves.
-  void _swapViews(void Function() change) {
-    _closeBrowser();
-    final wasSplit = _split;
-    final mine = _ViewScroll(
-      _ws.tabId(_ws.activeTab),
-      _topLine,
-      _topOffset,
-      _scrollX,
-    );
-    final other = _other;
-    _changeTabs(change);
-    if (wasSplit && other != null && other.tabId == _ws.tabId(_ws.activeTab)) {
-      _topLine = other.topLine;
-      _topOffset = other.topOffset;
-      _scrollX = other.scrollX;
-      _revealCursor = false;
+  /// Shows the tab at `index` where it is: in the group being edited if
+  /// that holds it, else in the first group that does.
+  void _reveal(int index) {
+    if (!_myTabs.contains(index)) {
+      for (var g = 0; g < _ws.viewCount; g++) {
+        if (_ws.groupTabs(g).contains(index)) {
+          _focusView(g);
+          break;
+        }
+      }
     }
-    _other = _split ? mine : null;
+    _switchTab(index);
   }
 
-  /// The text area: one view, or two with a line between them to drag.
-  Widget _views() {
-    final editor = KeyedSubtree(key: _editorKey, child: _area());
-    if (!_split) {
-      _other = null;
-      return editor;
+  /// The groups: columns side by side, each with groups one above the
+  /// other, and a line to drag between each two.
+  Widget _grid(FileBrowser? browser) {
+    final columns = _ws.groupColumns;
+    final ids = [for (var g = 0; g < _ws.viewCount; g++) _ws.groupId(g)];
+    _scrolls.removeWhere((id, _) => !ids.contains(id));
+    _rowShares.removeWhere((column, _) => column >= columns.length);
+    _columnShares = _fit(_columnShares, columns.length);
+    final cells = <Widget>[];
+    var first = 0;
+    for (var c = 0; c < columns.length; c++) {
+      final shares = _rowShares[c] = _fit(_rowShares[c], columns[c]);
+      cells.add(
+        _lineUp(Axis.vertical, [
+          for (var r = 0; r < columns[c]; r++) _group(first + r, browser),
+        ], shares),
+      );
+      first += columns[c];
     }
-    final focused = _ws.focusedView;
-    final view = 1 - focused;
-    final id = _ws.tabId(_ws.viewTab(view) ?? 0);
-    if (_other?.tabId != id) _other = _ViewScroll(id);
-    final other = _OtherView(
-      key: const Key('other-view'),
-      ws: _ws,
-      view: view,
-      scroll: _other!,
-      style: _style,
-      colors: _colors,
-      wrap: _wrap,
-      gutter: _gutterFor,
-      numberStyle: _numberStyle,
-      numbers: _lineNumbers,
-      numberGap: _numberGap,
-      selectionMatches: otherViewMatches,
-      onActivate: (at) => _focusView(view, at: at),
-    );
-    final axis = _axis;
+    return _lineUp(Axis.horizontal, cells, _columnShares);
+  }
+
+  /// `shares` if there are `count`, else even ones (two as saved).
+  List<double> _fit(List<double>? shares, int count) {
+    if (shares != null && shares.length == count) return shares;
+    if (count == 2) return [_splitRatio, 1 - _splitRatio];
+    return List.filled(count, 1 / count);
+  }
+
+  /// `children` side by side (horizontal) or one above the other, each
+  /// taking its share of the room, with a line between each two that
+  /// drags to share it out again (a double click evens out the two).
+  Widget _lineUp(Axis axis, List<Widget> children, List<double> shares) {
+    if (children.length == 1) return children.single;
     final across = axis == Axis.horizontal;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final total = across ? constraints.maxWidth : constraints.maxHeight;
+        final n = children.length;
         const grip = 8.0;
-        final room = math.max(total - grip, 0.0);
         const least = 48.0;
-        final first = room <= 2 * least
-            ? room * _splitRatio
-            : (room * _splitRatio).clamp(least, room - least);
+        final total = across ? constraints.maxWidth : constraints.maxHeight;
+        final room = math.max(total - grip * (n - 1), 0.0);
         final line = Theme.of(context).colorScheme.outlineVariant;
-        final divider = MouseRegion(
+        Widget divider(int i) => MouseRegion(
           cursor: across
               ? SystemMouseCursors.resizeColumn
               : SystemMouseCursors.resizeRow,
@@ -1319,14 +1350,27 @@ class EditorViewState extends State<EditorView>
               final box = context.findRenderObject() as RenderBox?;
               if (room <= 0 || box == null) return;
               final at = box.globalToLocal(d.globalPosition);
-              final to = (across ? at.dx : at.dy) - grip / 2;
-              _splitRatio = (to / room).clamp(0.1, 0.9);
+              var start = 0.0;
+              for (var k = 0; k < i; k++) {
+                start += shares[k] * room + grip;
+              }
+              final pair = (shares[i] + shares[i + 1]) * room;
+              final keep = math.min(least, pair / 2);
+              final size = ((across ? at.dx : at.dy) - start - grip / 2).clamp(
+                keep,
+                pair - keep,
+              );
+              shares[i] = size / room;
+              shares[i + 1] = pair / room - shares[i];
             }),
-            onPanEnd: (_) => widget.preferences?[_splitRatioSetting] =
-                _splitRatio.toStringAsFixed(3),
+            onPanEnd: (_) => _saveShares(shares),
             onDoubleTap: () {
-              setState(() => _splitRatio = 0.5);
-              widget.preferences?[_splitRatioSetting] = '0.500';
+              setState(() {
+                final half = (shares[i] + shares[i + 1]) / 2;
+                shares[i] = half;
+                shares[i + 1] = half;
+              });
+              _saveShares(shares);
             },
             child: SizedBox(
               width: across ? grip : null,
@@ -1341,21 +1385,110 @@ class EditorViewState extends State<EditorView>
             ),
           ),
         );
-        final views = focused == 0 ? [editor, other] : [other, editor];
         return Flex(
           direction: axis,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            SizedBox(
-              width: across ? first : null,
-              height: across ? null : first,
-              child: views[0],
-            ),
-            divider,
-            Expanded(child: views[1]),
+            for (var i = 0; i < n; i++) ...[
+              if (i > 0) divider(i - 1),
+              if (i < n - 1)
+                SizedBox(
+                  width: across ? shares[i] * room : null,
+                  height: across ? null : shares[i] * room,
+                  child: children[i],
+                )
+              else
+                Expanded(child: children[i]),
+            ],
           ],
         );
       },
+    );
+  }
+
+  /// With two groups, the first one's share is kept for next time.
+  void _saveShares(List<double> shares) {
+    if (_ws.viewCount != 2) return;
+    _splitRatio = shares.first;
+    widget.preferences?[_splitRatioSetting] = shares.first.toStringAsFixed(3);
+  }
+
+  /// Group `view`: its own tab strip over its text. The focused group
+  /// shows the editor (or the file browser); the others are drawn from
+  /// where they are scrolled, and a tap on one edits there.
+  Widget _group(int view, FileBrowser? browser) {
+    final id = _ws.groupId(view)!;
+    final focused = view == _ws.focusedView;
+    final tabs = _ws.groupTabs(view);
+    final shown = _ws.viewTab(view) ?? 0;
+    // Acting on another group's strip edits there first.
+    void inGroup(void Function() action) {
+      _focusView(view);
+      action();
+    }
+
+    final strip = TabStrip(
+      key: ValueKey('tab-strip-$id'),
+      tabs: [for (final i in tabs) _tabInfo(i)],
+      active: tabs.indexOf(shown),
+      focused: focused || !_split,
+      tr: widget.tr,
+      onSelect: (at) => inGroup(() => _switchTab(tabs[at])),
+      onClose: (at) => inGroup(() => _closeTab(tabs[at])),
+      onMove: (from, to) => _moveTab(tabs[from], tabs[to]),
+      onNew: () => inGroup(_newTab),
+      onOpen: () => inGroup(_openOpen),
+      onSave: () => inGroup(_saveButton),
+      onList: () => inGroup(_openFiles),
+      onMenu: (at, position) => inGroup(() => _showTabMenu(tabs[at], position)),
+      onRename: (at) => inGroup(() => _renameTab(tabs[at])),
+      // A phone has the menus behind ⋮, on the top strip.
+      trailing: touchPlatform && view == 0
+          ? AppMenuButton(groups: _menuGroups())
+          : null,
+    );
+    final Widget area;
+    if (!focused) {
+      final tab = _ws.tabId(shown);
+      var scroll = _scrolls[id];
+      if (scroll == null || scroll.tabId != tab) {
+        scroll = _scrolls[id] = _ViewScroll(tab);
+      }
+      area = _OtherView(
+        key: const Key('other-view'),
+        ws: _ws,
+        view: view,
+        scroll: scroll,
+        style: _style,
+        colors: _colors,
+        wrap: _wrap,
+        gutter: _gutterFor,
+        numberStyle: _numberStyle,
+        numbers: _lineNumbers,
+        numberGap: _numberGap,
+        // The same tab shows what the editor highlights.
+        selectionMatches: shown == _ws.activeTab ? _selectionMatches : const [],
+        onActivate: (at) => _focusView(view, at: at),
+      );
+    } else if (browser != null) {
+      area = BrowserPanel(
+        key: ObjectKey(browser),
+        browser: browser,
+        tr: widget.tr,
+        fieldFocus: _fieldFocus,
+        onAction: _onBrowserAction,
+        onCancel: _closeBrowser,
+      );
+    } else {
+      area = KeyedSubtree(key: _editorKey, child: _area());
+    }
+    return Column(
+      key: ValueKey('group-$id'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        strip,
+        Expanded(child: area),
+      ],
     );
   }
 
@@ -2102,13 +2235,15 @@ class EditorViewState extends State<EditorView>
   @visibleForTesting
   List<(int, int)> get selectionMatches => _selectionMatches;
 
-  /// What the other view of a split highlights: the same, if it shows
-  /// the same tab.
+  /// What another group showing the active tab highlights: the same.
   @visibleForTesting
   List<(int, int)> get otherViewMatches =>
-      _split && _ws.viewTab(1 - _ws.focusedView) == _ws.activeTab
-      ? _selectionMatches
-      : const [];
+      [
+        for (var g = 0; g < _ws.viewCount; g++)
+          if (g != _ws.focusedView && _ws.viewTab(g) == _ws.activeTab) g,
+      ].isEmpty
+      ? const []
+      : _selectionMatches;
 
   void _toggleSelectionHighlight() {
     setState(() => _selectionHighlight = !_selectionHighlight);
@@ -2807,46 +2942,50 @@ class EditorViewState extends State<EditorView>
     }
   }
 
-  /// The list of open files, from the strip's button or the menu.
+  /// The list of the group's open files, from its strip's button or the
+  /// menu.
   Future<void> _openFiles() async {
     await showOpenFiles(
       context,
       tr: widget.tr,
-      tabs: () => [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
-      active: () => _ws.activeTab,
-      onSelect: _switchTab,
-      onClose: _closeTab,
-      onMenu: _showTabMenu,
+      tabs: () => [for (final i in _myTabs) _tabInfo(i)],
+      active: () => _myTabs.indexOf(_ws.activeTab),
+      onSelect: (at) => _switchTab(_myTabs[at]),
+      onClose: (at) => _closeTab(_myTabs[at]),
+      onMenu: (at, position) => _showTabMenu(_myTabs[at], position),
       matches: _ws.lib.matchesFilter,
     );
     if (mounted) _focusEditor();
   }
 
-  /// Asks for a tab's number, counted from 1, and switches to it.
+  /// Asks for a tab's number in the group, counted from 1, and switches
+  /// to it.
   Future<void> _goToTab() async {
-    final count = _ws.tabCount;
+    final tabs = _myTabs;
+    final count = tabs.length;
     final number = await showDialog<int>(
       context: context,
       builder: (context) => _NumberDialog(
         id: 'goto-tab',
         title: widget.tr('goto-tab-prompt'),
         range: widget.tr('goto-tab-range', {'last': '$count'}),
-        current: _ws.activeTab + 1,
+        current: tabs.indexOf(_ws.activeTab) + 1,
         last: count,
       ),
     );
     if (!mounted) return;
-    if (number != null) _switchTab(number - 1);
+    if (number != null) _switchTab(tabs[number - 1]);
     _focusEditor();
   }
 
-  /// Ctrl+1 to Ctrl+8: that tab, if there are so many; Ctrl+9: the last.
+  /// Ctrl+1 to Ctrl+8: that tab of the group, if there are so many;
+  /// Ctrl+9: the last.
   void _numberedTab(int digit) {
-    final count = _ws.tabCount;
+    final tabs = _myTabs;
     if (digit == 9) {
-      _switchTab(count - 1);
-    } else if (digit <= count) {
-      _switchTab(digit - 1);
+      _switchTab(tabs.last);
+    } else if (digit <= tabs.length) {
+      _switchTab(tabs[digit - 1]);
     }
   }
 
@@ -2856,10 +2995,13 @@ class EditorViewState extends State<EditorView>
     _changeTabs(() => _ws.switchTab(index));
   }
 
-  /// Ctrl+Tab and Ctrl+Shift+Tab: the next or previous tab, round.
+  /// Ctrl+Tab and Ctrl+Shift+Tab: the group's next or previous tab,
+  /// round.
   void _cycleTab(int delta) {
-    final count = _ws.tabCount;
-    if (count > 1) _switchTab((_ws.activeTab + delta) % count);
+    final tabs = _myTabs;
+    final count = tabs.length;
+    if (count < 2) return;
+    _switchTab(tabs[(tabs.indexOf(_ws.activeTab) + delta) % count]);
   }
 
   void _newTab() {
@@ -2871,10 +3013,14 @@ class EditorViewState extends State<EditorView>
   /// of open files: it acts on that tab, active or not.
   Future<void> _showTabMenu(int index, Offset at) async {
     final tr = widget.tr;
-    final count = _ws.tabCount;
+    // Its group's tabs, and where it is among them.
+    var tabs = _myTabs;
+    if (!tabs.contains(index)) tabs = [index];
+    final count = tabs.length;
+    final pos = tabs.indexOf(index);
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
-    final ids = [for (var i = 0; i < count; i++) _ws.tabId(i)];
+    final ids = [for (final i in tabs) _ws.tabId(i)];
     final action = await showMenu<void Function()>(
       context: context,
       position: RelativeRect.fromRect(
@@ -2894,43 +3040,43 @@ class EditorViewState extends State<EditorView>
           'tab-menu-close',
           tr('tab-menu-close'),
           'Ctrl+W',
-          () => _closeTabs([ids[index]]),
+          () => _closeTabs([ids[pos]]),
         ),
         _menuItem(
           'tab-menu-close-others',
           tr('tab-menu-close-others'),
           '',
-          () => _closeTabs([...ids.take(index), ...ids.skip(index + 1)]),
+          () => _closeTabs([...ids.take(pos), ...ids.skip(pos + 1)]),
           enabled: count > 1,
         ),
         _menuItem(
           'tab-menu-close-right',
           tr('tab-menu-close-right'),
           '',
-          () => _closeTabs(ids.skip(index + 1).toList()),
-          enabled: index < count - 1,
+          () => _closeTabs(ids.skip(pos + 1).toList()),
+          enabled: pos < count - 1,
         ),
         _menuItem(
           'tab-menu-close-left',
           tr('tab-menu-close-left'),
           '',
-          () => _closeTabs(ids.take(index).toList()),
-          enabled: index > 0,
+          () => _closeTabs(ids.take(pos).toList()),
+          enabled: pos > 0,
         ),
         const PopupMenuDivider(),
         _menuItem(
           'tab-menu-move-start',
           tr('tab-menu-move-start'),
           '',
-          () => _moveTab(index, 0),
-          enabled: index > 0,
+          () => _moveTab(index, tabs.first),
+          enabled: pos > 0,
         ),
         _menuItem(
           'tab-menu-move-end',
           tr('tab-menu-move-end'),
           '',
-          () => _moveTab(index, count - 1),
-          enabled: index < count - 1,
+          () => _moveTab(index, tabs.last),
+          enabled: pos < count - 1,
         ),
         _menuItem(
           'tab-menu-other-view',
@@ -2959,11 +3105,12 @@ class EditorViewState extends State<EditorView>
   /// goes there with Ctrl, its action and whether it can be used. They
   /// go to a tab, whichever the menu was opened on.
   List<(String, int?, VoidCallback, bool)> _tabNavigation() {
-    final count = _ws.tabCount;
-    final active = _ws.activeTab;
+    final tabs = _myTabs;
+    final count = tabs.length;
+    final at = tabs.indexOf(_ws.activeTab);
     return [
-      ('tab-menu-first', 1, () => _switchTab(0), active > 0),
-      ('tab-menu-last', 9, () => _switchTab(count - 1), active < count - 1),
+      ('tab-menu-first', 1, () => _switchTab(tabs.first), at > 0),
+      ('tab-menu-last', 9, () => _switchTab(tabs.last), at < count - 1),
       ('tab-menu-goto', null, _goToTab, count > 1),
     ];
   }
@@ -3009,10 +3156,11 @@ class EditorViewState extends State<EditorView>
     }
   }
 
-  /// Closes a tab, asking first if it has unsaved changes. Returns
-  /// whether it closed.
+  /// Closes a tab in the group being edited, asking first if it has
+  /// unsaved changes. A clone (the tab in another group too) only leaves
+  /// this group, without asking. Returns whether it closed.
   Future<bool> _closeTab(int index) async {
-    if (_ws.tabIsDirty(index)) {
+    if (_ws.groupsHolding(index) <= 1 && _ws.tabIsDirty(index)) {
       final id = _ws.tabId(index);
       if (!await _settleUnsaved(index) || !mounted) return false;
       final now = _ws.tabIndexOf(id);
@@ -3021,10 +3169,17 @@ class EditorViewState extends State<EditorView>
     }
     if (index == _ws.activeTab) _closeBrowser();
     final wasSplit = _split;
-    _changeTabs(() => _ws.closeTab(index));
+    final group = _ws.focusedView;
+    _changeTabs(() {
+      if (_ws.groupTabs(group).contains(index)) {
+        _ws.closeInGroup(group, index);
+      } else {
+        _ws.closeTab(index);
+      }
+    });
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
-    // Closing the other view's tab leaves one view.
-    if (wasSplit && !_split) _saveSplit();
+    // A group left without tabs goes.
+    if (wasSplit) _saveSplit();
     return true;
   }
 
@@ -3039,6 +3194,8 @@ class EditorViewState extends State<EditorView>
   void _changeTabs(void Function() change) {
     if (_preedit.isNotEmpty) _commitIme();
     final before = _ws.tabId(_ws.activeTab);
+    final group = _ws.groupId(_ws.focusedView);
+    final mine = _ViewScroll(before, _topLine, _topOffset, _scrollX);
     _tabViews[before] = _TabView(
       _topLine,
       _topOffset,
@@ -3048,12 +3205,23 @@ class EditorViewState extends State<EditorView>
     try {
       change();
     } finally {
-      final view = _tabViews.remove(_ws.tabId(_ws.activeTab));
-      _topLine = view?.topLine ?? 0;
-      _topOffset = view?.topOffset ?? 0;
+      final now = _ws.tabId(_ws.activeTab);
+      final view = _tabViews.remove(now);
+      // Editing in another group: the one left keeps its place, and the
+      // editor takes up where this one was.
+      final nowGroup = _ws.groupId(_ws.focusedView);
+      _ViewScroll? there;
+      if (nowGroup != group) {
+        if (group != null) _scrolls[group] = mine;
+        there = _scrolls.remove(nowGroup);
+        if (there?.tabId != now) there = null;
+      }
+      _topLine = there?.topLine ?? view?.topLine ?? 0;
+      _topOffset = there?.topOffset ?? view?.topOffset ?? 0;
+      if (there != null) _scrollX = there.scrollX;
       _temporaryMark = view?.temporaryMark ?? false;
       _restoreSearch(view?.search);
-      _revealCursor = view == null;
+      _revealCursor = there == null && view == null;
       _goalX = null;
       _message = null;
       _clearLayout();
@@ -3099,7 +3267,7 @@ class EditorViewState extends State<EditorView>
   /// close: discarded, or saved (an untitled tab through Save as, the
   /// close going on once it is saved there).
   Future<bool> _settleUnsaved(int index) async {
-    _switchTab(index);
+    _reveal(index);
     final choice = await askSaveChanges(context, widget.tr, _tabLabel(index));
     if (!mounted) return false;
     switch (choice) {
@@ -3179,7 +3347,7 @@ class EditorViewState extends State<EditorView>
       return true;
     }
     if (press.key == LogicalKeyboardKey.f6 && _split) {
-      _otherView();
+      _nextView(press.shift ? -1 : 1);
       return true;
     }
     if (!press.ctrl || press.alt) return false;
@@ -3208,7 +3376,7 @@ class EditorViewState extends State<EditorView>
       case LogicalKeyboardKey.keyQ:
         _quit();
       case LogicalKeyboardKey.backslash when _browser == null:
-        _toggleSplit();
+        _ctrlBackslash();
       // The character typed first, where the platform tells it with Ctrl.
       case _ when press.character == '=' || press.character == '+':
         _zoomBy(1);
@@ -4119,33 +4287,8 @@ class EditorViewState extends State<EditorView>
       children: [
         // A phone has the menus behind ⋮ on the tab strip.
         if (!touchPlatform) AppMenuBar(groups: _menuGroups()),
-        TabStrip(
-          tabs: [for (var i = 0; i < _ws.tabCount; i++) _tabInfo(i)],
-          active: _ws.activeTab,
-          tr: widget.tr,
-          onSelect: _switchTab,
-          onClose: _closeTab,
-          onMove: _moveTab,
-          onNew: _newTab,
-          onOpen: _openOpen,
-          onSave: _saveButton,
-          onList: _openFiles,
-          onMenu: _showTabMenu,
-          onRename: _renameTab,
-          trailing: touchPlatform ? AppMenuButton(groups: _menuGroups()) : null,
-        ),
-        Expanded(
-          child: browser == null
-              ? _views()
-              : BrowserPanel(
-                  key: ObjectKey(browser),
-                  browser: browser,
-                  tr: widget.tr,
-                  fieldFocus: _fieldFocus,
-                  onAction: _onBrowserAction,
-                  onCancel: _closeBrowser,
-                ),
-        ),
+        // Each group has its own tab strip.
+        Expanded(child: _grid(browser)),
         if (_search != null && browser == null)
           FindBar(
             tr: widget.tr,
@@ -4564,19 +4707,17 @@ class EditorViewState extends State<EditorView>
         if (!touchPlatform)
           item(
             'menu-split-right',
-            () => _splitView(Axis.horizontal),
+            _canSplitRight ? () => _splitGroup(below: false) : null,
             keys: ctrl(LogicalKeyboardKey.backslash, control: true),
-            checked: _split && _axis == Axis.horizontal,
           ),
         item(
           'menu-split-down',
-          () => _splitView(Axis.vertical),
-          checked: _split && _axis == Axis.vertical,
+          _canSplitDown ? () => _splitGroup(below: true) : null,
         ),
         item('menu-unsplit', _split ? _unsplit : null),
         item(
           'menu-other-view',
-          _split ? _otherView : null,
+          _split ? () => _nextView(1) : null,
           keys: const SingleActivator(LogicalKeyboardKey.f6),
         ),
         const MenuLine(),
@@ -4667,7 +4808,7 @@ class EditorViewState extends State<EditorView>
                 : ctrl(_digitKeys[digit - 1], control: true),
           ),
         const MenuLine(),
-        for (var i = 0; i < _ws.tabCount; i++)
+        for (final i in _myTabs)
           MenuCommand(
             'menu-tab-$i',
             _tabInfo(i).name + (_ws.tabIsDirty(i) ? ' •' : ''),

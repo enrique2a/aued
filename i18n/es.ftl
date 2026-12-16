@@ -189,7 +189,7 @@ help-text-app =
     Ctrl+W          Cerrar la pestaña (pregunta si tiene cambios sin guardar)
     Ctrl+Tab        Pestaña siguiente (Ctrl+Mayús+Tab: anterior); arrastra una pestaña para moverla
     Ctrl+1…8        Ir a la pestaña 1 a 8 (Ctrl+9: la última); el menú del clic derecho en una pestaña también va a la primera, la última o una por número
-    Ctrl+\          Dividir la ventana en dos vistas (Ctrl+\ otra vez: volver a una); el menú Ver divide a la derecha o abajo, el menú de una pestaña (clic derecho) la abre en la otra vista; F6 o un clic pasa a la otra vista, y la línea entre ellas se arrastra para cambiar su tamaño
+    Ctrl+\          Una vista nueva a la derecha, hasta 5 columnas (en un teléfono: dividir en dos, otra vez para volver a una); Ver ▸ Dividir abajo apila hasta 3 en una columna y Quitar división junta todas las pestañas en una; cada vista tiene sus propias pestañas (un archivo en dos vistas es un solo documento, con un cursor en cada una; cerrarlo en una deja la otra); el menú de una pestaña (clic derecho) la abre en la vista siguiente; F6 / Mayús+F6 o un clic pasa a la vista siguiente o anterior, y las líneas entre ellas se arrastran para cambiar su tamaño
     Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
     Ctrl+Mayús+S    Guardar como
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -288,7 +288,7 @@ menu-line-numbers = Números de línea
 menu-split-right = Dividir a la derecha
 menu-split-down = Dividir abajo
 menu-unsplit = Quitar división
-menu-other-view = Otra vista
+menu-other-view = Vista siguiente
 menu-theme = Tema
 menu-language = Idioma
 theme-system = Sistema

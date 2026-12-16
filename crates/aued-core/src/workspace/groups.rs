@@ -33,6 +33,13 @@ impl Workspace {
         self.focused
     }
 
+    /// The permanent id of group `view`, which stays the same while other
+    /// groups come and go and is never reused, for an interface to keep
+    /// its own state per group (such as where it is scrolled).
+    pub fn view_id(&self, view: usize) -> Option<u32> {
+        self.views.get(view).map(|v| v.id)
+    }
+
     /// The index of the tab `view` shows.
     pub fn view_tab(&self, view: usize) -> Option<usize> {
         self.index_of(self.views.get(view)?.tab)
@@ -491,6 +498,10 @@ mod tests {
         let mut ws = numbered(2); // "0", "1"
         ws.split_right(); // a clone of "1"
         assert_eq!(group(&ws, 1), pair("1", "1"));
+        assert_eq!(
+            (ws.view_id(0), ws.view_id(1), ws.view_id(2)),
+            (Some(0), Some(1), None)
+        );
         ws.new_tab();
         ws.active_mut().insert("2");
         assert_eq!(group(&ws, 0), pair("01", "1"), "not in the other");

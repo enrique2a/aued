@@ -39,20 +39,30 @@ Work in progress. What works:
   unsaved one; Cancel stops there), Move to start and Move to end, Open in
   other view; then First tab, Last tab and Go to tab… (a number from 1),
   which go to a tab whichever was clicked.
-- Split views, as Notepad++ and VS Code have: Ctrl+\\ or View ▸ Split
-  right shows the tab twice side by side, View ▸ Split down one above the
-  other (phones only split down), and Ctrl+\\ again or Unsplit goes back
-  to one view. Each view has its own cursor, selection and scroll
-  position; typing in one changes the other at once (it is the same
-  file, with one undo history), and the other view stays on its text.
-  Choosing a tab shows it in the view being edited, so each view can show
-  a different file; a tab's Open in other view puts it in the other one,
-  splitting first if needed. A click or tap on the other view edits
-  there, the cursor where it was clicked; F6 or View ▸ Other view goes
-  over too, and the other view dims its cursor. The line between them
-  drags to resize them (a double click centers it). Closing the tab
-  the other view shows leaves one view. The split, its direction and the
-  sizes are kept for next time (`split`, `split_ratio`).
+- Split views (groups), as VS Code and Notepad++ have: on a desktop,
+  Ctrl+\\ or View ▸ Split right adds a view to the right, up to 5
+  columns, and View ▸ Split down stacks one below the current view, up
+  to 3 in a column; Unsplit goes back to one view, which gathers every
+  tab. Each view has its own tab strip: new tabs and opened files go
+  into the view being edited, and Ctrl+Tab, Ctrl+1 to Ctrl+9, Go to tab,
+  the list of open files and a tab's menu (Close others, to the left or
+  right, Move to start or end) work on that view's tabs. A new view
+  shows the current tab from the same place: a file in two views is one
+  document, with one undo history and a cursor, selection and scroll
+  position in each; typing in one changes the other at once, which
+  stays on its text. Closing a tab in one view leaves it open in the
+  others (without asking, even if unsaved); the last copy asks about
+  unsaved changes, and a view whose last tab closes goes. A tab's Open
+  in other view shows it in the next view, splitting first if needed.
+  A click or tap on another view edits there, the cursor where it was
+  clicked; F6 or View ▸ Next view goes to the next view and Shift+F6 to
+  the previous one; the strip of the view being edited marks its tab in
+  the theme's color, the others in grey. The lines between views drag
+  to resize them (a double click evens out the two beside it). A narrow
+  view's strip keeps its + button, leaving Open, Save and the list
+  (still in the menus) out. Phones split in two, one above the other
+  (Ctrl+\\ again unsplits). With two views, how the window is split and
+  the sizes are kept for next time (`split`, `split_ratio`).
 - Open and Save buttons at the end of the strip, before the list button
   and +: Open shows the file browser as Ctrl+O does, and Save saves as
   Ctrl+S does (asking for a name if the tab is untitled); Save is shown
@@ -257,7 +267,7 @@ Work in progress. What works:
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands, Duplicate line, Delete line and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,
-  Unsplit, Other view, Edit panel, Key bar, System file dialogs (desktops), Keyboard on tap and Keyboard suggestions (phones),
+  Unsplit, Next view, Edit panel, Key bar, System file dialogs (desktops), Keyboard on tap and Keyboard suggestions (phones),
   Keyboard space and Full screen; Window sizes the window, has First tab, Last tab and
   Go to tab…, and lists the tabs to switch to. Open recent lists the last 10 files opened or saved (also from the
   command line), newest first; they're kept in a `recent` file next to

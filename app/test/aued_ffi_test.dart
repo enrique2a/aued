@@ -175,6 +175,7 @@ void main() {
     expect(ws.groupColumns, [1, 2]);
     expect(ws.groupPlace(2), (1, 1));
     expect(ws.groupPlace(3), isNull);
+    expect((ws.groupId(2), ws.groupId(3)), (2, null));
     expect(ws.groupsHolding(0), 3);
 
     final b = ws.newTab(); // in group 2

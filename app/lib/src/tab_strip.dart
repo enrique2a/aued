@@ -58,7 +58,12 @@ class TabStrip extends StatefulWidget {
     this.onMenu,
     this.onRename,
     this.trailing,
+    this.focused = true,
   });
+
+  /// Whether this strip's group is the one being edited: its active tab
+  /// is marked in the theme's color, another group's more quietly.
+  final bool focused;
 
   /// A double-click (or double tap) on the tab at an index.
   final ValueChanged<int>? onRename;
@@ -240,109 +245,115 @@ class _TabStripState extends State<TabStrip> {
       shape: Border(bottom: BorderSide(color: scheme.outlineVariant)),
       child: SizedBox(
         height: TabStrip.height,
-        child: Row(
-          children: [
-            Expanded(
-              // A double-click on the space after the tabs: a new tab.
-              child: Listener(
-                key: const Key('tab-strip-space'),
-                behavior: HitTestBehavior.translucent,
-                onPointerDown: _blankDown,
-                onPointerSignal: _wheel,
-                child: Scrollbar(
-                  key: const Key('tab-scroll-bar'),
-                  controller: _scroll,
-                  scrollbarOrientation: ScrollbarOrientation.bottom,
-                  thumbVisibility: !touchPlatform,
-                  interactive: true,
-                  thickness: touchPlatform ? 4 : 6,
-                  child: ReorderableListView.builder(
-                    scrollController: _scroll,
-                    scrollDirection: Axis.horizontal,
-                    buildDefaultDragHandles: false,
-                    itemCount: widget.tabs.length,
-                    onReorderItem: (from, to) {
-                      if (to != from) widget.onMove(from, to);
-                    },
-                    proxyDecorator: (child, index, animation) => Material(
-                      elevation: 4,
-                      color: scheme.surface,
-                      child: child,
-                    ),
-                    itemBuilder: (context, i) {
-                      final tab = widget.tabs[i];
-                      final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
-                      final child = _Tab(
-                        key: key,
-                        index: i,
-                        info: tab,
-                        active: i == widget.active,
-                        tr: widget.tr,
-                        onSelect: () => _tapped(i),
-                        onClose: () => widget.onClose(i),
-                        onMenu: widget.onMenu == null
-                            ? null
-                            : (at) => widget.onMenu!(i, at),
-                      );
-                      return KeyedSubtree(
-                        key: ValueKey(tab.id),
-                        // A mouse drags a tab at once; a finger needs a long
-                        // press, so a swipe still scrolls the strip.
-                        child: touchPlatform
-                            ? ReorderableDelayedDragStartListener(
-                                index: i,
-                                child: child,
-                              )
-                            : ReorderableDragStartListener(
-                                index: i,
-                                child: child,
-                              ),
-                      );
-                    },
-                  ),
-                ),
-              ),
-            ),
-            if (widget.onOpen case final onOpen?)
-              IconButton(
-                key: const Key('tab-open'),
-                style: TabStrip.buttonStyle,
-                icon: const Icon(Icons.folder_open_outlined),
-                tooltip: widget.tr('tab-open'),
-                onPressed: onOpen,
-              ),
-            if (widget.onSave case final onSave?)
-              IconButton(
-                key: const Key('tab-save'),
-                style: TabStrip.buttonStyle,
-                icon: const Icon(Icons.save_outlined),
-                color: _activeDirty ? scheme.primary : null,
-                isSelected: _activeDirty,
-                tooltip: widget.tr('tab-save'),
-                onPressed: onSave,
-              ),
-            if (widget.onList case final onList?)
-              IconButton(
-                key: const Key('tab-list'),
-                style: TabStrip.buttonStyle,
-                icon: Badge.count(
-                  count: widget.tabs.length,
-                  child: const Icon(Icons.layers_outlined),
-                ),
-                tooltip: widget.tr('open-files-title'),
-                onPressed: onList,
-              ),
-            IconButton(
-              key: const Key('tab-new'),
-              style: TabStrip.buttonStyle,
-              icon: const Icon(Icons.add),
-              tooltip: widget.tr('tab-new'),
-              onPressed: widget.onNew,
-            ),
-            ?widget.trailing,
-          ],
+        // A narrow strip (a group in a split window) keeps room for its
+        // tabs: Open and Save go first, then the list, all in the menus
+        // too; + stays.
+        child: LayoutBuilder(
+          builder: (context, constraints) => _row(scheme, constraints.maxWidth),
         ),
       ),
+    );
+  }
+
+  Widget _row(ColorScheme scheme, double width) {
+    final roomy = width >= 320;
+    final listed = width >= 200;
+    return Row(
+      children: [
+        Expanded(
+          // A double-click on the space after the tabs: a new tab.
+          child: Listener(
+            key: const Key('tab-strip-space'),
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _blankDown,
+            onPointerSignal: _wheel,
+            child: Scrollbar(
+              key: const Key('tab-scroll-bar'),
+              controller: _scroll,
+              scrollbarOrientation: ScrollbarOrientation.bottom,
+              thumbVisibility: !touchPlatform,
+              interactive: true,
+              thickness: touchPlatform ? 4 : 6,
+              child: ReorderableListView.builder(
+                scrollController: _scroll,
+                scrollDirection: Axis.horizontal,
+                buildDefaultDragHandles: false,
+                itemCount: widget.tabs.length,
+                onReorderItem: (from, to) {
+                  if (to != from) widget.onMove(from, to);
+                },
+                proxyDecorator: (child, index, animation) =>
+                    Material(elevation: 4, color: scheme.surface, child: child),
+                itemBuilder: (context, i) {
+                  final tab = widget.tabs[i];
+                  final key = _keys.putIfAbsent(tab.id, GlobalKey.new);
+                  final child = _Tab(
+                    key: key,
+                    index: i,
+                    info: tab,
+                    active: i == widget.active,
+                    focused: widget.focused,
+                    tr: widget.tr,
+                    onSelect: () => _tapped(i),
+                    onClose: () => widget.onClose(i),
+                    onMenu: widget.onMenu == null
+                        ? null
+                        : (at) => widget.onMenu!(i, at),
+                  );
+                  return KeyedSubtree(
+                    key: ValueKey(tab.id),
+                    // A mouse drags a tab at once; a finger needs a long
+                    // press, so a swipe still scrolls the strip.
+                    child: touchPlatform
+                        ? ReorderableDelayedDragStartListener(
+                            index: i,
+                            child: child,
+                          )
+                        : ReorderableDragStartListener(index: i, child: child),
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+        if (widget.onOpen case final onOpen? when roomy)
+          IconButton(
+            key: const Key('tab-open'),
+            style: TabStrip.buttonStyle,
+            icon: const Icon(Icons.folder_open_outlined),
+            tooltip: widget.tr('tab-open'),
+            onPressed: onOpen,
+          ),
+        if (widget.onSave case final onSave? when roomy)
+          IconButton(
+            key: const Key('tab-save'),
+            style: TabStrip.buttonStyle,
+            icon: const Icon(Icons.save_outlined),
+            color: _activeDirty ? scheme.primary : null,
+            isSelected: _activeDirty,
+            tooltip: widget.tr('tab-save'),
+            onPressed: onSave,
+          ),
+        if (widget.onList case final onList? when listed)
+          IconButton(
+            key: const Key('tab-list'),
+            style: TabStrip.buttonStyle,
+            icon: Badge.count(
+              count: widget.tabs.length,
+              child: const Icon(Icons.layers_outlined),
+            ),
+            tooltip: widget.tr('open-files-title'),
+            onPressed: onList,
+          ),
+        IconButton(
+          key: const Key('tab-new'),
+          style: TabStrip.buttonStyle,
+          icon: const Icon(Icons.add),
+          tooltip: widget.tr('tab-new'),
+          onPressed: widget.onNew,
+        ),
+        ?widget.trailing,
+      ],
     );
   }
 }
@@ -357,12 +368,16 @@ class _Tab extends StatelessWidget {
     required this.onSelect,
     required this.onClose,
     this.onMenu,
+    this.focused = true,
   });
 
   final ValueChanged<Offset>? onMenu;
   final int index;
   final TabInfo info;
   final bool active;
+
+  /// Its strip's group is the one being edited.
+  final bool focused;
   final Translate tr;
   final VoidCallback onSelect;
   final VoidCallback onClose;
@@ -387,7 +402,11 @@ class _Tab extends StatelessWidget {
       color: active ? scheme.surfaceContainerLow : Colors.transparent,
       shape: Border(
         top: BorderSide(
-          color: active ? scheme.primary : Colors.transparent,
+          color: !active
+              ? Colors.transparent
+              : focused
+              ? scheme.primary
+              : scheme.outline,
           width: 2,
         ),
         right: BorderSide(color: scheme.outlineVariant, width: 0.5),

@@ -981,6 +981,13 @@ pub unsafe extern "C" fn aued_group_place(
     }
 }
 
+/// The permanent id of group `view`, never reused; -1 if there is no
+/// such group.
+#[no_mangle]
+pub unsafe extern "C" fn aued_group_id(ws: *mut Workspace, view: usize) -> i64 {
+    with_ws(ws, -1, |ws| ws.view_id(view).map_or(-1, i64::from))
+}
+
 /// How many tabs group `view` holds (0 if there is no such group).
 #[no_mangle]
 pub unsafe extern "C" fn aued_group_tab_count(ws: *mut Workspace, view: usize) -> usize {
@@ -2366,6 +2373,7 @@ mod tests {
             assert!(aued_group_place(ws, 2, &mut column, &mut row));
             assert_eq!((column, row), (1, 1));
             assert!(!aued_group_place(ws, 3, &mut column, &mut row));
+            assert_eq!((aued_group_id(ws, 2), aued_group_id(ws, 3)), (2, -1));
             assert_eq!(aued_group_holders(ws, 0), 3);
 
             // A tab of its own in group 2, cloned to group 0, then moved

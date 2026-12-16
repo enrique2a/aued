@@ -187,7 +187,7 @@ help-text-app =
     Ctrl+W          Close the tab (asks if it has unsaved changes)
     Ctrl+Tab        Next tab (Ctrl+Shift+Tab: previous); drag a tab to move it
     Ctrl+1…8        Go to tab 1 to 8 (Ctrl+9: the last tab); a tab's right-click menu also goes to the first, the last or a numbered tab
-    Ctrl+\          Split the window into two views (Ctrl+\ again: back to one); the View menu splits right or down, a tab's right-click menu opens it in the other view; F6 or a click goes to the other view, and the line between them drags to resize
+    Ctrl+\          A new view to the right, up to 5 columns (on a phone: split in two, again to unsplit); View ▸ Split down stacks up to 3 in a column and Unsplit gathers every tab back into one; each view has its own tabs (a file in two views is one document, with a cursor in each; closing it in one view leaves the other); a tab's right-click menu opens it in the next view; F6 / Shift+F6 or a click goes to the next or previous view, and the lines between them drag to resize
     Ctrl+S          Save (untitled: pick a folder and type a name)
     Ctrl+Shift+S    Save as
     Ctrl+Z          Undo (a word at a time when typing)
@@ -286,7 +286,7 @@ menu-line-numbers = Line numbers
 menu-split-right = Split right
 menu-split-down = Split down
 menu-unsplit = Unsplit
-menu-other-view = Other view
+menu-other-view = Next view
 menu-theme = Theme
 menu-language = Language
 theme-system = System
