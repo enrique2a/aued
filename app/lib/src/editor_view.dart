@@ -5287,9 +5287,33 @@ class EditorViewState extends State<EditorView>
   void updateEditingValueWithDeltas(List<TextEditingDelta> deltas) {
     if (_readOnly) {
       // Nothing typed reaches a locked document: the input method is
-      // given the text as it is again.
+      // given the text as it is again. A letter with the key bar's Ctrl
+      // or Alt is still a command, as Ctrl+L, which unlocks it.
+      final typed = [
+        for (final delta in deltas)
+          switch (delta) {
+            TextEditingDeltaInsertion(:final textInserted) => textInserted,
+            TextEditingDeltaReplacement(:final replacementText) =>
+              replacementText,
+            _ => '',
+          },
+      ].join();
+      final command = _barCommand && typed.isNotEmpty
+          ? KeyPress.forCharacter(
+              typed,
+              ctrl: _barCtrl != Sticky.off,
+              shift: _barShift != Sticky.off,
+              alt: _barAlt != Sticky.off,
+            )
+          : null;
       _imeSent = null;
-      _blocked();
+      if (command != null) {
+        runKey(command);
+        _barRelease();
+      } else if (typed.isNotEmpty ||
+          deltas.any((d) => d is! TextEditingDeltaNonTextUpdate)) {
+        _blocked();
+      }
       _syncInputMethod();
       return;
     }
@@ -5391,7 +5415,11 @@ class EditorViewState extends State<EditorView>
         if (command != null) {
           runKey(command);
           _barRelease();
+          // The letter wasn't typed: the input method gets the document
+          // back, and its cursor (past the letter) isn't taken.
           _imeSent = null;
+          _syncInputMethod();
+          return;
         } else if (!_replaceSelection(text)) {
           _ws.insert(text);
         }

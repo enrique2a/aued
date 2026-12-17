@@ -153,6 +153,23 @@ void main() {
     expect(ws.blockBounds, (0, 1, 0, 0));
   });
 
+  testWidgets('a locked tab still takes Ctrl then L, which unlocks it', (
+    tester,
+  ) async {
+    final s = await show(tester, 'abc');
+    await tap(tester, 'keybar-ctrl');
+    await type(tester, s, 'l');
+    expect(ws.tabReadOnly(ws.activeTab), isTrue);
+    expect(ws.cursor, 0, reason: 'the letter moved nothing');
+    await type(tester, s, 'x');
+    expect(ws.text, 'abc', reason: 'locked: nothing typed');
+    await tap(tester, 'keybar-ctrl');
+    await type(tester, s, 'l');
+    expect(ws.tabReadOnly(ws.activeTab), isFalse);
+    await type(tester, s, 'x');
+    expect(ws.text, 'xabc');
+  });
+
   testWidgets('Undo and Paste', (tester) async {
     final s = await show(tester, '');
     await type(tester, s, 'hola');
