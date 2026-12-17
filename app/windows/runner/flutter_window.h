@@ -9,6 +9,13 @@
 
 #include "win32_window.h"
 
+// One aued per Windows session (lib/src/instance.dart): the window
+// carries this property, and a later launch in the same session hands it
+// its command line in a WM_COPYDATA marked kHandOverId: the folder it
+// started in, then each argument, all UTF-8 and NUL-separated.
+constexpr const wchar_t kInstanceProperty[] = L"com.aurlen.aued.instance";
+constexpr ULONG_PTR kHandOverId = 0x61756564;  // "aued"
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:
@@ -46,6 +53,12 @@ class FlutterWindow : public Win32Window {
   void HandleDialogsCall(
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
+  // aued/instance: the command lines later launches hand over.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      instance_channel_;
+  // Hands `data` (see kHandOverId) to the app and comes to the front.
+  void HandOver(const COPYDATASTRUCT* data);
 
   // Asked to maximize before the first frame: shown maximized then.
   bool maximize_on_show_ = false;

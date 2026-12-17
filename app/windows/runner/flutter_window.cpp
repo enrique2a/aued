@@ -48,6 +48,12 @@ bool FlutterWindow::OnCreate() {
         HandleDialogsCall(call, std::move(result));
       });
 
+  instance_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "aued/instance",
+          &flutter::StandardMethodCodec::GetInstance());
+  SetPropW(GetHandle(), kInstanceProperty, reinterpret_cast<HANDLE>(1));
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     if (maximize_on_show_) {
       ShowWindow(GetHandle(), SW_SHOWMAXIMIZED);
@@ -214,7 +220,39 @@ void FlutterWindow::SetFullscreen(bool on) {
   fullscreen_ = on;
 }
 
+void FlutterWindow::HandOver(const COPYDATASTRUCT* data) {
+  if (instance_channel_ && data->lpData != nullptr && data->cbData > 0) {
+    const char* bytes = static_cast<const char*>(data->lpData);
+    std::vector<std::string> parts;
+    std::string part;
+    for (DWORD i = 0; i < data->cbData; i++) {
+      if (bytes[i] == '\0') {
+        parts.push_back(part);
+        part.clear();
+      } else {
+        part += bytes[i];
+      }
+    }
+    if (!part.empty()) parts.push_back(part);
+    flutter::EncodableList args;
+    for (size_t i = 1; i < parts.size(); i++) {
+      args.push_back(flutter::EncodableValue(parts[i]));
+    }
+    flutter::EncodableMap map;
+    map[flutter::EncodableValue("cwd")] =
+        flutter::EncodableValue(parts.empty() ? std::string() : parts[0]);
+    map[flutter::EncodableValue("args")] = flutter::EncodableValue(args);
+    instance_channel_->InvokeMethod(
+        "open", std::make_unique<flutter::EncodableValue>(map));
+  }
+  HWND hwnd = GetHandle();
+  if (IsIconic(hwnd)) ShowWindow(hwnd, SW_RESTORE);
+  SetForegroundWindow(hwnd);
+}
+
 void FlutterWindow::OnDestroy() {
+  RemovePropW(GetHandle(), kInstanceProperty);
+  instance_channel_ = nullptr;
   window_channel_ = nullptr;
   dialogs_channel_ = nullptr;
   if (flutter_controller_) {
@@ -228,6 +266,13 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_COPYDATA) {
+    const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+    if (data != nullptr && data->dwData == kHandOverId) {
+      HandOver(data);
+      return TRUE;
+    }
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
