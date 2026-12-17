@@ -7,6 +7,8 @@ help-text =
     Ctrl+S          Save (untitled: pick a folder and type a name)
     Alt+S           Save encrypted: the name gets .age; 1 = my key,
                     2 = a password (also switches between them)
+    Alt+K           Encryption key: 1 = back up (with a password),
+                    2 = restore, 3 = where it is (copies the path)
     Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
                     goes up, typing filters (asks first if unsaved)
     Ctrl+Z          Undo (a word at a time when typing)
@@ -285,6 +287,14 @@ key-replaced = Key restored. The previous one was kept as { $file }.
 key-not-a-key = { $file } is not a key or a key backup.
 key-not-restored = Key not restored.
 key-restore-failed = Couldn't restore the key: { $error }
+key-choice = Encryption key: 1 = back up, 2 = restore, 3 = where is it (Esc cancels)
+key-backup-now = New key made at { $path }. Without it the encrypted files can't be opened. Back it up now? (y/n)
+key-replace-question-console = You already have a different key, and the files encrypted with it will need it. Replace it? The current one is kept as key-old.txt. (y/n)
+key-where-console = Your key is { $path }
+key-where-none-console = There's no key yet. It will be made here the first time you save a file with My key: { $path }
+password-key-backup = Password for the key backup { $file } (needed to restore it):
+browser-title-key-backup = Back up the key in — { $dir }
+browser-title-key-restore = Restore a key from — { $dir }
 key-where-title = Your encryption key
 key-where-none = There's no key yet. It will be made here the first time you save a file with My key:
 key-where-copy = Copy path

@@ -58,6 +58,15 @@ impl From<browser::Action> for Action {
     }
 }
 
+/// What the browser is open for, when it is for the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyUse {
+    /// Where to write a backup of the key.
+    BackUp,
+    /// The backup (or key file) to restore.
+    Restore,
+}
+
 pub struct Browser {
     inner: browser::Browser,
     scroll: usize,
@@ -67,6 +76,8 @@ pub struct Browser {
     /// Save encrypted's browser: the name gets `.age`, and saving always
     /// asks the key or a password.
     encrypt: bool,
+    /// For the key: a backup or a restore.
+    key_use: Option<KeyUse>,
 }
 
 impl Browser {
@@ -80,6 +91,7 @@ impl Browser {
             page: 10,
             list_rows: (0, 0),
             encrypt: false,
+            key_use: None,
         })
     }
 
@@ -89,6 +101,19 @@ impl Browser {
         if let Some(name) = name {
             self.inner.set_filter(name);
         }
+    }
+
+    /// Makes this the key's browser, offering `name` (if any).
+    pub fn for_key(&mut self, key_use: KeyUse, name: Option<&str>) {
+        self.key_use = Some(key_use);
+        if let Some(name) = name {
+            self.inner.set_filter(name);
+        }
+    }
+
+    /// What it is open for, if for the key.
+    pub fn key_use(&self) -> Option<KeyUse> {
+        self.key_use
     }
 
     /// Whether this is Save encrypted's browser.
@@ -170,10 +195,14 @@ impl Browser {
             self.scroll = selected + 1 - list_height;
         }
 
-        let title_key = match self.inner.mode() {
-            Mode::Open => "browser-title-open",
-            Mode::Save if self.encrypt => "browser-title-save-encrypted",
-            Mode::Save => "browser-title-save",
+        let title_key = match (self.inner.mode(), self.key_use) {
+            (_, Some(KeyUse::BackUp)) => "browser-title-key-backup",
+            (_, Some(KeyUse::Restore)) => "browser-title-key-restore",
+            (mode, None) => match mode {
+                Mode::Open => "browser-title-open",
+                Mode::Save if self.encrypt => "browser-title-save-encrypted",
+                Mode::Save => "browser-title-save",
+            },
         };
         let mut lines = vec![Line::styled(
             format!(

@@ -18,6 +18,17 @@ pub enum Purpose {
     Open(PathBuf),
     /// Saving to this file with a new password.
     Save(PathBuf),
+    /// Backing the key up to this file, with a new password.
+    BackUpKey(PathBuf),
+    /// Restoring the key from this backup.
+    RestoreKey(PathBuf),
+}
+
+impl Purpose {
+    /// Whether the password is a new one: typed twice, its strength shown.
+    fn is_new(&self) -> bool {
+        matches!(self, Self::Save(_) | Self::BackUpKey(_))
+    }
 }
 
 /// What a key did to the prompt.
@@ -60,7 +71,10 @@ impl PasswordPrompt {
 
     pub fn path(&self) -> &Path {
         match &self.purpose {
-            Purpose::Open(path) | Purpose::Save(path) => path,
+            Purpose::Open(path)
+            | Purpose::Save(path)
+            | Purpose::BackUpKey(path)
+            | Purpose::RestoreKey(path) => path,
         }
     }
 
@@ -108,18 +122,20 @@ impl PasswordPrompt {
             return Outcome::Empty;
         }
         let input = std::mem::take(&mut self.input);
-        match (&self.purpose, self.first.take()) {
-            (Purpose::Open(_), _) => Outcome::Done(input),
-            (Purpose::Save(_), None) if strength::rate(&input).strength == Strength::Weak => {
+        if !self.purpose.is_new() {
+            return Outcome::Done(input);
+        }
+        match self.first.take() {
+            None if strength::rate(&input).strength == Strength::Weak => {
                 self.weak = Some(input);
                 Outcome::Typing
             }
-            (Purpose::Save(_), None) => {
+            None => {
                 self.first = Some(input);
                 Outcome::Typing
             }
-            (Purpose::Save(_), Some(first)) if first == input => Outcome::Done(input),
-            (Purpose::Save(_), Some(_)) => Outcome::Mismatch,
+            Some(first) if first == input => Outcome::Done(input),
+            Some(_) => Outcome::Mismatch,
         }
     }
 
@@ -131,16 +147,16 @@ impl PasswordPrompt {
         }
         let file = short_name(self.path());
         let question = match (&self.purpose, &self.first) {
-            (Purpose::Open(_), _) => tf("password-open", &[("file", &file)]),
+            (Purpose::Open(_) | Purpose::RestoreKey(_), _) => {
+                tf("password-open", &[("file", &file)])
+            }
             (Purpose::Save(_), None) => tf("password-new", &[("file", &file)]),
-            (Purpose::Save(_), Some(_)) => t("password-again"),
+            (Purpose::BackUpKey(_), None) => tf("password-key-backup", &[("file", &file)]),
+            (Purpose::Save(_) | Purpose::BackUpKey(_), Some(_)) => t("password-again"),
         };
         let stars = "*".repeat(self.input.chars().count());
         // A new password's strength, as it is typed.
-        if matches!(self.purpose, Purpose::Save(_))
-            && self.first.is_none()
-            && !self.input.is_empty()
-        {
+        if self.purpose.is_new() && self.first.is_none() && !self.input.is_empty() {
             let label = strength_label(strength::rate(&self.input));
             return format!("{question} {stars}  ({label})");
         }
@@ -196,6 +212,43 @@ mod tests {
         prompt.clear();
         assert!(prompt.line().ends_with(' '), "{}", prompt.line());
         assert_eq!(prompt.handle_key(key(KeyCode::Esc)), Outcome::Cancel);
+    }
+
+    #[test]
+    fn a_key_backup_asks_a_new_password_and_a_restore_one_entry() {
+        let mut backup = PasswordPrompt::new(Purpose::BackUpKey("/tmp/aued-key-backup.age".into()));
+        let line = backup.line();
+        assert!(
+            line.starts_with("Password for the key backup aued-key-backup.age"),
+            "{line}"
+        );
+        type_text(&mut backup, STRONG);
+        assert!(
+            backup.line().ends_with("  (Strong)"),
+            "rated: {}",
+            backup.line()
+        );
+        assert_eq!(backup.handle_key(key(KeyCode::Enter)), Outcome::Typing);
+        assert!(backup.line().starts_with("Type the same password again"));
+        type_text(&mut backup, STRONG);
+        assert_eq!(
+            backup.handle_key(key(KeyCode::Enter)),
+            Outcome::Done(STRONG.into())
+        );
+        // A weak one asks before going on.
+        let mut weak = PasswordPrompt::new(Purpose::BackUpKey("/tmp/k.age".into()));
+        type_text(&mut weak, "zqx");
+        assert_eq!(weak.handle_key(key(KeyCode::Enter)), Outcome::Typing);
+        assert!(weak.line().ends_with("(y/n)"), "{}", weak.line());
+
+        let mut restore = PasswordPrompt::new(Purpose::RestoreKey("/tmp/k.age".into()));
+        assert!(restore.line().starts_with("Password for k.age"));
+        type_text(&mut restore, "zqx");
+        assert!(!restore.line().contains('('), "not rated");
+        assert_eq!(
+            restore.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("zqx".into())
+        );
     }
 
     #[test]

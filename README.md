@@ -231,6 +231,13 @@ app, File ▸ Encryption key:
 - **Where is my key?** shows the full path of `key.txt`, with a button
   to copy it.
 
+In the console, **Alt+K** (or Esc then K) does the same: `1` backs up
+(the file browser offers `aued-key-backup.age`, then the password is
+typed twice), `2` restores (pick the file in the browser; a different
+key in use asks `(y/n)` first), and `3` shows where the key is and
+copies its path to the clipboard. When a save makes the key, the
+console asks right away whether to back it up.
+
 The backup is an ordinary age file: `age -d aued-key-backup.age` opens
 it too, with its password. Keep the backup and its password apart from
 this computer, and the password apart from the backup.

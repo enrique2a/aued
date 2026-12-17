@@ -7,6 +7,8 @@ help-text =
     Ctrl+S          保存（未命名：选择文件夹并输入名称）
     Alt+S           加密保存：文件名加上 .age；1 = 我的密钥，
                     2 = 密码（也可在两者之间切换）
+    Alt+K           加密密钥：1 = 备份（用密码保护），
+                    2 = 恢复，3 = 所在位置（复制路径）
     Ctrl+O          打开文件：用方向键浏览，Enter 打开，Backspace
                     返回上级，输入文字可筛选（有未保存的更改时会先询问）
     Ctrl+Z          撤销（输入时一次撤销一个词）
@@ -285,6 +287,14 @@ key-replaced = 密钥已恢复。之前的密钥已保存为 { $file }。
 key-not-a-key = { $file } 不是密钥，也不是密钥备份。
 key-not-restored = 未恢复密钥。
 key-restore-failed = 无法恢复密钥：{ $error }
+key-choice = 加密密钥：1 = 备份，2 = 恢复，3 = 所在位置（Esc 取消）
+key-backup-now = 已在 { $path } 创建新密钥。没有它就无法打开加密文件。现在备份吗？(y/n)
+key-replace-question-console = 你已有另一个密钥，用它加密的文件仍需要它。要替换吗？当前密钥会保存为 key-old.txt。(y/n)
+key-where-console = 你的密钥是 { $path }
+key-where-none-console = 还没有密钥。第一次用“我的密钥”保存文件时会在这里创建：{ $path }
+password-key-backup = 密钥备份 { $file } 的密码（恢复时需要）：
+browser-title-key-backup = 将密钥备份到 — { $dir }
+browser-title-key-restore = 从此处恢复密钥 — { $dir }
 key-where-title = 你的加密密钥
 key-where-none = 还没有密钥。第一次用“我的密钥”保存文件时会在这里创建：
 key-where-copy = 复制路径

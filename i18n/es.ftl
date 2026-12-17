@@ -7,6 +7,8 @@ help-text =
     Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
     Alt+S           Guardar cifrado: el nombre lleva .age; 1 = mi clave,
                     2 = una contraseña (también cambia de una a otra)
+    Alt+K           Clave de cifrado: 1 = respaldar (con contraseña),
+                    2 = restaurar, 3 = dónde está (copia la ruta)
     Ctrl+O          Abrir archivo: navega con flechas, Enter abre, Retroceso
                     sube, escribir filtra (pregunta si hay cambios sin guardar)
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -287,6 +289,14 @@ key-replaced = Clave restaurada. La anterior se guardó como { $file }.
 key-not-a-key = { $file } no es una clave ni un respaldo de clave.
 key-not-restored = Clave no restaurada.
 key-restore-failed = No se pudo restaurar la clave: { $error }
+key-choice = Clave de cifrado: 1 = respaldar, 2 = restaurar, 3 = dónde está (Esc cancela)
+key-backup-now = Clave nueva creada en { $path }. Sin ella no se pueden abrir los archivos cifrados. ¿Respaldarla ahora? (s/n)
+key-replace-question-console = Ya tienes otra clave, y los archivos cifrados con ella la necesitarán. ¿Reemplazarla? La actual se guarda como key-old.txt. (s/n)
+key-where-console = Tu clave es { $path }
+key-where-none-console = Aún no hay clave. Se creará aquí la primera vez que guardes un archivo con Mi clave: { $path }
+password-key-backup = Contraseña para el respaldo de la clave { $file } (necesaria para restaurarla):
+browser-title-key-backup = Respaldar la clave en — { $dir }
+browser-title-key-restore = Restaurar una clave desde — { $dir }
 key-where-title = Tu clave de cifrado
 key-where-none = Aún no hay clave. Se creará aquí la primera vez que guardes un archivo con Mi clave:
 key-where-copy = Copiar ruta

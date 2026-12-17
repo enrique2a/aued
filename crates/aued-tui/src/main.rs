@@ -10,13 +10,13 @@ mod columns;
 mod password;
 mod tr;
 
-use aued_core::crypt::{self, CryptError, Keys};
+use aued_core::crypt::{self, CryptError, Keys, Password, Restored};
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang};
 use aued_core::settings::{self, Settings};
 use aued_core::Buffer;
 use background::Background;
-use browser::{Action, Browser, Mode};
+use browser::{Action, Browser, KeyUse, Mode};
 use crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
     MouseButton, MouseEvent, MouseEventKind,
@@ -217,6 +217,138 @@ fn plain_left(buffer: &Buffer, to: &Path) -> Option<String> {
             &[("file", &short_name(to)), ("plain", &short_name(from))],
         )
     })
+}
+
+/// A question about the encryption key, on the status line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum KeyQuestion {
+    /// Alt+K: 1 = back up, 2 = restore, 3 = where is it.
+    Choice,
+    /// The key was just made (at `path`): back it up now? `message` is
+    /// what the save said, shown if not.
+    BackUpNow { message: String, path: String },
+    /// Replace the key in use with the one in `from` (opened with
+    /// `password`, if it needed one)?
+    Replace {
+        from: PathBuf,
+        password: Option<String>,
+    },
+    /// A file is where the backup would go: replace it?
+    OverwriteBackup(PathBuf),
+}
+
+/// The status line while `question` waits for an answer.
+fn key_question_line(question: &KeyQuestion) -> String {
+    match question {
+        KeyQuestion::Choice => t("key-choice"),
+        KeyQuestion::BackUpNow { path, .. } => tf("key-backup-now", &[("path", path)]),
+        KeyQuestion::Replace { .. } => t("key-replace-question-console"),
+        KeyQuestion::OverwriteBackup(path) => {
+            tf("confirm-overwrite", &[("file", &short_name(path))])
+        }
+    }
+}
+
+/// After a save: if it just made the key (there was none before), the
+/// question offering to back it up, with the save's `message`.
+fn offer_backup(had_key: bool, keys: &mut Keys, message: &str) -> Option<KeyQuestion> {
+    if had_key || !keys.exists() {
+        return None;
+    }
+    Some(KeyQuestion::BackUpNow {
+        message: message.to_string(),
+        path: keys
+            .path()
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
+    })
+}
+
+/// The name a key backup is offered under.
+const KEY_BACKUP_NAME: &str = "aued-key-backup.age";
+
+/// Alt+K 1: the save browser for a backup of the key, offering its usual
+/// name; with no key yet, says so instead.
+fn start_key_backup(buffer: &Buffer, keys: &mut Keys, browser: &mut Option<Browser>) -> String {
+    if !keys.exists() {
+        return t("key-none-yet");
+    }
+    let status = open_browser(Mode::Save, buffer, browser);
+    if let Some(b) = browser.as_mut() {
+        b.for_key(KeyUse::BackUp, Some(KEY_BACKUP_NAME));
+    }
+    status
+}
+
+/// Alt+K 2: the open browser, to pick a backup (or a key file).
+fn start_key_restore(buffer: &Buffer, browser: &mut Option<Browser>) -> String {
+    let status = open_browser(Mode::Open, buffer, browser);
+    if let Some(b) = browser.as_mut() {
+        b.for_key(KeyUse::Restore, None);
+    }
+    status
+}
+
+/// Writes a backup of the key to `to`, encrypted with `password`; the
+/// status line after.
+fn back_up_key(keys: &mut Keys, to: &Path, password: &str) -> String {
+    match keys.back_up(to, &Password::new(password)) {
+        Ok(()) => tf("key-backed-up", &[("file", &short_name(to))]),
+        Err(e) if CryptError::of(&e) == Some(CryptError::NoKey) => t("key-none-yet"),
+        Err(e) => tf("save-failed", &[("error", &error_text(&e, keys))]),
+    }
+}
+
+/// What a try at restoring the key led to.
+#[derive(Debug, PartialEq, Eq)]
+enum RestoreStep {
+    /// Over: the status line.
+    Done(String),
+    /// The backup needs its password.
+    AskPassword,
+    /// The password given was wrong.
+    WrongPassword,
+    /// A different key is in use: ask before replacing it.
+    AskReplace,
+}
+
+/// Tries to restore the key from `from` (with `password`, if given; a
+/// different key in use only if `replace`).
+fn restore_key(keys: &mut Keys, from: &Path, password: Option<&str>, replace: bool) -> RestoreStep {
+    let password = password.map(Password::new);
+    match keys.restore(from, password.as_ref(), replace) {
+        Ok(Restored::Installed) => RestoreStep::Done(t("key-restored")),
+        Ok(Restored::Same) => RestoreStep::Done(t("key-same")),
+        Ok(Restored::Replaced(old)) => {
+            RestoreStep::Done(tf("key-replaced", &[("file", &short_name(&old))]))
+        }
+        Err(e) => match CryptError::of(&e) {
+            Some(CryptError::NeedsPassword) => RestoreStep::AskPassword,
+            Some(CryptError::WrongPassword) => RestoreStep::WrongPassword,
+            Some(CryptError::BadKey) => {
+                RestoreStep::Done(tf("key-not-a-key", &[("file", &short_name(from))]))
+            }
+            _ if e.kind() == io::ErrorKind::AlreadyExists => RestoreStep::AskReplace,
+            _ => RestoreStep::Done(tf(
+                "key-restore-failed",
+                &[("error", &error_text(&e, keys))],
+            )),
+        },
+    }
+}
+
+/// Alt+K 3: the status line saying where the key is (or will be made),
+/// and the path, to copy; just a message where there is no place for one.
+fn key_place(keys: &mut Keys) -> (String, Option<String>) {
+    let Some(path) = keys.path().map(|p| p.display().to_string()) else {
+        return (t("crypt-no-key-place"), None);
+    };
+    let message = if keys.exists() {
+        tf("key-where-console", &[("path", &path)])
+    } else {
+        tf("key-where-none-console", &[("path", &path)])
+    };
+    (message, Some(path))
 }
 
 /// Alt+S, Save encrypted: the save browser in the file's folder, offering
@@ -1174,6 +1306,7 @@ fn run(
     let mut after_save: Option<Unsaved> = None;
     let mut goto_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
+    let mut key_question: Option<KeyQuestion> = None;
     let mut browser: Option<Browser> = None;
     let mut help_visible = false;
     // Help scroll position, and its visible rows from the last draw.
@@ -1201,6 +1334,7 @@ fn run(
         // or open goes on; not saved (cancelled or failed), it is dropped.
         if let Some(next) = after_save {
             let busy = browser.is_some()
+                || key_question.is_some()
                 || encrypt_choice.is_some()
                 || password.is_some()
                 || confirm_overwrite.is_some();
@@ -1360,6 +1494,8 @@ fn run(
                     tf("confirm-overwrite", &[("file", &short_name(path))])
                 } else if let Some(path) = &encrypt_choice {
                     tf("encrypt-choice", &[("file", &short_name(path))])
+                } else if let Some(question) = &key_question {
+                    key_question_line(question)
                 } else if let Some(prompt) = &password {
                     if status.is_empty() {
                         prompt.line()
@@ -1475,6 +1611,7 @@ fn run(
             Event::Mouse(_)
                 if confirm_unsaved.is_some()
                     || confirm_overwrite.is_some()
+                    || key_question.is_some()
                     || encrypt_choice.is_some()
                     || password.is_some()
                     || goto_input.is_some()
@@ -1555,6 +1692,41 @@ fn run(
                         status = t("not-saved");
                     }
                 }
+                Action::Save(picked)
+                    if browser.as_ref().and_then(Browser::key_use) == Some(KeyUse::BackUp) =>
+                {
+                    let to = crypt::with_age_name(&picked);
+                    match files::path_kind(&to) {
+                        PathKind::Folder => {
+                            status = tf("is-folder", &[("name", &short_name(&to))]);
+                        }
+                        PathKind::File => {
+                            browser = None;
+                            key_question = Some(KeyQuestion::OverwriteBackup(to));
+                        }
+                        PathKind::Missing => {
+                            browser = None;
+                            password = Some(PasswordPrompt::new(Purpose::BackUpKey(to)));
+                        }
+                    }
+                }
+                Action::Open(path)
+                    if browser.as_ref().and_then(Browser::key_use) == Some(KeyUse::Restore) =>
+                {
+                    browser = None;
+                    match restore_key(keys, &path, None, false) {
+                        RestoreStep::Done(message) => status = message,
+                        RestoreStep::AskPassword | RestoreStep::WrongPassword => {
+                            password = Some(PasswordPrompt::new(Purpose::RestoreKey(path)));
+                        }
+                        RestoreStep::AskReplace => {
+                            key_question = Some(KeyQuestion::Replace {
+                                from: path,
+                                password: None,
+                            });
+                        }
+                    }
+                }
                 Action::Save(picked) => {
                     encrypting = browser.as_ref().is_some_and(Browser::encrypts);
                     let path = if encrypting {
@@ -1578,7 +1750,9 @@ fn run(
                             encrypt_choice = Some(path);
                         }
                         PathKind::Missing => {
+                            let had_key = keys.exists();
                             status = save_to(buffer, &path, keys);
+                            key_question = offer_backup(had_key, keys, &status);
                             // On failure, stay in the browser to pick elsewhere.
                             if buffer.path() == Some(path.as_path()) {
                                 browser = None;
@@ -1678,7 +1852,12 @@ fn run(
                     encrypt_choice = Some(path);
                     String::new()
                 }
-                KeyCode::Char(c) if tr::is_yes(c) => save_to(buffer, &path, keys),
+                KeyCode::Char(c) if tr::is_yes(c) => {
+                    let had_key = keys.exists();
+                    let message = save_to(buffer, &path, keys);
+                    key_question = offer_backup(had_key, keys, &message);
+                    message
+                }
                 _ => t("not-saved"),
             };
             continue;
@@ -1686,12 +1865,53 @@ fn run(
 
         if let Some(path) = encrypt_choice.take() {
             status = match key.code {
-                KeyCode::Char('1') => save_with_key(buffer, &path, keys),
+                KeyCode::Char('1') => {
+                    let had_key = keys.exists();
+                    let message = save_with_key(buffer, &path, keys);
+                    key_question = offer_backup(had_key, keys, &message);
+                    message
+                }
                 KeyCode::Char('2') => {
                     password = Some(PasswordPrompt::new(Purpose::Save(path)));
                     String::new()
                 }
                 _ => t("not-saved"),
+            };
+            continue;
+        }
+
+        if let Some(question) = key_question.take() {
+            let yes = matches!(key.code, KeyCode::Char(c) if tr::is_yes(c));
+            status = match question {
+                KeyQuestion::Choice => match key.code {
+                    KeyCode::Char('1') => start_key_backup(buffer, keys, &mut browser),
+                    KeyCode::Char('2') => start_key_restore(buffer, &mut browser),
+                    KeyCode::Char('3') => match key_place(keys) {
+                        (message, Some(path)) => {
+                            let copied = clipboard::copy(&path, &message);
+                            clipboard = path;
+                            copied
+                        }
+                        (message, None) => message,
+                    },
+                    _ => String::new(),
+                },
+                KeyQuestion::BackUpNow { .. } if yes => {
+                    start_key_backup(buffer, keys, &mut browser)
+                }
+                KeyQuestion::BackUpNow { message, .. } => message,
+                KeyQuestion::Replace { from, password } if yes => {
+                    match restore_key(keys, &from, password.as_deref(), true) {
+                        RestoreStep::Done(message) => message,
+                        _ => t("key-not-restored"),
+                    }
+                }
+                KeyQuestion::Replace { .. } => t("key-not-restored"),
+                KeyQuestion::OverwriteBackup(to) if yes => {
+                    password = Some(PasswordPrompt::new(Purpose::BackUpKey(to)));
+                    String::new()
+                }
+                KeyQuestion::OverwriteBackup(_) => t("not-saved"),
             };
             continue;
         }
@@ -1705,11 +1925,36 @@ fn run(
                 Outcome::Cancel => {
                     status = match prompt.purpose() {
                         Purpose::Open(_) => t("not-opened"),
-                        Purpose::Save(_) => t("not-saved"),
+                        Purpose::Save(_) | Purpose::BackUpKey(_) => t("not-saved"),
+                        Purpose::RestoreKey(_) => t("key-not-restored"),
                     };
                     password = None;
                 }
                 Outcome::Done(secret) => match prompt.purpose().clone() {
+                    Purpose::BackUpKey(to) => {
+                        status = back_up_key(keys, &to, &secret);
+                        password = None;
+                    }
+                    Purpose::RestoreKey(from) => {
+                        match restore_key(keys, &from, Some(&secret), false) {
+                            RestoreStep::Done(message) => {
+                                status = message;
+                                password = None;
+                            }
+                            // Ask again.
+                            RestoreStep::WrongPassword | RestoreStep::AskPassword => {
+                                status = t("password-wrong");
+                                prompt.clear();
+                            }
+                            RestoreStep::AskReplace => {
+                                key_question = Some(KeyQuestion::Replace {
+                                    from,
+                                    password: Some(secret),
+                                });
+                                password = None;
+                            }
+                        }
+                    }
                     Purpose::Save(path) => {
                         status = save_with_password(buffer, &path, &secret, keys);
                         password = None;
@@ -1945,6 +2190,10 @@ fn run(
             }
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
                 buffer.move_line_middle();
+            }
+            KeyCode::Char('k' | 'K') if key.modifiers.contains(KeyModifiers::ALT) => {
+                key_question = Some(KeyQuestion::Choice);
+                status.clear();
             }
             KeyCode::Char('s' | 'S') if key.modifiers.contains(KeyModifiers::ALT) => {
                 status = start_save_encrypted(buffer, &mut browser);
@@ -2868,6 +3117,153 @@ mod tests {
         assert!(keyed.is_encrypted());
         assert!(!keyed.asks_how_to_encrypt(&path, true));
         assert!(keyed.asks_how_to_encrypt(&dir.join("otra.age"), false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn enter() -> crossterm::event::KeyEvent {
+        crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)
+    }
+
+    const KEY_PASSWORD: &str = "x7#Kq9!mPz2w";
+
+    #[test]
+    fn a_key_backup_is_offered_its_name_and_needs_a_key() {
+        let dir = temp_dir("key_backup_start");
+        let mut keys = Keys::new(Some(dir.join("key.txt")));
+        let mut buffer = Buffer::new();
+        buffer.insert("hola");
+        buffer.save_as(dir.join("notas.txt")).unwrap();
+
+        let mut browser = None;
+        assert_eq!(
+            start_key_backup(&buffer, &mut keys, &mut browser),
+            "There's no key yet: it's made the first time you save a file with My key."
+        );
+        assert!(browser.is_none());
+
+        save_to(&mut Buffer::new(), &dir.join("x.age"), &mut keys);
+        start_key_backup(&buffer, &mut keys, &mut browser);
+        let b = browser.as_mut().expect("the save browser");
+        assert_eq!(b.key_use(), Some(KeyUse::BackUp));
+        assert!(!b.encrypts());
+        assert_eq!(
+            b.handle_key(enter()),
+            Action::Save(dir.join("aued-key-backup.age"))
+        );
+        let mut open = None;
+        start_key_restore(&buffer, &mut open);
+        assert_eq!(open.unwrap().key_use(), Some(KeyUse::Restore));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_key_backup_restores_on_a_new_computer() {
+        let dir = temp_dir("key_backup_restore");
+        let old = dir.join("old");
+        let new = dir.join("new");
+        std::fs::create_dir_all(&new).unwrap();
+        let mut keys = Keys::new(Some(old.join("key.txt")));
+        let mut buffer = Buffer::new();
+        buffer.insert("secreto");
+        let file = dir.join("nota.age");
+        save_to(&mut buffer, &file, &mut keys);
+
+        let backup = dir.join("aued-key-backup.age");
+        let msg = back_up_key(&mut keys, &backup, KEY_PASSWORD);
+        assert!(
+            msg.starts_with("Key backed up to aued-key-backup.age"),
+            "{msg}"
+        );
+        let written = std::fs::read(&backup).unwrap();
+        assert!(!String::from_utf8_lossy(&written).contains("AGE-SECRET-KEY"));
+
+        // The new computer has no key: the file can't be opened yet.
+        let mut fresh = Keys::new(Some(new.join("key.txt")));
+        assert!(load_file(&file, &mut fresh).is_err());
+        assert_eq!(
+            restore_key(&mut fresh, &backup, None, false),
+            RestoreStep::AskPassword
+        );
+        assert_eq!(
+            restore_key(&mut fresh, &backup, Some("wrong one"), false),
+            RestoreStep::WrongPassword
+        );
+        assert_eq!(
+            restore_key(&mut fresh, &backup, Some(KEY_PASSWORD), false),
+            RestoreStep::Done("Key restored: the files encrypted with it open again.".into())
+        );
+        assert_eq!(load_file(&file, &mut fresh).unwrap().text(), "secreto");
+        assert_eq!(
+            restore_key(&mut fresh, &backup, Some(KEY_PASSWORD), false),
+            RestoreStep::Done("That is already your key.".into())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restoring_a_different_key_asks_and_keeps_the_old_one() {
+        let dir = temp_dir("key_replace");
+        let mut mine = Keys::new(Some(dir.join("a").join("key.txt")));
+        let mut theirs = Keys::new(Some(dir.join("b").join("key.txt")));
+        for keys in [&mut mine, &mut theirs] {
+            save_to(&mut Buffer::new(), &dir.join("x.age"), keys);
+        }
+        // A plain key file, as age-keygen makes, restores too.
+        let plain = dir.join("b").join("key.txt");
+        assert_eq!(
+            restore_key(&mut mine, &plain, None, false),
+            RestoreStep::AskReplace
+        );
+        assert_eq!(
+            restore_key(&mut mine, &plain, None, true),
+            RestoreStep::Done("Key restored. The previous one was kept as key-old.txt.".into())
+        );
+        assert!(dir.join("a").join("key-old.txt").exists());
+        assert_eq!(
+            std::fs::read(dir.join("a").join("key.txt")).unwrap(),
+            std::fs::read(&plain).unwrap()
+        );
+
+        let note = dir.join("notas.txt");
+        std::fs::write(&note, "hola").unwrap();
+        assert_eq!(
+            restore_key(&mut mine, &note, None, false),
+            RestoreStep::Done("notas.txt is not a key or a key backup.".into())
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_key_place_and_the_offer_to_back_it_up() {
+        let dir = temp_dir("key_place");
+        let path = dir.join("key.txt");
+        let mut keys = Keys::new(Some(path.clone()));
+        let (message, copy) = key_place(&mut keys);
+        assert!(message.starts_with("There's no key yet."), "{message}");
+        assert_eq!(copy.as_deref(), Some(path.to_str().unwrap()));
+        assert_eq!(
+            key_place(&mut Keys::new(None)),
+            (
+                "there is no settings folder to keep a key in".to_string(),
+                None
+            )
+        );
+
+        // No offer where no key was made.
+        assert_eq!(offer_backup(false, &mut keys, "Saved"), None);
+        let message = save_to(&mut Buffer::new(), &dir.join("x.age"), &mut keys);
+        let offer = offer_backup(false, &mut keys, &message).expect("just made");
+        assert!(
+            key_question_line(&offer).ends_with("Back it up now? (y/n)"),
+            "{offer:?}"
+        );
+        assert_eq!(
+            offer_backup(true, &mut keys, &message),
+            None,
+            "it was there"
+        );
+        let (message, _) = key_place(&mut keys);
+        assert_eq!(message, format!("Your key is {}", path.display()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
