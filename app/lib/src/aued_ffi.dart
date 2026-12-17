@@ -9,7 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 14;
+const int apiVersion = 15;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -885,6 +885,36 @@ class AuedLib {
         Bool Function(Pointer<_Unsaved>, Pointer<_Workspace>, Size),
         bool Function(Pointer<_Unsaved>, Pointer<_Workspace>, int)
       >('aued_unsaved_is_kept');
+  late final _unsavedOthers = _lib
+      .lookupFunction<
+        _Str Function(Pointer<Uint8>, Size),
+        _Str Function(Pointer<Uint8>, int)
+      >('aued_unsaved_others');
+  late final _unsavedAskToQuit = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size, Uint64),
+        int Function(Pointer<Uint8>, int, int)
+      >('aued_unsaved_ask_to_quit');
+  late final _unsavedQuitState = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size, Uint64),
+        int Function(Pointer<Uint8>, int, int)
+      >('aued_unsaved_quit_state');
+  late final _unsavedQuitRequested = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Unsaved>),
+        bool Function(Pointer<_Unsaved>)
+      >('aued_unsaved_quit_requested');
+  late final _unsavedAnswerQuit = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Unsaved>, Bool),
+        int Function(Pointer<_Unsaved>, bool)
+      >('aued_unsaved_answer_quit');
+  late final _unsavedAdopt = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Unsaved>),
+        int Function(Pointer<_Unsaved>)
+      >('aued_unsaved_adopt');
   late final _unsavedDocuments = _lib
       .lookupFunction<
         _Str Function(Pointer<_Unsaved>),
@@ -1229,6 +1259,35 @@ class AuedLib {
     }
     return UnsavedStore._(this, handle.value);
   });
+
+  /// The unsaved folders beside `settings` held by auds running in other
+  /// sessions or on other screens, by number.
+  List<int> unsavedOthers(String settings) {
+    final text = _take(_withText(settings, _unsavedOthers));
+    return [
+      for (final n in text.split('\u0000'))
+        if (n.isNotEmpty) int.parse(n),
+    ];
+  }
+
+  /// Asks the aued holding unsaved folder `n` to keep its changes and
+  /// close. Throws [AuedFileException].
+  void askToQuit(String settings, int n) {
+    final code = _withText(settings, (p, len) => _unsavedAskToQuit(p, len, n));
+    final status = AuedStatus.fromCode(code);
+    if (status != AuedStatus.ok) {
+      throw AuedFileException(status, _take(_lastError()));
+    }
+  }
+
+  /// How the aued asked to close unsaved folder `n` is doing.
+  QuitState quitState(String settings, int n) =>
+      switch (_withText(settings, (p, len) => _unsavedQuitState(p, len, n))) {
+        0 => QuitState.running,
+        1 => QuitState.closed,
+        2 => QuitState.refused,
+        _ => QuitState.unknown,
+      };
 
   (FileBrowser?, BrowserAction) openBrowser(BrowserMode mode, String dir) =>
       _withOut(8, (out) {
@@ -2029,6 +2088,11 @@ typedef RestoreReport = ({
   List<String> failed,
 });
 
+/// How an aued asked to close ([AuedLib.askToQuit]) is doing: still
+/// running, closed (its changes kept), refused (it has changes it can't
+/// keep), or unknown (its folder can't be read).
+enum QuitState { running, closed, refused, unknown }
+
 /// Unsaved changes kept on disk between runs, beside the settings.
 class UnsavedStore {
   UnsavedStore._(this._l, this._h);
@@ -2092,6 +2156,18 @@ class UnsavedStore {
 
   /// Whether the tab at `index` has its changes kept (or none).
   bool isKept(Workspace ws, int index) => _l._unsavedIsKept(_h, ws._ws, index);
+
+  /// Whether another aued asked this one to close.
+  bool get quitRequested => _l._unsavedQuitRequested(_h);
+
+  /// Answers a request to close: `closing` (the changes kept, and this
+  /// store about to be disposed) or refused.
+  void answerQuit({required bool closing}) =>
+      _l._unsavedAnswerQuit(_h, closing);
+
+  /// Takes the tabs other auds left when they closed on request, for
+  /// [restore]. Returns how many folders, or -1 on failure.
+  int adopt() => _l._unsavedAdopt(_h);
 
   /// Deletes everything kept. Throws [AuedFileException].
   void clear() {

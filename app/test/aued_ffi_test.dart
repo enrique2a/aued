@@ -139,6 +139,32 @@ void main() {
     store.clear();
   });
 
+  test('another session is asked to close, and its tabs come here', () {
+    final settings = '${dir.path}/aued/settings';
+    expect(lib.unsavedOthers(settings), isEmpty);
+    final there = lib.openUnsaved(settings);
+    ws.insert('allá');
+    there.keep(ws);
+    expect(lib.unsavedOthers(settings), [1]);
+    lib.askToQuit(settings, 1);
+    expect(there.quitRequested, isTrue);
+    expect(lib.quitState(settings, 1), QuitState.running);
+    there.answerQuit(closing: false);
+    expect(lib.quitState(settings, 1), QuitState.refused);
+    lib.askToQuit(settings, 1);
+    there.answerQuit(closing: true);
+    there.dispose();
+    expect(lib.quitState(settings, 1), QuitState.closed);
+
+    final here = lib.openUnsaved(settings);
+    addTearDown(here.dispose);
+    expect(here.adopt(), 0);
+    final other = lib.newWorkspace();
+    addTearDown(other.dispose);
+    expect(here.restore(other).tabs, 1);
+    expect(other.text, 'allá');
+  });
+
   test('unsaved documents come back from the bytes given', () {
     final settings = '${dir.path}/aued/settings';
     var store = lib.openUnsaved(settings);

@@ -54,13 +54,13 @@ use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
 use aued_core::settings::{self, Settings};
 use aued_core::strength::{self, Strength, Weakness};
-use aued_core::unsaved::{Session, Unsaved};
+use aued_core::unsaved::{QuitState, Session, Unsaved};
 use aued_core::BlockMove;
 use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 14;
+pub const API_VERSION: u32 = 15;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -2090,6 +2090,107 @@ pub unsafe extern "C" fn aued_unsaved_free(h: *mut UnsavedStore) {
     }
 }
 
+/// The folder holding the settings file `settings`, where `unsaved/` is.
+unsafe fn settings_base(settings: *const u8, settings_len: usize) -> Option<PathBuf> {
+    in_path(settings, settings_len)?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
+/// The unsaved folders beside the settings file `settings` held by other
+/// running auds (other sessions or screens): their numbers, separated
+/// by NUL bytes; empty if none, or if they can't be told.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_others(settings: *const u8, settings_len: usize) -> AuedStr {
+    let Some(base) = settings_base(settings, settings_len) else {
+        return out_str(String::new());
+    };
+    let held = catch_unwind(|| Unsaved::others(&base).unwrap_or_default()).unwrap_or_default();
+    let list: Vec<String> = held.iter().map(u64::to_string).collect();
+    out_str(list.join("\0"))
+}
+
+/// Asks the aued holding unsaved folder `n` to keep its changes and
+/// close; [`aued_unsaved_quit_state`] tells how it went.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_ask_to_quit(
+    settings: *const u8,
+    settings_len: usize,
+    n: u64,
+) -> AuedStatus {
+    let Some(base) = settings_base(settings, settings_len) else {
+        return invalid("the settings path is empty or not UTF-8");
+    };
+    match catch_unwind(|| Unsaved::ask_to_quit(&base, n)) {
+        Ok(Ok(())) => AuedStatus::Ok,
+        Ok(Err(e)) => {
+            set_error(e.to_string());
+            status_of(&e)
+        }
+        Err(_) => AuedStatus::Other,
+    }
+}
+
+/// How the aued asked to close unsaved folder `n` is doing: 0 running,
+/// 1 closed, 2 refused (it has changes it can't keep), -1 unknown.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_quit_state(
+    settings: *const u8,
+    settings_len: usize,
+    n: u64,
+) -> i32 {
+    let Some(base) = settings_base(settings, settings_len) else {
+        return -1;
+    };
+    match catch_unwind(|| Unsaved::quit_state(&base, n)) {
+        Ok(Ok(QuitState::Running)) => 0,
+        Ok(Ok(QuitState::Closed)) => 1,
+        Ok(Ok(QuitState::Refused)) => 2,
+        _ => -1,
+    }
+}
+
+/// Whether another aued asked this one to close.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_quit_requested(h: *mut UnsavedStore) -> bool {
+    with_unsaved(h, false, |h| h.store.quit_requested())
+}
+
+/// Answers a request to close: `closing`, the changes kept and the store
+/// about to be freed; else refused.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_answer_quit(
+    h: *mut UnsavedStore,
+    closing: bool,
+) -> AuedStatus {
+    if h.is_null() {
+        return invalid("no unsaved store");
+    }
+    with_unsaved(h, AuedStatus::Other, |h| {
+        match h.store.answer_quit(closing) {
+            Ok(()) => AuedStatus::Ok,
+            Err(e) => {
+                set_error(e.to_string());
+                status_of(&e)
+            }
+        }
+    })
+}
+
+/// Takes into the store the tabs other auds left in their folders when
+/// they closed on request, for [`aued_unsaved_restore`]. Returns how many
+/// folders, or -1 on failure.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_adopt(h: *mut UnsavedStore) -> i32 {
+    with_unsaved(h, -1, |h| match h.store.adopt_free(&mut h.session) {
+        Ok(n) => i32::try_from(n).unwrap_or(i32::MAX),
+        Err(e) => {
+            set_error(e.to_string());
+            -1
+        }
+    })
+}
+
 /// The addresses of the last session's documents (see
 /// `aued_tab_open_document`) whose bytes [`aued_unsaved_restore`] needs,
 /// separated by NUL bytes; empty if none. Hand each one read with
@@ -3522,6 +3623,49 @@ mod tests {
             assert!(!aued_tab_is_document(ws, 1));
             aued_workspace_free(ws);
         }
+    }
+
+    #[test]
+    fn another_session_closes_on_request() {
+        let dir = temp_dir("unsaved_quit");
+        let settings = dir.join("aued/settings").display().to_string();
+        let take = |s: AuedStr| unsafe {
+            let text = if s.ptr.is_null() {
+                String::new()
+            } else {
+                String::from_utf8(std::slice::from_raw_parts(s.ptr, s.len).to_vec()).unwrap()
+            };
+            aued_str_free(s);
+            text
+        };
+        unsafe {
+            let (p, n) = (settings.as_ptr(), settings.len());
+            assert_eq!(take(aued_unsaved_others(p, n)), "");
+            let mut there = ptr::null_mut();
+            aued_unsaved_open(p, n, &mut there);
+            let ws = aued_workspace_new();
+            let text = "allá";
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            aued_unsaved_keep(there, ws, false);
+            assert_eq!(take(aued_unsaved_others(p, n)), "1");
+            assert_eq!(aued_unsaved_ask_to_quit(p, n, 1), AuedStatus::Ok);
+            assert!(aued_unsaved_quit_requested(there));
+            assert_eq!(aued_unsaved_quit_state(p, n, 1), 0);
+            assert_eq!(aued_unsaved_answer_quit(there, false), AuedStatus::Ok);
+            assert_eq!(aued_unsaved_quit_state(p, n, 1), 2);
+            aued_unsaved_ask_to_quit(p, n, 1);
+            assert_eq!(aued_unsaved_answer_quit(there, true), AuedStatus::Ok);
+            aued_unsaved_free(there);
+            assert_eq!(aued_unsaved_quit_state(p, n, 1), 1);
+            aued_workspace_free(ws);
+
+            let mut here = ptr::null_mut();
+            aued_unsaved_open(p, n, &mut here);
+            assert_eq!(aued_unsaved_adopt(here), 0, "its own folder");
+            assert_eq!(aued_unsaved_adopt(ptr::null_mut()), -1);
+            aued_unsaved_free(here);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

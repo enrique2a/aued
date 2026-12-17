@@ -26,7 +26,33 @@ use crate::Workspace;
 
 const SESSION: &str = "session";
 const LOCK: &str = "lock";
+/// Left by another aued asking the one holding the folder to close.
+const QUIT: &str = "quit";
+/// Left by the one asked, when it can't close without losing changes.
+const REFUSED: &str = "refused";
 const HEADER: &str = "# aued unsaved tabs, version 1";
+
+/// How an aued asked to close with [`Unsaved::ask_to_quit`] is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuitState {
+    /// Still running (it may not have seen the request yet).
+    Running,
+    /// Closed: its folder is free, its changes kept there.
+    Closed,
+    /// It has changes it can't keep, so it stays open.
+    Refused,
+}
+
+/// The numbered folders under `root`, in order.
+fn numbers(root: &Path) -> io::Result<Vec<u64>> {
+    let mut numbers: Vec<u64> = fs::read_dir(root)?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_dir())
+        .filter_map(|e| e.file_name().to_str()?.parse().ok())
+        .collect();
+    numbers.sort_unstable();
+    Ok(numbers)
+}
 
 /// One tab as the last session left it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -146,12 +172,7 @@ impl Unsaved {
         let root = base.join("unsaved");
         fs::create_dir_all(&root)?;
         private(&root);
-        let mut numbers: Vec<u64> = fs::read_dir(&root)?
-            .filter_map(Result::ok)
-            .filter(|e| e.path().is_dir())
-            .filter_map(|e| e.file_name().to_str()?.parse().ok())
-            .collect();
-        numbers.sort_unstable();
+        let numbers = numbers(&root)?;
         // Free folders, the ones with tabs first.
         let mut free = Vec::new();
         for &n in &numbers {
@@ -350,6 +371,116 @@ impl Unsaved {
     /// [`Unsaved::restore`]: one not given counts as not found.
     pub fn add_document(&mut self, address: &str, bytes: Vec<u8>) {
         self.documents.insert(address.to_string(), bytes);
+    }
+
+    /// The folders under `base/unsaved` held by other running auds (in
+    /// other sessions or on other screens), by number.
+    pub fn others(base: &Path) -> io::Result<Vec<u64>> {
+        let root = base.join("unsaved");
+        if !root.is_dir() {
+            return Ok(Vec::new());
+        }
+        let mut held = Vec::new();
+        for n in numbers(&root)? {
+            if try_lock(&root.join(n.to_string()))?.is_none() {
+                held.push(n);
+            }
+        }
+        Ok(held)
+    }
+
+    /// Asks the aued holding folder `n` under `base/unsaved` to keep its
+    /// changes and close (it looks every few seconds, see
+    /// [`Unsaved::quit_requested`]); [`Unsaved::quit_state`] tells how it
+    /// went.
+    pub fn ask_to_quit(base: &Path, n: u64) -> io::Result<()> {
+        let dir = base.join("unsaved").join(n.to_string());
+        match fs::remove_file(dir.join(REFUSED)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        fs::write(dir.join(QUIT), b"")
+    }
+
+    /// How the aued asked to close folder `n` is doing.
+    pub fn quit_state(base: &Path, n: u64) -> io::Result<QuitState> {
+        let dir = base.join("unsaved").join(n.to_string());
+        if dir.join(REFUSED).exists() {
+            let _ = fs::remove_file(dir.join(REFUSED));
+            return Ok(QuitState::Refused);
+        }
+        Ok(match try_lock(&dir)? {
+            Some(_) => {
+                let _ = fs::remove_file(dir.join(QUIT));
+                QuitState::Closed
+            }
+            None => QuitState::Running,
+        })
+    }
+
+    /// Whether another aued asked this one to close.
+    pub fn quit_requested(&self) -> bool {
+        self.dir.join(QUIT).exists()
+    }
+
+    /// Answers a request to close: `closing` (the changes are kept, and
+    /// the store is about to be dropped) or not, as some changes can't be
+    /// kept.
+    pub fn answer_quit(&self, closing: bool) -> io::Result<()> {
+        if !closing {
+            fs::write(self.dir.join(REFUSED), b"")?;
+        }
+        match fs::remove_file(self.dir.join(QUIT)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes into this store the tabs of every other free folder (as left
+    /// by auds that closed when asked), adding them to `session` for
+    /// [`Unsaved::restore`]; their folders are emptied. Returns how many
+    /// folders it took.
+    pub fn adopt_free(&mut self, session: &mut Session) -> io::Result<usize> {
+        let Some(root) = self.dir.parent().map(Path::to_path_buf) else {
+            return Ok(0);
+        };
+        let mut adopted = 0;
+        for n in numbers(&root)? {
+            let dir = root.join(n.to_string());
+            if dir == self.dir {
+                continue;
+            }
+            let Some(_lock) = try_lock(&dir)? else {
+                continue;
+            };
+            let other = read_session(&dir);
+            if other.tabs.is_empty() {
+                continue;
+            }
+            // Their copies are copied in first, then listed in this
+            // folder's session, and only then deleted there: nothing is
+            // lost if this stops halfway.
+            let mut moved = Vec::new();
+            for mut tab in other.tabs {
+                if let Some(copy) = tab.copy.take() {
+                    let extension = if copy.ends_with(".age") { "age" } else { "txt" };
+                    let name = format!("{}.{extension}", self.next_copy);
+                    self.next_copy += 1;
+                    if fs::copy(dir.join(&copy), self.dir.join(&name)).is_ok() {
+                        moved.push(copy);
+                        tab.copy = Some(name);
+                    }
+                }
+                session.tabs.push(tab);
+            }
+            write_replacing(&self.dir.join(SESSION), session_text(session).as_bytes())?;
+            fs::remove_file(dir.join(SESSION))?;
+            for copy in moved {
+                let _ = fs::remove_file(dir.join(copy));
+            }
+            adopted += 1;
+        }
+        Ok(adopted)
     }
 
     /// Deletes everything kept (for when keeping is turned off).
@@ -561,7 +692,7 @@ fn copies_in(dir: &Path) -> impl Iterator<Item = (Option<u64>, String)> {
         .flatten()
         .filter_map(Result::ok)
         .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|name| name != SESSION && name != LOCK)
+        .filter(|name| ![SESSION, LOCK, QUIT, REFUSED].contains(&name.as_str()))
         .map(|name| {
             let number = name
                 .strip_suffix(".txt")
@@ -803,6 +934,76 @@ mod tests {
         }));
         assert_eq!(round.tabs[0].document.as_deref(), Some("n.txt"));
         assert_eq!(round.tabs[0].digest, Some(0xabc));
+    }
+
+    #[test]
+    fn another_session_is_asked_to_close_and_its_tabs_come_here() {
+        let base = temp_dir("bring_here");
+        let mut ws = workspace(&base);
+        assert_eq!(Unsaved::others(&base).unwrap(), Vec::<u64>::new());
+        let (mut there, _) = Unsaved::open(&base).unwrap();
+        ws.get_mut(0).unwrap().insert("allá");
+        there.keep(&mut ws, false).unwrap();
+        assert_eq!(Unsaved::others(&base).unwrap(), [1]);
+
+        Unsaved::ask_to_quit(&base, 1).unwrap();
+        assert!(there.quit_requested());
+        assert_eq!(Unsaved::quit_state(&base, 1).unwrap(), QuitState::Running);
+        // No copy is taken for the request.
+        there.keep(&mut ws, false).unwrap();
+        assert!(there.quit_requested());
+        there.answer_quit(true).unwrap();
+        drop(there);
+        assert_eq!(Unsaved::quit_state(&base, 1).unwrap(), QuitState::Closed);
+        assert_eq!(Unsaved::others(&base).unwrap(), Vec::<u64>::new());
+
+        let (store, last) = Unsaved::open(&base).unwrap();
+        let mut here = workspace(&base);
+        assert_eq!(store.restore(&mut here, &last, true).tabs, 1);
+        assert_eq!(texts(&here), ["allá"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn one_that_cant_keep_its_changes_refuses() {
+        let base = temp_dir("refuse");
+        let (there, _) = Unsaved::open(&base).unwrap();
+        Unsaved::ask_to_quit(&base, 1).unwrap();
+        there.answer_quit(false).unwrap();
+        assert!(!there.quit_requested());
+        assert_eq!(Unsaved::quit_state(&base, 1).unwrap(), QuitState::Refused);
+        assert_eq!(Unsaved::quit_state(&base, 1).unwrap(), QuitState::Running);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn the_tabs_of_several_closed_ones_are_taken_together() {
+        let base = temp_dir("adopt");
+        let mut one = workspace(&base);
+        let mut two = workspace(&base);
+        let (mut a, _) = Unsaved::open(&base).unwrap();
+        let (mut b, _) = Unsaved::open(&base).unwrap();
+        one.get_mut(0).unwrap().insert("uno");
+        two.get_mut(0).unwrap().insert("dos");
+        a.keep(&mut one, false).unwrap();
+        b.keep(&mut two, false).unwrap();
+        drop(a);
+        drop(b);
+
+        let (mut store, mut last) = Unsaved::open(&base).unwrap();
+        assert_eq!(store.adopt_free(&mut last).unwrap(), 1);
+        assert_eq!(store.adopt_free(&mut last).unwrap(), 0, "once");
+        let mut here = workspace(&base);
+        assert_eq!(store.restore(&mut here, &last, true).tabs, 2);
+        let mut got = texts(&here);
+        got.sort();
+        assert_eq!(got, ["dos", "uno"]);
+        // Kept again, they are this folder's only.
+        store.keep(&mut here, false).unwrap();
+        drop(store);
+        let (_store, again) = Unsaved::open(&base).unwrap();
+        assert_eq!(again.tabs.len(), 2);
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
