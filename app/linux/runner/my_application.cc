@@ -15,6 +15,9 @@ struct _MyApplication {
   // aued/dialogs: the system's Open and Save dialogs (see
   // lib/src/file_dialogs.dart).
   FlMethodChannel* dialogs_channel;
+  // aued/instance: the command lines later launches on this screen hand
+  // over (see lib/src/instance.dart).
+  FlMethodChannel* instance_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -221,29 +224,55 @@ static void my_application_activate(GApplication* application) {
       FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(self->dialogs_channel,
                                             dialogs_call_cb, self, nullptr);
+  self->instance_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "aued/instance", FL_METHOD_CODEC(codec));
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication* application,
-                                                  gchar*** arguments,
-                                                  int* exit_status) {
+// Implements GApplication::command_line, in the aued running on this
+// screen: for its own launch, it starts with these arguments; for a later
+// one (whose process forwarded them over D-Bus and ends), it hands them
+// to the app with the folder that launch started in, and comes forward.
+static gint my_application_command_line(GApplication* application,
+                                        GApplicationCommandLine* command_line) {
   MyApplication* self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
-
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+  gint argc = 0;
+  g_auto(GStrv) argv =
+      g_application_command_line_get_arguments(command_line, &argc);
+  if (self->window == nullptr) {
+    // Strip out the first argument as it is the binary name.
+    self->dart_entrypoint_arguments = g_strdupv(argc > 0 ? argv + 1 : argv);
+    g_application_activate(application);
+    return 0;
   }
+  g_autoptr(FlValue) args = fl_value_new_list();
+  for (gint i = 1; i < argc; i++) {
+    fl_value_append_take(args, fl_value_new_string(argv[i]));
+  }
+  const gchar* cwd = g_application_command_line_get_cwd(command_line);
+  g_autoptr(FlValue) map = fl_value_new_map();
+  fl_value_set_string_take(map, "args", fl_value_ref(args));
+  fl_value_set_string_take(map, "cwd",
+                           fl_value_new_string(cwd != nullptr ? cwd : ""));
+  fl_method_channel_invoke_method(self->instance_channel, "open", map,
+                                  nullptr, nullptr, nullptr);
+  gtk_window_present(self->window);
+  return 0;
+}
 
-  g_application_activate(application);
-  *exit_status = 0;
-
-  return TRUE;
+// The application id for this screen: one aued per screen (the local
+// one, or each ssh -X connection), not per user, as all of a user's
+// logins may share one D-Bus. Without a screen, none: no handing over.
+static gchar* screen_application_id() {
+  const gchar* screen = g_getenv("WAYLAND_DISPLAY");
+  if (screen == nullptr || screen[0] == '\0') screen = g_getenv("DISPLAY");
+  if (screen == nullptr || screen[0] == '\0') return nullptr;
+  g_autofree gchar* hash =
+      g_compute_checksum_for_string(G_CHECKSUM_SHA256, screen, -1);
+  hash[16] = '\0';
+  return g_strdup_printf("%s.s%s", APPLICATION_ID, hash);
 }
 
 // Implements GApplication::startup.
@@ -270,13 +299,13 @@ static void my_application_dispose(GObject* object) {
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->window_channel);
   g_clear_object(&self->dialogs_channel);
+  g_clear_object(&self->instance_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -291,7 +320,12 @@ MyApplication* my_application_new() {
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
-  return MY_APPLICATION(g_object_new(my_application_get_type(),
-                                     "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+  g_autofree gchar* id = screen_application_id();
+  return MY_APPLICATION(g_object_new(
+      my_application_get_type(), "application-id",
+      id != nullptr ? id : APPLICATION_ID, "flags",
+      id != nullptr ? G_APPLICATION_HANDLES_COMMAND_LINE
+                    : G_APPLICATION_HANDLES_COMMAND_LINE |
+                          G_APPLICATION_NON_UNIQUE,
+      nullptr));
 }

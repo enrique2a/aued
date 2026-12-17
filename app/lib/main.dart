@@ -7,6 +7,7 @@ import 'src/aued_ffi.dart';
 import 'src/editor_app.dart';
 import 'src/file_dialogs.dart';
 import 'src/window.dart';
+import 'src/instance.dart';
 import 'src/storage.dart';
 
 /// `aued [-r|--read-only] [file...]`: opens each file in a tab (a missing
@@ -53,6 +54,10 @@ Future<void> main(List<String> args) async {
       askPasswords: askPasswords,
       window: window,
       storage: Platform.isAndroid ? const Storage() : null,
+      // One aued per screen: later launches hand their files over.
+      instance: Platform.isLinux || Platform.isWindows
+          ? const Instance()
+          : null,
       fileDialogs: Platform.isLinux || Platform.isWindows
           ? const NativeFileDialogs()
           : null,

@@ -6,6 +6,7 @@ import 'file_dialogs.dart';
 import 'window.dart';
 import 'preferences.dart';
 import 'recent.dart';
+import 'instance.dart';
 import 'storage.dart';
 
 /// Looks up a translated text: `tr('opened', {'file': name})`.
@@ -155,6 +156,7 @@ class AuedApp extends StatefulWidget {
     this.askPasswords = const [],
     this.window,
     this.storage,
+    this.instance,
     this.fileDialogs,
   });
 
@@ -169,6 +171,9 @@ class AuedApp extends StatefulWidget {
 
   /// On Android, access to the shared storage.
   final Storage? storage;
+
+  /// On desktops, the command lines later launches hand over.
+  final Instance? instance;
 
   final AuedLib lib;
   final Workspace workspace;
@@ -251,6 +256,12 @@ class _AuedAppState extends State<AuedApp> {
     null => null,
   };
 
+  late final OtherSessions? _otherSessions = switch (widget.lib
+      .settingsPath()) {
+    final path? => OtherSessions(widget.lib, path),
+    null => null,
+  };
+
   @override
   Widget build(BuildContext context) => EditorApp(
     workspace: widget.workspace,
@@ -260,8 +271,10 @@ class _AuedAppState extends State<AuedApp> {
     askPasswords: widget.askPasswords,
     window: widget.window,
     storage: widget.storage,
+    instance: widget.instance,
     fileDialogs: widget.fileDialogs,
     openUnsaved: _openUnsaved,
+    otherSessions: _otherSessions,
     recent: _recent,
     preferences: _preferences,
     remoteSession: _remoteSession,
@@ -295,11 +308,13 @@ class EditorApp extends StatefulWidget {
     this.languageChoice,
     this.window,
     this.storage,
+    this.instance,
     this.recent,
     this.preferences,
     this.remoteSession = false,
     this.fileDialogs,
     this.openUnsaved,
+    this.otherSessions,
   });
 
   /// The platform's Open and Save dialogs (desktops); null for none.
@@ -307,6 +322,9 @@ class EditorApp extends StatefulWidget {
 
   /// Opens the unsaved changes kept between runs; null keeps none.
   final UnsavedStore Function()? openUnsaved;
+
+  /// auds running in other sessions; null to never ask about them.
+  final OtherSessions? otherSessions;
 
   /// The app's settings; null keeps them for this run only.
   final Preferences? preferences;
@@ -322,6 +340,9 @@ class EditorApp extends StatefulWidget {
 
   /// On Android, access to the shared storage.
   final Storage? storage;
+
+  /// On desktops, the command lines later launches hand over.
+  final Instance? instance;
 
   /// Lets the help screen change the language; without it, help only
   /// shows the keys.
@@ -392,8 +413,10 @@ class _EditorAppState extends State<EditorApp> {
           languageChoice: widget.languageChoice,
           window: widget.window,
           storage: widget.storage,
+          instance: widget.instance,
           fileDialogs: widget.fileDialogs,
           openUnsaved: widget.openUnsaved,
+          otherSessions: widget.otherSessions,
           recent: widget.recent,
           preferences: widget.preferences,
           remoteSession: widget.remoteSession,

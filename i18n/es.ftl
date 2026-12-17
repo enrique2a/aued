@@ -154,6 +154,14 @@ picker-read-failed = No se pudo leer el documento: { $error }
 picker-new-name = sin título.txt
 opened-read-only = Se abrió { $file } solo para leer: la aplicación que lo envió no permite cambios. Guardar como… guarda una copia.
 received-text = Texto recibido
+other-session-title = aued ya está abierto en otra sesión
+other-session-text = Está abierto en otra sesión o en otra pantalla, con sus pestañas y cambios sin guardar. Traer sus pestañas aquí lo cierra allá, conservando sus cambios, y las abre aquí.
+other-session-bring = Traer sus pestañas aquí
+other-session-another = Abrir otro aquí
+other-session-closing = Cerrando aued en la otra sesión…
+other-session-refused = El otro aued no pudo cerrarse: tiene cambios que no puede conservar. Ciérrelo allá.
+other-session-no-answer = El otro aued no respondió. Ciérrelo allá, o abra otro aquí.
+quit-request-refused = Otra sesión pidió cerrar aued, pero hay cambios aquí que no se pueden conservar. Guárdelos o ciérrelos, y vuelva a pedirlo.
 
 ## Edición
 

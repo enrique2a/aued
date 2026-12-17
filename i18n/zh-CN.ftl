@@ -151,6 +151,14 @@ picker-read-failed = 无法读取文档：{ $error }
 picker-new-name = 未命名.txt
 opened-read-only = 已以只读方式打开 { $file }：发送它的应用不允许修改。“另存为…”可保存一份副本。
 received-text = 已收到文本
+other-session-title = aued 已在另一个会话中打开
+other-session-text = 它已在另一个会话或另一个屏幕上打开，带有其标签页和未保存的更改。“将标签页带到这里”会在那边关闭它（保留其更改），并在这里打开这些标签页。
+other-session-bring = 将标签页带到这里
+other-session-another = 在这里另开一个
+other-session-closing = 正在关闭另一个会话中的 aued…
+other-session-refused = 另一个 aued 无法关闭：它有无法保留的更改。请在那边关闭它。
+other-session-no-answer = 另一个 aued 没有响应。请在那边关闭它，或在这里另开一个。
+quit-request-refused = 另一个会话请求关闭 aued，但这里有些更改无法保留。请保存或关闭它们，然后再试一次。
 
 ## 编辑
 

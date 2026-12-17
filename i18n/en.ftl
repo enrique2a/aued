@@ -151,6 +151,14 @@ picker-read-failed = Couldn't read the document: { $error }
 picker-new-name = untitled.txt
 opened-read-only = Opened { $file } read-only: the app that sent it doesn't allow changes. Save as… keeps a copy.
 received-text = Received text
+other-session-title = aued is already open in another session
+other-session-text = It is open in another session or on another screen, with its tabs and unsaved changes. Bring its tabs here closes it there, keeping its changes, and opens them here.
+other-session-bring = Bring its tabs here
+other-session-another = Open another one here
+other-session-closing = Closing aued in the other session…
+other-session-refused = The other aued couldn't close: it has changes it can't keep. Close it there.
+other-session-no-answer = The other aued didn't answer. Close it there, or open another one here.
+quit-request-refused = Another session asked aued to close, but some changes here can't be kept. Save or close them, then ask again.
 
 ## Editing
 

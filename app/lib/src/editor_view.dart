@@ -16,6 +16,7 @@ import 'aued_ffi.dart';
 import 'browser_panel.dart';
 import 'editor_app.dart'
     show
+        openFiles,
         EditorStyle,
         LanguageChoice,
         Translate,
@@ -37,6 +38,7 @@ import 'preferences.dart';
 import 'window.dart';
 import 'recent.dart';
 import 'scroll_bar.dart';
+import 'instance.dart';
 import 'storage.dart';
 import 'open_folder.dart';
 import 'settings_folder.dart';
@@ -66,8 +68,10 @@ class EditorView extends StatefulWidget {
     this.languageChoice,
     this.window,
     this.storage,
+    this.instance,
     this.fileDialogs,
     this.openUnsaved,
+    this.otherSessions,
     this.recent,
     this.preferences,
     this.remoteSession = false,
@@ -101,6 +105,14 @@ class EditorView extends StatefulWidget {
 
   /// On Android, access to the shared storage; null elsewhere.
   final Storage? storage;
+
+  /// On desktops, the command lines later launches on this screen hand
+  /// over; null elsewhere.
+  final Instance? instance;
+
+  /// auds running in other sessions or on other screens (desktops): at
+  /// start, the user may bring their tabs here. Null never asks.
+  final OtherSessions? otherSessions;
 
   /// The platform's Open and Save dialogs, used in place of the file
   /// browser while View ▸ System file dialogs is on; null where there
@@ -393,6 +405,10 @@ class EditorViewState extends State<EditorView>
   void _keepNow() {
     final store = _unsaved;
     if (store == null) return;
+    if (store.quitRequested) {
+      unawaited(_answerQuitRequest(store));
+      return;
+    }
     try {
       store.keep(_ws);
       _keepFailed = false;
@@ -402,6 +418,25 @@ class EditorViewState extends State<EditorView>
         _say(widget.tr('unsaved-keep-failed', {'error': e.message}));
       }
     }
+  }
+
+  /// Another session asked this aued to close, to bring its tabs there:
+  /// it does if every change can be kept, else says why and stays.
+  Future<void> _answerQuitRequest(UnsavedStore store) async {
+    try {
+      store.keep(_ws);
+    } on AuedFileException {
+      // Not all kept: refused below.
+    }
+    if (!store.allKept(_ws)) {
+      store.answerQuit(closing: false);
+      if (mounted) _say(widget.tr('quit-request-refused'));
+      return;
+    }
+    _writeLayout();
+    store.answerQuit(closing: true);
+    _releaseUnsaved();
+    await exitApp();
   }
 
   /// Whether the store was let go by [_releaseUnsaved] while the app
@@ -532,6 +567,19 @@ class EditorViewState extends State<EditorView>
     _readWindow();
     // Before the views: their files then go back to them. On Android,
     // documents kept from the last run are read first, if there are any.
+    widget.instance?.onOpen(_handedOver);
+    // aued open elsewhere (another session or screen): ask first.
+    final others = _keepUnsaved && widget.storage == null
+        ? widget.otherSessions?.held() ?? const <int>[]
+        : const <int>[];
+    if (others.isNotEmpty) {
+      _restoring = true;
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_askAboutOthers()),
+      );
+      _askPasswordsLater();
+      return;
+    }
     final store = _takeUnsaved();
     final storage = widget.storage;
     final wanted = {
@@ -546,6 +594,12 @@ class EditorViewState extends State<EditorView>
       _restoring = true;
       unawaited(_restoreWithDocuments(storage, store, wanted));
     }
+    _askPasswordsLater();
+  }
+
+  /// The files from the command line that need their password, asked
+  /// once the editor shows.
+  void _askPasswordsLater() {
     if (widget.askPasswords.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         for (final path in widget.askPasswords) {
@@ -554,6 +608,117 @@ class EditorViewState extends State<EditorView>
         }
       });
     }
+  }
+
+  /// At start, with aued open in other sessions: asks whether to bring
+  /// their tabs here (closing them), open another one, or not open; then
+  /// restores as usual.
+  Future<void> _askAboutOthers() async {
+    final tr = widget.tr;
+    final sessions = widget.otherSessions!;
+    String? note;
+    while (true) {
+      if (!mounted) return;
+      final choice = await askOtherSessions(context, tr, note: note);
+      if (!mounted) return;
+      switch (choice) {
+        case OtherSessionChoice.cancel:
+          await exitApp();
+          return;
+        case OtherSessionChoice.another:
+          _finishStart(adopt: false);
+          return;
+        case OtherSessionChoice.bring:
+          setState(() => _message = tr('other-session-closing'));
+          note = await _closeOthers(sessions, sessions.held());
+          if (!mounted) return;
+          if (note == null) {
+            _finishStart(adopt: true);
+            return;
+          }
+          setState(() => _message = null);
+      }
+    }
+  }
+
+  /// Asks the auds holding `others` to close, and waits for them: null
+  /// once all closed, else why not.
+  Future<String?> _closeOthers(OtherSessions sessions, List<int> others) async {
+    final tr = widget.tr;
+    try {
+      for (final n in others) {
+        sessions.askToQuit(n);
+      }
+    } on AuedFileException catch (e) {
+      return tr('unsaved-keep-failed', {'error': e.message});
+    }
+    final deadline = DateTime.now().add(closeOthersWait);
+    var waiting = [...others];
+    while (waiting.isNotEmpty) {
+      final still = <int>[];
+      for (final n in waiting) {
+        switch (sessions.state(n)) {
+          case QuitState.closed:
+            break;
+          case QuitState.refused:
+            return tr('other-session-refused');
+          case QuitState.running || QuitState.unknown:
+            still.add(n);
+        }
+      }
+      waiting = still;
+      if (waiting.isEmpty) return null;
+      if (DateTime.now().isAfter(deadline) || !mounted) {
+        return tr('other-session-no-answer');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    return null;
+  }
+
+  /// How long to wait for other auds to close: they look every 3 s.
+  @visibleForTesting
+  static Duration closeOthersWait = const Duration(seconds: 15);
+
+  /// Restores the unsaved changes (with `adopt`, also those left by the
+  /// auds that closed when asked) and the views, then goes on as a start
+  /// does.
+  void _finishStart({required bool adopt}) {
+    setState(() {
+      final store = _takeUnsaved();
+      if (store != null) {
+        if (adopt) store.adopt();
+        _restoreUnsaved(store);
+      }
+      _restoreLayout();
+      _restoring = false;
+    });
+    _startReceiving();
+    _focusEditor();
+  }
+
+  /// A later launch on this screen handed over its command line: its
+  /// files open here, as at start, and the window comes forward (the
+  /// runner does that).
+  Future<void> _handedOver(List<String> args) async {
+    if (!mounted) return;
+    final asks = <String>[];
+    String? message;
+    _changeTabs(() {
+      message = openFiles(_ws, widget.tr, args, needPassword: asks);
+    });
+    final paths = args.where((a) => !a.startsWith('-')).toList();
+    if (paths.isNotEmpty && message == null && asks.isEmpty) {
+      _remember(_ws.tabPath(_ws.activeTab));
+      message = widget.tr('opened', {'file': shortName(paths.first)});
+    }
+    if (message != null) _say(message!);
+    setState(() {});
+    for (final path in asks) {
+      if (!mounted) return;
+      await _openWithPassword(path);
+    }
+    _focusEditor();
   }
 
   /// The start is still reading documents to restore: nothing is kept
@@ -632,6 +797,7 @@ class EditorViewState extends State<EditorView>
   @override
   void dispose() {
     widget.storage?.onIncoming(null);
+    widget.instance?.onOpen(null);
     _keepTimer?.cancel();
     // A last write, with no message: the view is going away.
     try {
@@ -2062,37 +2228,42 @@ class EditorViewState extends State<EditorView>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _layoutPending = false;
       if (!mounted || _resizing) return;
-      final columns = _ws.groupColumns;
-      final heights = [
-        for (var c = 0; c < columns.length; c++)
-          _fit(_rowShares[c], columns[c]),
-      ];
-      final widths = _fit(_columnShares, columns.length);
-      final summary = [
-        columns,
-        widths,
-        heights,
-        _ws.focusedView,
-        for (var g = 0; g < _ws.viewCount; g++) ...[
-          _ws.viewTab(g),
-          for (final i in _ws.groupTabs(g))
-            '${_ws.tabId(i)} ${_ws.tabPath(i)} ${_ws.tabIsDirty(i)}',
-        ],
-      ].toString();
-      if (summary == _layoutSummary) return;
-      _layoutSummary = summary;
-      final layout = SavedLayout.of(_ws, widths, heights);
-      final text = layout.encode();
-      if (text == _layoutSaved) return;
-      if (_layoutSaved == null &&
-          columns.length == 1 &&
-          columns.first == 1 &&
-          layout.views.first.files.isEmpty) {
-        return;
-      }
-      _layoutSaved = text;
-      widget.preferences?[_layoutSetting] = text;
+      _writeLayout();
     });
+  }
+
+  /// Saves the views for next time, if they changed.
+  void _writeLayout() {
+    if (widget.preferences == null || _restoring) return;
+    final columns = _ws.groupColumns;
+    final heights = [
+      for (var c = 0; c < columns.length; c++) _fit(_rowShares[c], columns[c]),
+    ];
+    final widths = _fit(_columnShares, columns.length);
+    final summary = [
+      columns,
+      widths,
+      heights,
+      _ws.focusedView,
+      for (var g = 0; g < _ws.viewCount; g++) ...[
+        _ws.viewTab(g),
+        for (final i in _ws.groupTabs(g))
+          '${_ws.tabId(i)} ${_ws.tabPath(i)} ${_ws.tabIsDirty(i)}',
+      ],
+    ].toString();
+    if (summary == _layoutSummary) return;
+    _layoutSummary = summary;
+    final layout = SavedLayout.of(_ws, widths, heights);
+    final text = layout.encode();
+    if (text == _layoutSaved) return;
+    if (_layoutSaved == null &&
+        columns.length == 1 &&
+        columns.first == 1 &&
+        layout.views.first.files.isEmpty) {
+      return;
+    }
+    _layoutSaved = text;
+    widget.preferences?[_layoutSetting] = text;
   }
 
   /// Whether a new group fits to the right of the one being edited

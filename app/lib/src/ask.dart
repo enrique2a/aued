@@ -98,3 +98,59 @@ Future<SaveChoice> askSaveChanges(
   );
   return answer ?? SaveChoice.cancel;
 }
+
+/// The answer to "aued is already open in another session".
+enum OtherSessionChoice { bring, another, cancel }
+
+/// At start, with aued open in another session or on another screen:
+/// bring its tabs here (closing it; the default), open another one here,
+/// or cancel (Esc, or a tap outside). `note` says why bringing them
+/// failed last time.
+Future<OtherSessionChoice> askOtherSessions(
+  BuildContext context,
+  Translate tr, {
+  String? note,
+}) async {
+  final answer = await showDialog<OtherSessionChoice>(
+    context: context,
+    builder: (context) => AlertDialog(
+      key: const Key('other-session-dialog'),
+      title: Text(tr('other-session-title')),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(tr('other-session-text')),
+          if (note != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              note,
+              key: const Key('other-session-note'),
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          key: const Key('other-session-cancel'),
+          onPressed: () => Navigator.of(context).pop(OtherSessionChoice.cancel),
+          child: Text(MaterialLocalizations.of(context).cancelButtonLabel),
+        ),
+        TextButton(
+          key: const Key('other-session-another'),
+          onPressed: () =>
+              Navigator.of(context).pop(OtherSessionChoice.another),
+          child: Text(tr('other-session-another')),
+        ),
+        FilledButton(
+          key: const Key('other-session-bring'),
+          autofocus: true,
+          onPressed: () => Navigator.of(context).pop(OtherSessionChoice.bring),
+          child: Text(tr('other-session-bring')),
+        ),
+      ],
+    ),
+  );
+  return answer ?? OtherSessionChoice.cancel;
+}

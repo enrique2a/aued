@@ -78,6 +78,20 @@ Work in progress. What works:
   off, only the tabs with changes come back. Files gone or changed on
   disk since are listed in a dialog. Turning the setting off asks, then
   deletes what was kept. See "Unsaved changes" in the main README.
+- One aued at a time per screen or session, since tabs are how it holds
+  several files. On Linux and Windows, launching aued again on the same
+  screen (from a file manager's Open with, the menu or a terminal)
+  hands its files to the aued already open, which comes to the front,
+  and quits; without files, it only brings it forward. Each screen or
+  session counts apart: the local screen, each `ssh -X` connection
+  (Linux) and each remote desktop session (Windows). When aued is
+  already open in another of yours, a new one asks first: Bring its
+  tabs here (the default: the other one keeps its changes and closes,
+  and its tabs, views and unsaved changes open here), Open another one
+  here (each keeps its own tabs and changes), or Cancel. One with
+  changes it can't keep (a password tab with no key) doesn't close,
+  and says why on its screen. Android and iOS already keep one aued,
+  and macOS does on its own; the console is not affected.
 - The views come back next time as they were left: their columns and
   rows, their sizes, the one being edited and, while View ▸ Reopen files
   at start is on (saved as `reopen_files`), each view's files, in order,
