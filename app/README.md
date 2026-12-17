@@ -337,7 +337,15 @@ Work in progress. What works:
   gives it, and Copy path copies that name (the system doesn't tell
   the folder). A Save as that is cancelled, or fails, takes away the
   empty document the picker made. Picked documents are not in Open
-  recent or the reopened views yet. The key's backup and restore still
+  recent or the reopened views yet.
+- Other apps open documents in aued too: "Open with aued" from a file
+  manager, Drive or a mail attachment (text, JSON, XML, scripts and
+  `.age` files), and Share (one or more documents, or text, which goes
+  to a new untitled tab). There is one aued: if it is running, the
+  document comes as a new tab, after the ones restored at start. When
+  the sending app allows reading only (as mail attachments often do),
+  the tab opens locked and says so, and Ctrl+S makes a copy with Save
+  as, even if unlocked. The key's backup and restore still
   use the app's own file browser, in the shared storage
   (`/storage/emulated/0`) after asking once for "All files access", or
   else in the app's folder. The settings live in the app's folder.
@@ -513,7 +521,11 @@ is in `android/app/src/main/kotlin/com/aurlen/aued/MainActivity.kt`
 (`aued/storage`): the picker (`ACTION_OPEN_DOCUMENT`,
 `ACTION_CREATE_DOCUMENT`, keeping access with
 `takePersistableUriPermission`) and reading and writing documents through
-`ContentResolver`; the core decodes and makes their bytes.
+`ContentResolver`; the core decodes and makes their bytes. What other
+apps send (`ACTION_VIEW`, `ACTION_EDIT`, `ACTION_SEND` and
+`ACTION_SEND_MULTIPLE`, with the intent filters in
+`AndroidManifest.xml`) is read there too and handed to Dart; the
+activity is `singleTask`, so it is always the same aued.
 
 ## Test
 

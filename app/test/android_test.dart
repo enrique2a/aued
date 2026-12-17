@@ -74,6 +74,23 @@ class FakeStorage implements Storage {
     written[address] = bytes;
   }
 
+  /// What other apps sent before the app asked.
+  List<Incoming> pending = [];
+
+  /// Where what is sent while the app runs goes.
+  void Function(List<Incoming>)? handler;
+
+  @override
+  Future<List<Incoming>> incoming() async {
+    _noPicker();
+    final items = pending;
+    pending = [];
+    return items;
+  }
+
+  @override
+  void onIncoming(void Function(List<Incoming>)? handle) => handler = handle;
+
   @override
   Future<void> deleteDocument(String address) async {
     _noPicker();

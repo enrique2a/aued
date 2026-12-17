@@ -149,6 +149,8 @@ password-weak-ask-console = { $reason }。可能被猜中：仍要使用吗？(y
 open-failed = 无法打开 { $file }：{ $error }
 picker-read-failed = 无法读取文档：{ $error }
 picker-new-name = 未命名.txt
+opened-read-only = 已以只读方式打开 { $file }：发送它的应用不允许修改。“另存为…”可保存一份副本。
+received-text = 已收到文本
 
 ## 编辑
 

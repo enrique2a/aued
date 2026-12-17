@@ -149,6 +149,8 @@ password-weak-ask-console = { $reason }. It could be guessed: use it anyway? (y/
 open-failed = Can't open { $file }: { $error }
 picker-read-failed = Couldn't read the document: { $error }
 picker-new-name = untitled.txt
+opened-read-only = Opened { $file } read-only: the app that sent it doesn't allow changes. Save as… keeps a copy.
+received-text = Received text
 
 ## Editing
 

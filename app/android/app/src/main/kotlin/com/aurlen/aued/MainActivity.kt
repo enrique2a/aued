@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -28,6 +29,13 @@ class MainActivity : FlutterActivity() {
     private var pendingOpen: MethodChannel.Result? = null
     private var pendingCreate: MethodChannel.Result? = null
     private val main = Handler(Looper.getMainLooper())
+    private var channel: MethodChannel? = null
+
+    /** What other apps sent (Open with, Share), until Dart asks for it. */
+    private val incoming = mutableListOf<Map<String, Any?>>()
+
+    /** Whether Dart asked, so later arrivals go straight to it. */
+    private var dartListening = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Before Flutter and the Rust library start: the settings file
@@ -36,11 +44,103 @@ class MainActivity : FlutterActivity() {
         Os.setenv("XDG_CONFIG_HOME", filesDir.absolutePath, true)
         Os.setenv("HOME", sharedFolder(), true)
         super.onCreate(savedInstanceState)
+        // Not again when the activity comes back after being destroyed.
+        if (savedInstanceState == null) receive(intent)
     }
+
+    /** One aued (singleTask): a document sent while it runs comes here. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receive(intent)
+    }
+
+    /**
+     * Reads what `intent` brings (Open with, or Share: text or documents),
+     * off the main thread, and hands it to Dart.
+     */
+    private fun receive(intent: Intent?) {
+        val action = intent?.action ?: return
+        val uris = mutableListOf<Uri>()
+        var text: String? = null
+        when (action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> intent.data?.let { uris.add(it) }
+            Intent.ACTION_SEND -> {
+                val stream = streamOf(intent)
+                if (stream != null) {
+                    uris.add(stream)
+                } else {
+                    text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> uris.addAll(streamsOf(intent))
+            else -> return
+        }
+        val grantsWrite = intent.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0
+        Thread {
+            val items = mutableListOf<Map<String, Any?>>()
+            text?.let { items.add(mapOf("kind" to "text", "text" to it)) }
+            for (uri in uris) {
+                items.add(
+                    try {
+                        val writable = grantsWrite || canWrite(uri)
+                        keep(uri, writable)
+                        val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: throw java.io.IOException("can't read $uri")
+                        mapOf(
+                            "kind" to "document",
+                            "address" to uri.toString(),
+                            "name" to nameOf(uri),
+                            "bytes" to bytes,
+                            "writable" to writable,
+                        )
+                    } catch (e: Exception) {
+                        mapOf("kind" to "error", "error" to (e.message ?: e.toString()))
+                    },
+                )
+            }
+            if (items.isNotEmpty()) main.post { deliver(items) }
+        }.start()
+    }
+
+    private fun deliver(items: List<Map<String, Any?>>) {
+        val dart = channel
+        if (dartListening && dart != null) {
+            dart.invokeMethod("incoming", items)
+        } else {
+            incoming.addAll(items)
+        }
+    }
+
+    private fun canWrite(uri: Uri): Boolean =
+        checkUriPermission(
+            uri,
+            Process.myPid(),
+            Process.myUid(),
+            Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    @Suppress("DEPRECATION") // The typed getter is Android 13 and later only.
+    private fun streamOf(intent: Intent): Uri? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+    @Suppress("DEPRECATION")
+    private fun streamsOf(intent: Intent): List<Uri> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
+        } ?: emptyList()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aued/storage")
+        val storage = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aued/storage")
+        channel = storage
+        storage
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "hasAccess" -> result.success(hasAccess())
@@ -56,6 +156,11 @@ class MainActivity : FlutterActivity() {
                         result,
                     )
                     "deleteDocument" -> deleteDocument(call.argument<String>("address")!!, result)
+                    "incoming" -> {
+                        dartListening = true
+                        result.success(incoming.toList())
+                        incoming.clear()
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -152,13 +257,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    /** Keeps access to the document across runs, where the provider allows it. */
-    private fun keep(uri: Uri) {
+    /**
+     * Keeps access to the document across runs, where the sender allows it:
+     * reading, and writing if `write`.
+     */
+    private fun keep(uri: Uri, write: Boolean = true) {
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            if (write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
         try {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-            )
+            contentResolver.takePersistableUriPermission(uri, flags)
         } catch (e: SecurityException) {
             // Only for this run, then.
         }

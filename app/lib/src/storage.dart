@@ -8,6 +8,32 @@ typedef PickedDocument = ({String address, String name, Uint8List bytes});
 /// (which the system may have changed, e.g. to "notas (1).txt").
 typedef NewDocument = ({String address, String name});
 
+/// What another app sent (Open with, Share): a document (with whether
+/// aued may write it back), text, or an error reading a document.
+sealed class Incoming {
+  const Incoming();
+}
+
+/// A document to open; `writable` false when the sender allows reading
+/// only.
+class IncomingDocument extends Incoming {
+  const IncomingDocument(this.document, {required this.writable});
+  final PickedDocument document;
+  final bool writable;
+}
+
+/// Text shared to aued.
+class IncomingText extends Incoming {
+  const IncomingText(this.text);
+  final String text;
+}
+
+/// A document that couldn't be read.
+class IncomingError extends Incoming {
+  const IncomingError(this.error);
+  final String error;
+}
+
 /// Android's storage. Documents are opened and saved through the system's
 /// picker, which needs no permission: the app gets each picked document
 /// only. The shared storage by path (for the app's own file browser)
@@ -69,6 +95,41 @@ class Storage {
         'address': address,
         'bytes': bytes,
       });
+
+  /// What other apps sent before the app was ready; from now on, they go
+  /// to the handler set with [onIncoming].
+  Future<List<Incoming>> incoming() async {
+    final items =
+        await _channel.invokeListMethod<Map<Object?, Object?>>('incoming') ??
+        const [];
+    return [for (final item in items) _incoming(item)];
+  }
+
+  /// Calls `handle` with what other apps send while the app runs; null
+  /// stops.
+  void onIncoming(void Function(List<Incoming>)? handle) {
+    _channel.setMethodCallHandler(
+      handle == null
+          ? null
+          : (call) async {
+              if (call.method != 'incoming') return;
+              final items = (call.arguments as List<Object?>)
+                  .cast<Map<Object?, Object?>>();
+              handle([for (final item in items) _incoming(item)]);
+            },
+    );
+  }
+
+  static Incoming _incoming(Map<Object?, Object?> item) =>
+      switch (item['kind']) {
+        'document' => IncomingDocument((
+          address: item['address']! as String,
+          name: item['name']! as String,
+          bytes: item['bytes']! as Uint8List,
+        ), writable: item['writable'] == true),
+        'text' => IncomingText(item['text']! as String),
+        _ => IncomingError('${item['error']}'),
+      };
 
   /// Deletes the document at `address`, as one just made for a save that
   /// didn't happen; quietly does nothing if it can't.

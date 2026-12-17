@@ -487,10 +487,25 @@ class EditorViewState extends State<EditorView>
         }
       });
     }
+    // What other apps sent: after the restored tabs, so it is added to
+    // them, not replaced.
+    final storage = widget.storage;
+    if (storage != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        storage.onIncoming(_receive);
+        try {
+          await _receive(await storage.incoming());
+        } on MissingPluginException {
+          // No Android here.
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    widget.storage?.onIncoming(null);
     _keepTimer?.cancel();
     // A last write, with no message: the view is going away.
     try {
@@ -915,7 +930,11 @@ class EditorViewState extends State<EditorView>
       return;
     }
     if (_ws.tabIsDocument(_ws.activeTab)) {
-      await _saveDocument();
+      if (_readOnlyDocuments.contains(_ws.tabId(_ws.activeTab))) {
+        await _openSaveAs();
+      } else {
+        await _saveDocument();
+      }
       return;
     }
     // A new file named .age (as from `aued notes.age`): the key or a
@@ -1089,7 +1108,7 @@ class EditorViewState extends State<EditorView>
 
   /// Opens a picked document in a tab, or switches to its tab; asks the
   /// password of one that has one, again after a wrong one.
-  Future<void> _openDocument(PickedDocument doc) async {
+  Future<bool> _openDocument(PickedDocument doc) async {
     final tr = widget.tr;
     var password = '';
     var wrong = false;
@@ -1109,7 +1128,7 @@ class EditorViewState extends State<EditorView>
             e.status == AuedStatus.wrongPassword;
         if (!asks) {
           _say(openErrorMessage(tr, doc.name, e, keyPath: _ws.keyPath));
-          return;
+          return false;
         }
         final given = await askPassword(
           context,
@@ -1117,17 +1136,54 @@ class EditorViewState extends State<EditorView>
           doc.name,
           wrong: wrong || e.status == AuedStatus.wrongPassword,
         );
-        if (!mounted) return;
+        if (!mounted) return false;
         if (given == null) {
           _say(tr('not-opened'));
-          return;
+          return false;
         }
         password = given;
         wrong = true;
         continue;
       }
       _say(tr('opened', {'file': doc.name}));
-      return;
+      return true;
+    }
+  }
+
+  /// Documents the sender lets aued read only, by tab id: Ctrl+S on them
+  /// goes to Save as, even unlocked.
+  final Set<int> _readOnlyDocuments = {};
+
+  /// What other apps sent (Open with, Share): documents in tabs (locked
+  /// if they may not be written back), text in a new tab.
+  Future<void> _receive(List<Incoming> items) async {
+    final tr = widget.tr;
+    for (final item in items) {
+      if (!mounted) return;
+      switch (item) {
+        case IncomingDocument(:final document, :final writable):
+          final open = [
+            for (var i = 0; i < _ws.tabCount; i++)
+              if (_ws.tabPath(i) == document.address) i,
+          ];
+          if (!await _openDocument(document) || !mounted) continue;
+          if (!writable && open.isEmpty) {
+            final tab = _ws.activeTab;
+            _readOnlyDocuments.add(_ws.tabId(tab));
+            _ws.setTabReadOnly(tab, true);
+            _say(tr('opened-read-only', {'file': document.name}));
+          }
+        case IncomingText(:final text):
+          _changeTabs(_ws.newTab);
+          _ws.insert(text);
+          _say(tr('received-text'));
+        case IncomingError(:final error):
+          _say(tr('picker-read-failed', {'error': error}));
+      }
+    }
+    if (mounted) {
+      setState(() {});
+      _focusEditor();
     }
   }
 
@@ -1253,6 +1309,8 @@ class EditorViewState extends State<EditorView>
       return false;
     }
     _ws.finishSave(prepared.token);
+    // A copy of its own now: it may be written.
+    if (to != null) _readOnlyDocuments.remove(_ws.tabId(tab));
     if (!mounted) return true;
     _say(switch ((prepared.keyMade, how)) {
       (true, _) => tr('key-created', {'file': name, 'path': _ws.keyPath!}),

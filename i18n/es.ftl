@@ -152,6 +152,8 @@ password-weak-ask-console = { $reason }. Podría adivinarse: ¿usarla de todos m
 open-failed = No se puede abrir { $file }: { $error }
 picker-read-failed = No se pudo leer el documento: { $error }
 picker-new-name = sin título.txt
+opened-read-only = Se abrió { $file } solo para leer: la aplicación que lo envió no permite cambios. Guardar como… guarda una copia.
+received-text = Texto recibido
 
 ## Edición
 
