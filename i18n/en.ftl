@@ -147,6 +147,8 @@ password-weak-simple = Weak: make it longer or mix kinds of characters
 password-weak-ask = This password is weak and could be guessed by trying many. Use it anyway?
 password-weak-ask-console = { $reason }. It could be guessed: use it anyway? (y/n)
 open-failed = Can't open { $file }: { $error }
+picker-read-failed = Couldn't read the document: { $error }
+picker-new-name = untitled.txt
 
 ## Editing
 

@@ -147,6 +147,8 @@ password-weak-simple = 弱：加长密码或混合多种字符
 password-weak-ask = 此密码较弱，多次尝试就可能被猜中。仍要使用吗？
 password-weak-ask-console = { $reason }。可能被猜中：仍要使用吗？(y/n)
 open-failed = 无法打开 { $file }：{ $error }
+picker-read-failed = 无法读取文档：{ $error }
+picker-new-name = 未命名.txt
 
 ## 编辑
 

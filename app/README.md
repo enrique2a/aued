@@ -329,10 +329,18 @@ Work in progress. What works:
   maximized if it was; both are saved in `settings` (`window = 1280x720`,
   `window-maximized = yes`).
 - On Android the back button closes the file browser or the search
-  first, and then quits, asking first if anything is unsaved. Open and
-  Save as start in the phone's shared storage (`/storage/emulated/0`)
-  after asking once for "All files access"; without it they use the
-  app's own folder, and say so. The settings live in the app's folder.
+  first, and then quits, asking first if anything is unsaved. Open,
+  Save as and Save encrypted… use the system's picker, which needs no
+  permission: the app gets only the documents picked (on the phone,
+  Google Drive, a USB stick…), several at once for Open. Ctrl+S writes
+  a picked document back in place; a tab shows the name the system
+  gives it, and Copy path copies that name (the system doesn't tell
+  the folder). A Save as that is cancelled, or fails, takes away the
+  empty document the picker made. Picked documents are not in Open
+  recent or the reopened views yet. The key's backup and restore still
+  use the app's own file browser, in the shared storage
+  (`/storage/emulated/0`) after asking once for "All files access", or
+  else in the app's folder. The settings live in the app's folder.
 
 The look is Material 3, light or dark as chosen in View ▸ Theme. The
 top bar and the key bar share one color, a thin line under the top bar
@@ -502,7 +510,10 @@ one with `flutter run`) and packs `libaued_ffi.so` into the APK. Hot
 reload only applies Dart changes: after a change in Rust, the
 translations or the Kotlin code, quit and run again. The Android code
 is in `android/app/src/main/kotlin/com/aurlen/aued/MainActivity.kt`
-(`aued/storage`).
+(`aued/storage`): the picker (`ACTION_OPEN_DOCUMENT`,
+`ACTION_CREATE_DOCUMENT`, keeping access with
+`takePersistableUriPermission`) and reading and writing documents through
+`ContentResolver`; the core decodes and makes their bytes.
 
 ## Test
 

@@ -911,7 +911,11 @@ class EditorViewState extends State<EditorView>
   Future<void> _save() async {
     final path = _ws.tabPath(_ws.activeTab);
     if (path == null) {
-      _openSaveAs();
+      await _openSaveAs();
+      return;
+    }
+    if (_ws.tabIsDocument(_ws.activeTab)) {
+      await _saveDocument();
       return;
     }
     // A new file named .age (as from `aued notes.age`): the key or a
@@ -942,6 +946,7 @@ class EditorViewState extends State<EditorView>
   /// on, else the browser, both in the current file's folder (else the
   /// current folder, else home).
   Future<void> _openSaveAs() async {
+    if (await _saveAsInPicker()) return;
     if (await _saveAsInDialog()) return;
     await _browseFrom(BrowserMode.save);
   }
@@ -950,6 +955,7 @@ class EditorViewState extends State<EditorView>
   /// back if typed without it), always asking the key or a password, so
   /// it never saves the text unencrypted.
   Future<void> _openSaveEncrypted() async {
+    if (await _saveAsInPicker(encrypt: true)) return;
     if (await _saveAsInDialog(encrypt: true)) return;
     await _browseFrom(BrowserMode.save, encrypt: true);
   }
@@ -963,15 +969,15 @@ class EditorViewState extends State<EditorView>
   /// The name Save as offers: an untitled tab's name, else the file's;
   /// with `.age` added for Save encrypted.
   String? _offeredName({required bool encrypt}) {
-    final tab = _ws.activeTab;
-    final path = _ws.tabPath(tab);
-    final name = _ws.tabName(tab) ?? (path == null ? null : shortName(path));
-    return encrypt && name != null ? withAge(name) : name;
+    final name = _ws.tabDisplayName(_ws.activeTab);
+    if (name.isEmpty) return null;
+    return encrypt ? withAge(name) : name;
   }
 
   /// Ctrl+O: the platform's dialog (several files at once, each in a
   /// tab) or the browser in Open mode, in the current file's folder.
   Future<void> _openOpen() async {
+    if (await _openInPicker()) return;
     if (await _openInDialog()) return;
     await _browseFrom(BrowserMode.open);
   }
@@ -1050,6 +1056,211 @@ class EditorViewState extends State<EditorView>
       }
     }
     _focusEditor();
+    return true;
+  }
+
+  // ------------------------------------------------------------ picker
+
+  /// Android: opens the documents picked in the system's picker, which
+  /// needs no permission. False where there is none, for the browser.
+  Future<bool> _openInPicker() async {
+    final storage = widget.storage;
+    if (storage == null) return false;
+    final List<PickedDocument> docs;
+    try {
+      docs = await storage.openDocuments();
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      if (mounted) {
+        _say(widget.tr('picker-read-failed', {'error': e.message ?? e.code}));
+      }
+      return true;
+    }
+    if (!mounted) return true;
+    if (_browser != null) _closeBrowser();
+    for (final doc in docs) {
+      if (!mounted) return true;
+      await _openDocument(doc);
+    }
+    if (mounted) _focusEditor();
+    return true;
+  }
+
+  /// Opens a picked document in a tab, or switches to its tab; asks the
+  /// password of one that has one, again after a wrong one.
+  Future<void> _openDocument(PickedDocument doc) async {
+    final tr = widget.tr;
+    var password = '';
+    var wrong = false;
+    while (true) {
+      try {
+        _changeTabs(
+          () => _ws.openDocument(
+            doc.address,
+            doc.name,
+            doc.bytes,
+            password: password,
+          ),
+        );
+      } on AuedFileException catch (e) {
+        final asks =
+            e.status == AuedStatus.needsPassword ||
+            e.status == AuedStatus.wrongPassword;
+        if (!asks) {
+          _say(openErrorMessage(tr, doc.name, e, keyPath: _ws.keyPath));
+          return;
+        }
+        final given = await askPassword(
+          context,
+          tr,
+          doc.name,
+          wrong: wrong || e.status == AuedStatus.wrongPassword,
+        );
+        if (!mounted) return;
+        if (given == null) {
+          _say(tr('not-opened'));
+          return;
+        }
+        password = given;
+        wrong = true;
+        continue;
+      }
+      _say(tr('opened', {'file': doc.name}));
+      return;
+    }
+  }
+
+  /// Android: Save as (or Save encrypted) to a document made in the
+  /// system's picker. False where there is none, for the browser.
+  Future<bool> _saveAsInPicker({bool encrypt = false}) async {
+    final storage = widget.storage;
+    if (storage == null) return false;
+    final tr = widget.tr;
+    // Save encrypted asks how first, so nothing is made if cancelled.
+    var how = encrypt
+        ? await _askHow(
+            _offeredName(encrypt: true) ?? withAge(tr('picker-new-name')),
+          )
+        : null;
+    if (encrypt && how == null) return true;
+    final NewDocument? made;
+    try {
+      made = await storage.createDocument(
+        _offeredName(encrypt: encrypt) ??
+            (encrypt ? withAge(tr('picker-new-name')) : tr('picker-new-name')),
+      );
+    } on MissingPluginException {
+      return false;
+    } on PlatformException catch (e) {
+      if (mounted) _say(tr('save-failed', {'error': e.message ?? e.code}));
+      return true;
+    }
+    if (!mounted) return true;
+    if (made == null) {
+      _say(tr('not-saved'));
+      return true;
+    }
+    if (_browser != null) _closeBrowser();
+    // A name given in the picker ending in .age asks too.
+    if (how == null && _ws.asksHowToEncrypt(made.name)) {
+      how = await _askHow(made.name);
+      if (!mounted) return true;
+      if (how == null) {
+        await storage.deleteDocument(made.address);
+        return true;
+      }
+    }
+    final saved = await _writeDocument(
+      to: made,
+      how: how?.$1 ?? DocumentSave.auto,
+      password: how?.$2 ?? '',
+    );
+    if (!saved) await storage.deleteDocument(made.address);
+    if (mounted) _focusEditor();
+    return true;
+  }
+
+  /// Ctrl+S on a document: written through the system, as before (an
+  /// unencrypted one named .age asks how, as a file does).
+  Future<void> _saveDocument() async {
+    final name = _ws.tabDisplayName(_ws.activeTab);
+    var how = (DocumentSave.auto, '');
+    if (_ws.asksHowToEncrypt(name, ownPath: true)) {
+      final asked = await _askHow(name);
+      if (asked == null || !mounted) return;
+      how = asked;
+    }
+    await _writeDocument(how: how.$1, password: how.$2);
+    if (mounted) _focusEditor();
+  }
+
+  /// Asks "the key or a password?" for `name`, and the password: null if
+  /// cancelled (said on the status line).
+  Future<(DocumentSave, String)?> _askHow(String name) async {
+    final tr = widget.tr;
+    final how = await askEncryption(context, tr, name);
+    if (!mounted) return null;
+    if (how == null) {
+      _say(tr('not-saved'));
+      return null;
+    }
+    if (how == EncryptWith.key) return (DocumentSave.key, '');
+    final password = await askNewPassword(
+      context,
+      tr,
+      name,
+      rate: _ws.lib.passwordStrength,
+    );
+    if (!mounted) return null;
+    if (password == null) {
+      _say(tr('not-saved'));
+      return null;
+    }
+    return (DocumentSave.password, password);
+  }
+
+  /// Saves the active tab as a document, to `to` (Save as) or its own:
+  /// the core makes the bytes, the system writes them. Says how it went;
+  /// whether it was saved.
+  Future<bool> _writeDocument({
+    NewDocument? to,
+    DocumentSave how = DocumentSave.auto,
+    String password = '',
+  }) async {
+    final tr = widget.tr;
+    final storage = widget.storage!;
+    final tab = _ws.activeTab;
+    final address = to?.address ?? _ws.tabPath(tab)!;
+    final name = to?.name ?? _ws.tabDisplayName(tab);
+    final PreparedSave prepared;
+    try {
+      prepared = _ws.prepareSave(
+        address: to?.address ?? '',
+        name: to?.name ?? '',
+        how: how,
+        password: password,
+      );
+    } on AuedFileException catch (e) {
+      _say(tr('save-failed', {'error': _fileError(e)}));
+      return false;
+    }
+    try {
+      await storage.writeDocument(address, prepared.bytes);
+    } on PlatformException catch (e) {
+      _ws.dropSave(prepared.token);
+      if (mounted) _say(tr('save-failed', {'error': e.message ?? e.code}));
+      return false;
+    }
+    _ws.finishSave(prepared.token);
+    if (!mounted) return true;
+    _say(switch ((prepared.keyMade, how)) {
+      (true, _) => tr('key-created', {'file': name, 'path': _ws.keyPath!}),
+      (_, DocumentSave.password) => tr('saved-with-password', {'file': name}),
+      _ when to != null => tr('saved-as', {'file': name}),
+      _ => tr('saved'),
+    });
+    if (prepared.keyMade) unawaited(_offerKeyBackup());
     return true;
   }
 
@@ -3006,7 +3217,10 @@ class EditorViewState extends State<EditorView>
   /// Copies the path of the tab at `index`, or its folder's: the status
   /// line says what, or that it hasn't been saved.
   void _copyPath(int index, {bool folder = false}) {
-    final path = _ws.tabPath(index);
+    // A document has no path to tell: its name.
+    final path = _ws.tabIsDocument(index)
+        ? _ws.tabDisplayName(index)
+        : _ws.tabPath(index);
     if (path == null) {
       _say(widget.tr('path-not-saved'));
       return;
@@ -3040,12 +3254,14 @@ class EditorViewState extends State<EditorView>
   /// none when it has no file (Open containing folder only on desktops).
   List<(String, VoidCallback?)> _pathCommands(int index) {
     final saved = _ws.tabPath(index) != null;
-    VoidCallback? when(VoidCallback action) => saved ? action : null;
+    // A document's folder isn't told by the system.
+    final file = saved && !_ws.tabIsDocument(index);
+    VoidCallback? when(bool can, VoidCallback action) => can ? action : null;
     return [
-      ('path-copy-full', when(() => _copyPath(index))),
-      ('path-copy-folder', when(() => _copyPath(index, folder: true))),
+      ('path-copy-full', when(saved, () => _copyPath(index))),
+      ('path-copy-folder', when(file, () => _copyPath(index, folder: true))),
       if (folderOpener(defaultTargetPlatform) != null)
-        ('path-open-folder', when(() => _openContainingFolder(index))),
+        ('path-open-folder', when(file, () => _openContainingFolder(index))),
     ];
   }
 
@@ -3639,7 +3855,7 @@ class EditorViewState extends State<EditorView>
           tr('tab-menu-rename'),
           '',
           () => _renameTab(index),
-          enabled: !_ws.tabReadOnly(index),
+          enabled: !_ws.tabReadOnly(index) && !_ws.tabIsDocument(index),
         ),
         const PopupMenuDivider(),
         for (final (id, action) in _pathCommands(index))
@@ -5580,13 +5796,13 @@ class EditorViewState extends State<EditorView>
   /// What a tab is called: its file's name, else the name given to it,
   /// else "untitled".
   String _tabLabel(int i) {
-    final path = _ws.tabPath(i);
-    if (path != null) return shortName(path);
-    return _ws.tabName(i) ?? widget.tr('status-untitled');
+    final name = _ws.tabDisplayName(i);
+    return name.isEmpty ? widget.tr('status-untitled') : name;
   }
 
   TabInfo _tabInfo(int i) {
-    final path = _ws.tabPath(i);
+    // A document's address is no path to show.
+    final path = _ws.tabIsDocument(i) ? null : _ws.tabPath(i);
     return TabInfo(
       id: _ws.tabId(i),
       name: _tabLabel(i),

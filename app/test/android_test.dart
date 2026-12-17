@@ -1,5 +1,7 @@
-// Android only: the shared storage's access, and the back button. A fake
-// stands in for MainActivity.kt; folders are temporary ones.
+// Android only: the shared storage's access for the app's own browser
+// (where there is no system picker), and the back button. A fake stands
+// in for MainActivity.kt; folders are temporary ones. The picker has its
+// own tests in picker_test.dart.
 
 import 'dart:io';
 
@@ -13,15 +15,70 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
 
-/// Grants access when asked if `grant` is set, and counts the asks.
+/// Grants access when asked if `grant` is set, and counts the asks. With
+/// `picker`, the system's picker gives `toOpen` and makes `toCreate`,
+/// recording what is written and deleted; without, there is none, as
+/// MainActivity.kt not answering.
 class FakeStorage implements Storage {
-  FakeStorage(this.shared, this.app, {required this.grant});
+  FakeStorage(
+    this.shared,
+    this.app, {
+    required this.grant,
+    this.picker = false,
+  });
 
   final String shared;
   final String app;
   final bool grant;
+  final bool picker;
   bool access = false;
   int requests = 0;
+
+  /// What the picker gives to open (empty: cancelled).
+  List<PickedDocument> toOpen = [];
+
+  /// Where the picker makes a new document (null: cancelled).
+  NewDocument? toCreate;
+
+  /// A write fails with this message.
+  String? failWrite;
+
+  final Map<String, Uint8List> written = {};
+  final List<String> deleted = [];
+  final List<String> offered = [];
+
+  void _noPicker() {
+    if (!picker) throw MissingPluginException('no picker');
+  }
+
+  @override
+  Future<List<PickedDocument>> openDocuments() async {
+    _noPicker();
+    return toOpen;
+  }
+
+  @override
+  Future<NewDocument?> createDocument(String name) async {
+    _noPicker();
+    offered.add(name);
+    return toCreate;
+  }
+
+  @override
+  Future<void> writeDocument(String address, Uint8List bytes) async {
+    _noPicker();
+    final failure = failWrite;
+    if (failure != null) {
+      throw PlatformException(code: 'write', message: failure);
+    }
+    written[address] = bytes;
+  }
+
+  @override
+  Future<void> deleteDocument(String address) async {
+    _noPicker();
+    deleted.add(address);
+  }
 
   @override
   Future<bool> hasAccess() async => access;

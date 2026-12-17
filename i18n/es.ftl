@@ -150,6 +150,8 @@ password-weak-simple = Débil: hazla más larga o mezcla tipos de caracteres
 password-weak-ask = Esta contraseña es débil y podría adivinarse probando muchas. ¿Usarla de todos modos?
 password-weak-ask-console = { $reason }. Podría adivinarse: ¿usarla de todos modos? (s/n)
 open-failed = No se puede abrir { $file }: { $error }
+picker-read-failed = No se pudo leer el documento: { $error }
+picker-new-name = sin título.txt
 
 ## Edición
 
