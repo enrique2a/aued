@@ -149,6 +149,19 @@ because some terminals, such as xfce4-terminal and GNOME Terminal, ignore
 OSC 52. If none is installed, install `wl-clipboard` or `xclip`. macOS uses
 `pbcopy`.
 
+## The file's path
+
+To paste where a file is (in a chat, a terminal or another program):
+
+- **Console:** Alt+P (or Esc then P) asks `1` for the file's full path
+  (`/home/ana/docs/notas.txt`) or `2` for its folder (`/home/ana/docs`),
+  and copies it as Copy does (above). A file never saved says so.
+- **App:** File ▸ Path, a tab's right-click menu (for that tab, even if
+  it isn't the one shown) and Alt+P (the same menu, at the cursor) have
+  Copy full path, Copy folder path and, on desktops, Open containing
+  folder: the file manager with the file selected on Windows and macOS,
+  its folder on Linux. They are greyed for a tab never saved.
+
 ## Encrypted files
 
 aued opens and saves files encrypted in the age format

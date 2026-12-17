@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse, AppExitType;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -37,6 +38,7 @@ import 'window.dart';
 import 'recent.dart';
 import 'scroll_bar.dart';
 import 'storage.dart';
+import 'open_folder.dart';
 import 'settings_folder.dart';
 import 'tab_strip.dart';
 import 'unsaved_dialog.dart';
@@ -2999,16 +3001,101 @@ class EditorViewState extends State<EditorView>
     return mark != null && mark != _ws.cursor;
   }
 
+  // ------------------------------------------------------------ paths
+
+  /// Copies the path of the tab at `index`, or its folder's: the status
+  /// line says what, or that it hasn't been saved.
+  void _copyPath(int index, {bool folder = false}) {
+    final path = _ws.tabPath(index);
+    if (path == null) {
+      _say(widget.tr('path-not-saved'));
+      return;
+    }
+    final text = folder ? folderOf(path) : path;
+    Clipboard.setData(ClipboardData(text: text));
+    _say(widget.tr('path-copied', {'path': text}));
+  }
+
+  /// Shows the folder of the tab at `index` in the file manager, the file
+  /// selected where it can be.
+  Future<void> _openContainingFolder(int index) async {
+    final path = _ws.tabPath(index);
+    final command = path == null
+        ? null
+        : revealCommand(defaultTargetPlatform, path);
+    if (command == null) {
+      _say(widget.tr('path-not-saved'));
+      return;
+    }
+    try {
+      await launchFolder(command.$1, command.$2);
+    } on Exception catch (e) {
+      if (mounted) {
+        _say(widget.tr('settings-folder-failed', {'error': launchError(e)}));
+      }
+    }
+  }
+
+  /// The path commands for the tab at `index`: their ids and actions,
+  /// none when it has no file (Open containing folder only on desktops).
+  List<(String, VoidCallback?)> _pathCommands(int index) {
+    final saved = _ws.tabPath(index) != null;
+    VoidCallback? when(VoidCallback action) => saved ? action : null;
+    return [
+      ('path-copy-full', when(() => _copyPath(index))),
+      ('path-copy-folder', when(() => _copyPath(index, folder: true))),
+      if (folderOpener(defaultTargetPlatform) != null)
+        ('path-open-folder', when(() => _openContainingFolder(index))),
+    ];
+  }
+
+  /// Alt+P: the path commands as a menu at the cursor.
+  Future<void> _pathMenuAtCursor() async {
+    if (_ws.tabPath(_ws.activeTab) == null) {
+      _say(widget.tr('path-not-saved'));
+      return;
+    }
+    final at = _cursorMenuPoint();
+    if (at == null) return;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final action = await showMenu<void Function()>(
+      context: context,
+      position: RelativeRect.fromRect(
+        at & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final (id, action) in _pathCommands(_ws.activeTab))
+          _menuItem(
+            id,
+            widget.tr(id),
+            '',
+            action ?? () {},
+            enabled: action != null,
+          ),
+      ],
+    );
+    if (!mounted) return;
+    _focusEditor();
+    action?.call();
+  }
+
+  /// Where a menu from the keyboard opens (global): just below the
+  /// cursor, or the text's top left if the cursor is out of sight.
+  Offset? _cursorMenuPoint() {
+    final box = _areaKey.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    final caret = _caretRect;
+    return box.localToGlobal(caret == null ? Offset.zero : caret.bottomLeft);
+  }
+
   /// The right-click menu from the keyboard: just below the cursor, or
   /// at the text's top left if the cursor is out of sight; Copy word
   /// takes the cursor's word.
   void _menuAtCursor() {
-    final box = _areaKey.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return;
-    final caret = _caretRect;
-    _showContextMenu(
-      box.localToGlobal(caret == null ? Offset.zero : caret.bottomLeft),
-    );
+    final at = _cursorMenuPoint();
+    if (at != null) _showContextMenu(at);
   }
 
   /// Whether Copy and Cut have something: a selection, or a column
@@ -3555,6 +3642,15 @@ class EditorViewState extends State<EditorView>
           enabled: !_ws.tabReadOnly(index),
         ),
         const PopupMenuDivider(),
+        for (final (id, action) in _pathCommands(index))
+          _menuItem(
+            'tab-menu-$id',
+            tr(id),
+            '',
+            action ?? () {},
+            enabled: action != null,
+          ),
+        const PopupMenuDivider(),
         _menuItem(
           'tab-menu-close',
           tr('tab-menu-close'),
@@ -4093,6 +4189,8 @@ class EditorViewState extends State<EditorView>
           move(Motion.wordRight);
         case LogicalKeyboardKey.keyM:
           move(Motion.lineMiddle);
+        case LogicalKeyboardKey.keyP:
+          _pathMenuAtCursor();
         case LogicalKeyboardKey.keyZ:
           _toggleWrap();
         case LogicalKeyboardKey.keyW:
@@ -5178,6 +5276,10 @@ class EditorViewState extends State<EditorView>
               item('menu-key-restore', _restoreKey),
               item('menu-key-where', _showKeyPlace),
             ]),
+          MenuGroup('menu-path', tr('menu-path'), [
+            for (final (id, action) in _pathCommands(_ws.activeTab))
+              item(id, action),
+          ]),
           if (_ws.keyPath != null)
             item('menu-settings-folder', _showSettingsFolder),
           const MenuLine(),

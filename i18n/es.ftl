@@ -9,6 +9,8 @@ help-text =
                     2 = una contraseña (también cambia de una a otra)
     Alt+K           Clave de cifrado: 1 = respaldar (con contraseña),
                     2 = restaurar, 3 = dónde está (copia la ruta)
+    Alt+P           Copiar ruta: 1 = la ruta completa del archivo,
+                    2 = su carpeta
     Ctrl+O          Abrir archivo: navega con flechas, Enter abre, Retroceso
                     sube, escribir filtra (pregunta si hay cambios sin guardar)
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -233,6 +235,7 @@ help-text-app =
     Ctrl+L          Activar o quitar solo lectura en esta pestaña
     F10 / Ctrl+H    Esta ayuda
     Menú / Mayús+F10  El menú del clic derecho, en el cursor (Copiar palabra toma su palabra)
+    Alt+P           Ruta: copiar la ruta completa del archivo o la de su carpeta, o abrir su carpeta (también en Archivo ▸ Ruta y en el menú del clic derecho de la pestaña)
     Ctrl+Q          Salir (pregunta si hay cambios sin guardar)
     F11             Pantalla completa sí o no; el menú Ventana también maximiza, agranda, achica o ajusta la ventana a la pantalla
     Menú Ver        Números de línea: mostrarlos u ocultarlos; Resaltar coincidencias de la selección: los otros lugares con el texto seleccionado (una línea, 2 caracteres o más, sin distinguir mayúsculas ni acentos) se marcan con un fondo suave y en la barra de desplazamiento; Sugerencias del teclado (teléfonos): el teclado sugiere y corrige palabras, revisa ortografía y gramática, y acepta voz; si se quita, no cambia lo que se escribe; Teclado al tocar (teléfonos): si se quita, tocar solo mueve el cursor y el teclado sale con ⌨ o una pulsación larga; Barra de teclas: Esc, Ctrl, Alt, Mayús, flechas y más sobre el teclado del teléfono (toca Ctrl, Alt o Mayús para la siguiente tecla, mantén pulsado para dejarla activa; ⌨ oculta o muestra el teclado); Panel de edición: botones para mover, seleccionar y editar con el dedo; Espacio para el teclado: sitio abajo para el teclado del teléfono en escritorio remoto; Diálogos de archivos del sistema (escritorio): Abrir y Guardar como usan los diálogos del sistema; desactivado, el explorador de archivos de la aplicación; Reabrir archivos al iniciar: los archivos de cada vista se vuelven a abrir en ella la próxima vez (desactivado, las vistas y sus tamaños vuelven igual)
@@ -305,6 +308,14 @@ settings-folder-title = Carpeta de configuración
 settings-folder-text = Aquí se guardan tu configuración, tu clave de cifrado (key.txt) y tus cambios sin guardar (unsaved). Para pasar a otro equipo, cierra aued en ambos y copia toda esta carpeta al mismo lugar en el otro. Contiene tu clave: guarda la copia en un lugar seguro.
 settings-folder-open = Abrir carpeta
 settings-folder-failed = No se pudo abrir la carpeta: { $error }
+menu-path = Ruta
+path-copy-full = Copiar ruta completa
+path-copy-folder = Copiar ruta de la carpeta
+path-open-folder = Abrir carpeta contenedora
+path-copied = Copiado: { $path }
+path-not-saved = Esta pestaña aún no se ha guardado
+path-choice = Copiar ruta: 1 = ruta completa, 2 = carpeta (Esc cancela)
+path-not-saved-console = Este archivo aún no se ha guardado
 menu-close-tab = Cerrar pestaña
 recent-none = Todavía no hay archivos recientes.
 recent-missing = { $file } ya no existe; se quitó de la lista.

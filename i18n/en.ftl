@@ -9,6 +9,7 @@ help-text =
                     2 = a password (also switches between them)
     Alt+K           Encryption key: 1 = back up (with a password),
                     2 = restore, 3 = where it is (copies the path)
+    Alt+P           Copy path: 1 = the file's full path, 2 = its folder
     Ctrl+O          Open a file: browse with arrows, Enter opens, Backspace
                     goes up, typing filters (asks first if unsaved)
     Ctrl+Z          Undo (a word at a time when typing)
@@ -231,6 +232,7 @@ help-text-app =
     Ctrl+L          Read-only on or off for this tab
     F10 / Ctrl+H    This help
     Menu / Shift+F10  The right-click menu, at the cursor (Copy word takes its word)
+    Alt+P           Path: copy the file's full path or its folder's, or open its folder (also in File ▸ Path and the tab's right-click menu)
     Ctrl+Q          Quit (asks if there are unsaved changes)
     F11             Full screen on or off; the Window menu also maximizes, enlarges, shrinks or fits the window to the screen
     View menu       Line numbers: show or hide them; Highlight selection matches: other places with the selected text (one line, 2 characters or more, ignoring case and accents) get a soft background and marks on the scroll bar; Keyboard suggestions (phones): the keyboard suggests and corrects words, checks spelling and grammar, and takes voice; off, it leaves what is typed alone; Keyboard on tap (phones): off, a tap only moves the cursor and the keyboard comes with ⌨ or a long press; Key bar: Esc, Ctrl, Alt, Shift, arrows and more above a phone's keyboard (tap Ctrl, Alt or Shift for the next key, hold to keep it on; ⌨ hides or shows the keyboard); Edit panel: buttons to move, select and edit with a finger; Keyboard space: room at the bottom for a phone's keyboard over remote desktop; System file dialogs (desktops): Open and Save as use the system's own dialogs; off, the app's file browser; Reopen files at start: each view's files open again in it next time (off, the views and their sizes still come back)
@@ -303,6 +305,14 @@ settings-folder-title = Settings folder
 settings-folder-text = Your settings, your encryption key (key.txt) and your unsaved changes (unsaved) are kept here. To move to another computer, quit aued on both and copy this whole folder to the same place on the other one. It holds your key: keep the copy safe.
 settings-folder-open = Open folder
 settings-folder-failed = Couldn't open the folder: { $error }
+menu-path = Path
+path-copy-full = Copy full path
+path-copy-folder = Copy folder path
+path-open-folder = Open containing folder
+path-copied = Copied: { $path }
+path-not-saved = This tab hasn't been saved yet
+path-choice = Copy path: 1 = full path, 2 = folder (Esc cancels)
+path-not-saved-console = This file hasn't been saved yet
 menu-close-tab = Close tab
 recent-none = No recent files yet.
 recent-missing = { $file } is no longer there; taken out of the list.

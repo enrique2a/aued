@@ -1,31 +1,12 @@
 // File ▸ Settings folder…: where the settings, the key and the unsaved
 // changes are kept, to copy them to another computer.
 
-import 'dart:io';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'editor_app.dart' show Translate;
-
-/// Starts a program with its arguments, not waiting for it to end.
-typedef Launcher = Future<void> Function(String program, List<String> args);
-
-/// How folders are opened; replaced in tests.
-@visibleForTesting
-Launcher launchFolder = (program, args) async {
-  await Process.start(program, args, mode: ProcessStartMode.detached);
-};
-
-/// The program that shows a folder in the system's file manager, on
-/// desktops; null on phones, where the folder is the app's own.
-String? folderOpener(TargetPlatform platform) => switch (platform) {
-  TargetPlatform.windows => 'explorer',
-  TargetPlatform.macOS => 'open',
-  TargetPlatform.linux => 'xdg-open',
-  _ => null,
-};
+import 'open_folder.dart';
 
 /// Shows `folder`, what it holds and how to move it, with buttons to open
 /// it (desktops) and copy its path. A failure to open it goes to `onError`
@@ -64,8 +45,9 @@ Future<void> showSettingsFolder(
                 await launchFolder(opener, [folder]);
                 if (context.mounted) Navigator.of(context).pop();
               } on Exception catch (e) {
-                final error = e is ProcessException ? e.message : '$e';
-                onError(tr('settings-folder-failed', {'error': error}));
+                onError(
+                  tr('settings-folder-failed', {'error': launchError(e)}),
+                );
               }
             },
             child: Text(tr('settings-folder-open')),

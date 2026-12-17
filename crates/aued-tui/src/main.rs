@@ -264,6 +264,19 @@ fn offer_backup(had_key: bool, keys: &mut Keys, message: &str) -> Option<KeyQues
     })
 }
 
+/// Alt+P's text to copy: the file's full path, or its folder's (`folder`);
+/// None while it has no file.
+fn path_to_copy(buffer: &Buffer, folder: bool) -> Option<String> {
+    let path = buffer.path()?;
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = if folder {
+        path.parent()?.to_path_buf()
+    } else {
+        path
+    };
+    Some(path.display().to_string())
+}
+
 /// The name a key backup is offered under.
 const KEY_BACKUP_NAME: &str = "aued-key-backup.age";
 
@@ -1307,6 +1320,8 @@ fn run(
     let mut goto_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
     let mut key_question: Option<KeyQuestion> = None;
+    // Alt+P asked which path to copy.
+    let mut path_choice = false;
     let mut browser: Option<Browser> = None;
     let mut help_visible = false;
     // Help scroll position, and its visible rows from the last draw.
@@ -1496,6 +1511,8 @@ fn run(
                     tf("encrypt-choice", &[("file", &short_name(path))])
                 } else if let Some(question) = &key_question {
                     key_question_line(question)
+                } else if path_choice {
+                    t("path-choice")
                 } else if let Some(prompt) = &password {
                     if status.is_empty() {
                         prompt.line()
@@ -1612,6 +1629,7 @@ fn run(
                 if confirm_unsaved.is_some()
                     || confirm_overwrite.is_some()
                     || key_question.is_some()
+                    || path_choice
                     || encrypt_choice.is_some()
                     || password.is_some()
                     || goto_input.is_some()
@@ -1876,6 +1894,25 @@ fn run(
                     String::new()
                 }
                 _ => t("not-saved"),
+            };
+            continue;
+        }
+
+        if path_choice {
+            path_choice = false;
+            let folder = match key.code {
+                KeyCode::Char('1') => Some(false),
+                KeyCode::Char('2') => Some(true),
+                _ => None,
+            };
+            status = match folder.map(|folder| path_to_copy(buffer, folder)) {
+                Some(Some(path)) => {
+                    let copied = clipboard::copy(&path, &tf("path-copied", &[("path", &path)]));
+                    clipboard = path;
+                    copied
+                }
+                Some(None) => t("path-not-saved-console"),
+                None => String::new(),
             };
             continue;
         }
@@ -2190,6 +2227,14 @@ fn run(
             }
             KeyCode::Char('m' | 'M') if key.modifiers.contains(KeyModifiers::ALT) => {
                 buffer.move_line_middle();
+            }
+            KeyCode::Char('p' | 'P') if key.modifiers.contains(KeyModifiers::ALT) => {
+                status = if buffer.path().is_some() {
+                    path_choice = true;
+                    String::new()
+                } else {
+                    t("path-not-saved-console")
+                };
             }
             KeyCode::Char('k' | 'K') if key.modifiers.contains(KeyModifiers::ALT) => {
                 key_question = Some(KeyQuestion::Choice);
@@ -3125,6 +3170,30 @@ mod tests {
     }
 
     const KEY_PASSWORD: &str = "x7#Kq9!mPz2w";
+
+    #[test]
+    fn alt_p_copies_the_full_path_or_the_folder() {
+        let dir = temp_dir("path_to_copy");
+        let mut buffer = Buffer::new();
+        assert_eq!(path_to_copy(&buffer, false), None, "not saved yet");
+        assert_eq!(path_to_copy(&buffer, true), None);
+        let file = dir.join("notas.txt");
+        buffer.insert("hola");
+        buffer.save_as(&file).unwrap();
+        assert_eq!(
+            path_to_copy(&buffer, false).as_deref(),
+            Some(file.to_str().unwrap())
+        );
+        assert_eq!(
+            path_to_copy(&buffer, true).as_deref(),
+            Some(dir.to_str().unwrap())
+        );
+        assert_eq!(
+            tf("path-copied", &[("path", "/x/notas.txt")]),
+            "Copied: /x/notas.txt"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_key_backup_is_offered_its_name_and_needs_a_key() {

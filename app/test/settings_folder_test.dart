@@ -5,7 +5,7 @@ import 'dart:io';
 
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
-import 'package:aued/src/settings_folder.dart';
+import 'package:aued/src/open_folder.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';

@@ -185,6 +185,9 @@ void main() {
   }
 
   Future<void> tapKey(WidgetTester tester, String key) async {
+    // A long menu scrolls in the test's small window.
+    await tester.ensureVisible(find.byKey(Key(key)));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(Key(key)));
     await tester.pumpAndSettle();
   }
