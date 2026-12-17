@@ -11,6 +11,7 @@ mod block;
 mod document;
 mod lines;
 pub use block::{Block, BlockMove};
+pub(crate) use document::digest;
 pub use document::{PreparedSave, SaveHow};
 
 /// A recorded change, kept so it can be inverted for undo/redo.
@@ -107,6 +108,8 @@ pub struct Buffer {
     /// [`Buffer::open_document`]), its name; `path` then holds its
     /// address, which is no path on disk.
     document: Option<String>,
+    /// The document's fingerprint when it was opened or last saved.
+    document_digest: Option<u64>,
 }
 
 /// Where a view of a document has its cursor, mark and column selection.
@@ -134,6 +137,7 @@ impl Buffer {
             parked: Vec::new(),
             revision: 0,
             document: None,
+            document_digest: None,
         }
     }
 
@@ -319,6 +323,7 @@ impl Buffer {
         }
         self.path = Some(path.to_path_buf());
         self.document = None;
+        self.document_digest = None;
         self.saved_at = Some(self.undo_stack.len());
         self.group_open = false;
         Ok(())

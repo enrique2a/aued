@@ -20,7 +20,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::buffer::write_replacing;
+use crate::buffer::{digest, write_replacing};
 use crate::crypt::{self, Encryption};
 use crate::Workspace;
 
@@ -42,6 +42,48 @@ pub struct SessionTab {
     pub file: Option<(u128, u64)>,
     /// Its file is encrypted with a password.
     pub password: bool,
+    /// For a document the system handed out, its name; `path` is then its
+    /// address (see [`crate::Buffer::open_document`]).
+    pub document: Option<String>,
+    /// The document's fingerprint when it was opened or last saved, to
+    /// tell whether it changed elsewhere.
+    pub digest: Option<u64>,
+}
+
+impl SessionTab {
+    /// The document's address, for a document.
+    fn address(&self) -> Option<String> {
+        self.document.as_ref()?;
+        Some(self.path.as_ref()?.to_string_lossy().into_owned())
+    }
+
+    /// How the tab is named in a [`Restored`] report: its file, or a
+    /// document's name (its address is no path).
+    fn shown(&self, path: &Path) -> PathBuf {
+        match &self.document {
+            Some(name) => PathBuf::from(name),
+            None => path.to_path_buf(),
+        }
+    }
+
+    /// The name for an untitled tab holding its text: the file's, or the
+    /// document's.
+    fn untitled_name(&self, path: &Path) -> Option<String> {
+        self.document.clone().or_else(|| file_name(path))
+    }
+}
+
+impl Session {
+    /// The addresses of the documents whose bytes [`Unsaved::restore`]
+    /// needs (see [`Unsaved::add_document`]): all but those with a
+    /// password, which come back untitled anyway.
+    pub fn document_addresses(&self) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|t| !t.password)
+            .filter_map(SessionTab::address)
+            .collect()
+    }
 }
 
 /// The tabs the last session left, read from its folder.
@@ -92,6 +134,8 @@ pub struct Unsaved {
     kept: HashMap<u64, Kept>,
     next_copy: u64,
     last_session: Option<String>,
+    /// The bytes of documents read for [`Unsaved::restore`], by address.
+    documents: HashMap<String, Vec<u8>>,
 }
 
 impl Unsaved {
@@ -136,6 +180,7 @@ impl Unsaved {
                 kept: HashMap::new(),
                 next_copy,
                 last_session: None,
+                documents: HashMap::new(),
             },
             session,
         ))
@@ -199,20 +244,11 @@ impl Unsaved {
                 }
             }
             let buffer = ws.get(index).expect("a tab");
-            // A document's address is no path: for now its changes come
-            // back in an untitled tab with its name, and a clean one not
-            // at all.
-            let (path, name) = match buffer.document_name() {
-                Some(_) if kept.copy.is_none() => {
-                    live.insert(id, kept);
-                    continue;
-                }
-                Some(doc) => (None, Some(doc.to_string())),
-                None => (buffer.path().map(Path::to_path_buf), name),
-            };
             tabs.push(SessionTab {
-                path,
+                path: buffer.path().map(Path::to_path_buf),
                 name,
+                document: buffer.document_name().map(str::to_string),
+                digest: buffer.document_digest(),
                 cursor: buffer.cursor(),
                 file: kept
                     .copy
@@ -310,6 +346,12 @@ impl Unsaved {
         (0..ws.len()).all(|i| self.is_kept(ws, i))
     }
 
+    /// The bytes of the document at `address`, read for
+    /// [`Unsaved::restore`]: one not given counts as not found.
+    pub fn add_document(&mut self, address: &str, bytes: Vec<u8>) {
+        self.documents.insert(address.to_string(), bytes);
+    }
+
     /// Deletes everything kept (for when keeping is turned off).
     pub fn clear(&mut self) -> io::Result<()> {
         self.kept.clear();
@@ -352,9 +394,41 @@ impl Unsaved {
             };
             let index = match (&tab.path, copy) {
                 (Some(path), copy) if tab.password => {
-                    report.needs_password.push(path.clone());
+                    report.needs_password.push(tab.shown(path));
                     let Some(text) = copy else { continue };
-                    untitled(ws, file_name(path), &text)
+                    untitled(ws, tab.untitled_name(path), &text)
+                }
+                // A document: from the bytes the app read, if it could.
+                (Some(path), copy) if tab.document.is_some() => {
+                    let name = tab.document.clone().unwrap_or_default();
+                    let address = path.to_string_lossy();
+                    match self.documents.get(address.as_ref()) {
+                        None => {
+                            report.not_found.push(tab.shown(path));
+                            let Some(text) = copy else { continue };
+                            untitled(ws, Some(name), &text)
+                        }
+                        Some(bytes) => match ws.open_document(&address, &name, bytes.clone()) {
+                            Ok(index) => {
+                                if let Some(text) = copy {
+                                    let buffer = ws.get_mut(index).expect("just opened");
+                                    let len = buffer.len_chars();
+                                    if buffer.text() != text {
+                                        buffer.replace_range(0, len, &text);
+                                    }
+                                    if tab.digest.is_some_and(|d| d != digest(bytes)) {
+                                        report.changed_on_disk.push(tab.shown(path));
+                                    }
+                                }
+                                index
+                            }
+                            Err(_) => {
+                                report.failed.push(tab.shown(path));
+                                let Some(text) = copy else { continue };
+                                untitled(ws, Some(name), &text)
+                            }
+                        },
+                    }
                 }
                 (Some(path), copy) if !path.exists() => {
                     report.not_found.push(path.clone());
@@ -560,6 +634,8 @@ fn parse_session(text: &str) -> Session {
                     .and_then(|(ms, len)| Some((ms.parse().ok()?, len.parse().ok()?)));
             }
             "password" => t.password = value == "yes",
+            "document" if !value.is_empty() => t.document = Some(value.to_string()),
+            "digest" => t.digest = u64::from_str_radix(value, 16).ok(),
             _ => {}
         }
     }
@@ -593,6 +669,12 @@ fn session_text(session: &Session) -> String {
         if tab.password {
             field("password", "yes");
         }
+        if let Some(name) = &tab.document {
+            field("document", name);
+        }
+        if let Some(sum) = tab.digest {
+            field("digest", &format!("{sum:016x}"));
+        }
     }
     out
 }
@@ -600,6 +682,7 @@ fn session_text(session: &Session) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SaveHow;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("aued-unsaved-{name}-{}", std::process::id()));
@@ -620,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn a_document_with_changes_comes_back_untitled_under_its_name() {
+    fn documents_come_back_from_the_bytes_the_app_reads() {
         let base = temp_dir("documents");
         let mut ws = workspace(&base);
         let (mut store, _) = Unsaved::open(&base).unwrap();
@@ -631,25 +714,95 @@ mod tests {
         ws.new_tab();
         ws.open_document("content://d/2", "igual.txt", b"dos".to_vec())
             .unwrap();
+        ws.new_tab();
+        let gone = ws
+            .open_document("content://d/3", "ido.txt", b"tres".to_vec())
+            .unwrap();
+        ws.get_mut(gone).unwrap().insert("x");
         store.keep(&mut ws, false).unwrap();
         assert!(store.all_kept(&ws));
         drop(store);
 
-        let (store, last) = Unsaved::open(&base).unwrap();
-        assert_eq!(last.tabs.len(), 1, "the clean one isn't kept");
-        assert_eq!(last.tabs[0].path, None, "no address as a path");
+        let (mut store, last) = Unsaved::open(&base).unwrap();
+        assert_eq!(
+            last.document_addresses(),
+            ["content://d/1", "content://d/2", "content://d/3"]
+        );
+        // The first changed elsewhere since; the third can't be read.
+        store.add_document("content://d/1", b"UNO".to_vec());
+        store.add_document("content://d/2", b"dos".to_vec());
         let mut again = workspace(&base);
         let report = store.restore(&mut again, &last, true);
         assert_eq!(
             report,
             Restored {
-                tabs: 1,
+                tabs: 3,
+                not_found: vec![PathBuf::from("ido.txt")],
+                changed_on_disk: vec![PathBuf::from("notas.txt")],
                 ..Restored::default()
             }
         );
-        assert_eq!(texts(&again), ["nuevo uno"]);
-        assert_eq!(again.tab_name(0), Some("notas.txt"));
+        assert_eq!(texts(&again), ["nuevo uno", "dos", "xtres"]);
+        // Documents again, the changes one undo away.
+        assert!(again.is_document(0));
+        assert_eq!(again.display_name(0).as_deref(), Some("notas.txt"));
+        assert!(again.get(0).unwrap().is_dirty());
+        again.get_mut(0).unwrap().undo();
+        assert_eq!(again.get(0).unwrap().text(), "UNO");
+        assert!(again.is_document(1));
+        assert!(!again.get(1).unwrap().is_dirty());
+        // The one not read: its text, untitled under its name.
+        assert!(!again.is_document(2));
+        assert_eq!(again.tab_name(2), Some("ido.txt"));
+
+        // Without `all`, the clean one stays closed.
+        let mut changed_only = workspace(&base);
+        let report = store.restore(&mut changed_only, &last, false);
+        assert_eq!(report.tabs, 2);
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_saved_document_is_not_changed_elsewhere() {
+        let base = temp_dir("documents_saved");
+        let mut ws = workspace(&base);
+        let (mut store, _) = Unsaved::open(&base).unwrap();
+        let i = ws
+            .open_document("content://d/1", "a.txt", b"uno".to_vec())
+            .unwrap();
+        ws.get_mut(i).unwrap().insert("1");
+        let (token, bytes, _) = ws.prepare_save(None, SaveHow::Auto).unwrap();
+        ws.finish_save(token);
+        ws.get_mut(i).unwrap().insert("2");
+        store.keep(&mut ws, false).unwrap();
+        drop(store);
+
+        let (mut store, last) = Unsaved::open(&base).unwrap();
+        store.add_document("content://d/1", bytes);
+        let mut again = workspace(&base);
+        let report = store.restore(&mut again, &last, true);
+        assert_eq!(report.changed_on_disk, Vec::<PathBuf>::new());
+        assert_eq!(texts(&again), ["12uno"]);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_old_session_without_documents_still_reads() {
+        let session =
+            parse_session("# aued unsaved tabs, version 1\n[tab]\npath = /a.txt\ncursor = 2\n");
+        assert_eq!(session.tabs[0].document, None);
+        assert_eq!(session.tabs[0].digest, None);
+        assert!(session.document_addresses().is_empty());
+        let round = parse_session(&session_text(&Session {
+            tabs: vec![SessionTab {
+                path: Some(PathBuf::from("content://x")),
+                document: Some("n.txt".into()),
+                digest: Some(0xabc),
+                ..SessionTab::default()
+            }],
+        }));
+        assert_eq!(round.tabs[0].document.as_deref(), Some("n.txt"));
+        assert_eq!(round.tabs[0].digest, Some(0xabc));
     }
 
     #[test]

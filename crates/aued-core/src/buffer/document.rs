@@ -11,6 +11,14 @@ use std::path::{Path, PathBuf};
 use super::{decrypt_file, decrypt_password_file, encrypt_text, own_public_key, Buffer};
 use crate::crypt::{self, Encryption, Keys, Password};
 
+/// A fingerprint of a document's bytes (64-bit FNV-1a), to tell later
+/// whether it changed elsewhere.
+pub fn digest(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
 /// How a document is saved, as the save commands choose.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SaveHow {
@@ -32,6 +40,7 @@ pub struct PreparedSave {
     /// Whether the key was just made for it.
     pub key_created: bool,
     revision: u64,
+    digest: u64,
     encryption: Option<Encryption>,
     /// The new address and name, for Save as.
     target: Option<(PathBuf, String)>,
@@ -46,12 +55,14 @@ impl Buffer {
         bytes: Vec<u8>,
         keys: &mut Keys,
     ) -> io::Result<Self> {
+        let sum = digest(&bytes);
         let mut buffer = Self::decode(bytes, |bytes| {
             let (text, public) = decrypt_file(bytes, keys)?;
             Ok((text, Encryption::Keys(vec![public])))
         })?;
         buffer.path = Some(PathBuf::from(address));
         buffer.document = Some(name.to_string());
+        buffer.document_digest = Some(sum);
         Ok(buffer)
     }
 
@@ -64,12 +75,14 @@ impl Buffer {
         password: &str,
     ) -> io::Result<Self> {
         let password = Password::new(password);
+        let sum = digest(&bytes);
         let mut buffer = Self::decode(bytes, |bytes| {
             let text = decrypt_password_file(bytes, &password)?;
             Ok((text, Encryption::Password(password.clone())))
         })?;
         buffer.path = Some(PathBuf::from(address));
         buffer.document = Some(name.to_string());
+        buffer.document_digest = Some(sum);
         Ok(buffer)
     }
 
@@ -77,6 +90,12 @@ impl Buffer {
     /// file.
     pub fn document_name(&self) -> Option<&str> {
         self.document.as_deref()
+    }
+
+    /// The fingerprint ([`digest`]) of the document's bytes when it was
+    /// opened or last saved.
+    pub fn document_digest(&self) -> Option<u64> {
+        self.document_digest
     }
 
     /// Makes the bytes to save the buffer as a document: to its own
@@ -120,6 +139,7 @@ impl Buffer {
             Some(encryption) => encrypt_text(&text, encryption)?,
         };
         Ok(PreparedSave {
+            digest: digest(&bytes),
             bytes,
             key_created,
             revision: self.revision,
@@ -137,6 +157,7 @@ impl Buffer {
             self.document = Some(name);
         }
         self.encryption = prepared.encryption;
+        self.document_digest = Some(prepared.digest);
         self.saved_at = (prepared.revision == self.revision).then_some(self.undo_stack.len());
         self.group_open = false;
     }
