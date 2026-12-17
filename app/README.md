@@ -244,10 +244,15 @@ Work in progress. What works:
 - Zoom: Ctrl++ (or Ctrl+=, or Ctrl+Shift+0 where Shift+0 types "=", as on
   Spanish keyboards) and Ctrl+- make the text and line numbers
   bigger or smaller, from 50% to 300% in a browser's steps; Ctrl+0 goes
-  back to 100%, Ctrl+wheel and a two-finger pinch (on touch screens,
+  back to the default zoom, Ctrl+wheel and a two-finger pinch (on touch screens,
   snapping to the nearest step) zoom too, and the View menu has Zoom in,
   Zoom out and Reset zoom (showing the zoom). Tabs, menus and the panel
-  keep their size. The zoom is saved as `zoom`.
+  keep their size. Each tab has its own zoom: zooming changes only the
+  tab being edited, and split views draw each tab at its size. New tabs
+  (and every tab after a restart) open at the default zoom, which View ▸
+  Use this zoom for new tabs sets from the current tab (saved as
+  `zoom`); Reset zoom goes back to it. A tab at another zoom shows it at
+  the right of the status line (a click resets it).
 - F8 or Ctrl+K marks where a copy starts (or cancels the mark); Ctrl+C
   copies from it, or a mouse or Shift selection, to the system clipboard.
   Alt+W copies the current or next word, Alt+L the line, Alt+↑/↓ the

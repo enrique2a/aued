@@ -1,4 +1,5 @@
-// Zoom: the text's size, by keys, the View menu and Ctrl+wheel.
+// Zoom: the text's size, each tab's own, by keys, the View menu,
+// Ctrl+wheel and a pinch; new tabs open at the default.
 
 import 'package:aued/src/aued_ffi.dart';
 import 'package:aued/src/editor_app.dart';
@@ -47,7 +48,7 @@ void main() {
       (find.byKey(const Key('status')).evaluate().single.widget as Text).data!;
 
   testWidgets(
-    'Ctrl+=, Ctrl++, Ctrl+Shift+0, Ctrl+- and Ctrl+0 step the text size, saved',
+    'Ctrl+=, Ctrl++, Ctrl+Shift+0, Ctrl+- and Ctrl+0 step the text size',
     (tester) async {
       final s = await show(tester);
       expect(s.zoom, 100);
@@ -57,7 +58,7 @@ void main() {
       expect(s.zoom, 110);
       expect(s.textStyle.fontSize, closeTo(16.5, 0.01));
       expect(status(), 'Zoom 110%');
-      expect(saved['zoom'], '110');
+      expect(saved['zoom'], isNull, reason: 'the tab only');
 
       await ctrl(tester, LogicalKeyboardKey.numpadAdd);
       expect(s.zoom, 125);
@@ -67,7 +68,6 @@ void main() {
       expect(s.zoom, 90);
       await ctrl(tester, LogicalKeyboardKey.digit0);
       expect(s.zoom, 100);
-      expect(saved['zoom'], '100');
 
       // "=" as Shift+0, as on a Spanish keyboard: in, not back to 100%.
       await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -167,12 +167,108 @@ void main() {
     expect(s.textStyle.fontSize, 30);
   });
 
+  group('each tab', () {
+    Future<void> newTab(WidgetTester tester) =>
+        ctrl(tester, LogicalKeyboardKey.keyT);
+
+    testWidgets('keeps its own zoom; new tabs open at the default', (
+      tester,
+    ) async {
+      final s = await show(tester);
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      expect(s.zoom, 125);
+
+      await newTab(tester);
+      expect(ws.tabCount, 2);
+      expect(s.zoom, 100, reason: 'the default');
+      expect(s.textStyle.fontSize, 15);
+      await ctrl(tester, LogicalKeyboardKey.minus);
+      expect(s.zoom, 90);
+
+      await ctrl(tester, LogicalKeyboardKey.tab);
+      expect(ws.activeTab, 0);
+      expect(s.zoom, 125);
+      expect(s.textStyle.fontSize, closeTo(18.75, 0.01));
+      await ctrl(tester, LogicalKeyboardKey.tab);
+      expect(s.zoom, 90);
+      expect(s.textStyle.fontSize, closeTo(13.5, 0.01));
+    });
+
+    testWidgets('Use this zoom for new tabs makes it the default, saved, '
+        'and Ctrl+0 goes back to it', (tester) async {
+      final s = await show(tester);
+      await openMenu(tester, 'menu-group-view');
+      final item = tester.widget<MenuItemButton>(
+        find.byKey(const Key('menu-zoom-default')),
+      );
+      expect(item.onPressed, isNull, reason: 'already the default');
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      for (var i = 0; i < 3; i++) {
+        await ctrl(tester, LogicalKeyboardKey.equal);
+      }
+      expect(s.zoom, 150);
+      await pickMenu(tester, 'menu-group-view', 'menu-zoom-default');
+      expect(saved['zoom'], '150');
+      expect(s.defaultZoom, 150);
+      expect(status(), 'New tabs will open at 150%');
+
+      await newTab(tester);
+      expect(s.zoom, 150);
+      await ctrl(tester, LogicalKeyboardKey.minus);
+      expect(s.zoom, 125);
+      await ctrl(tester, LogicalKeyboardKey.digit0);
+      expect(s.zoom, 150, reason: 'the default, not 100%');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the status line shows a zoom other than the default; a '
+        'click resets it', (tester) async {
+      final s = await show(tester);
+      final indicator = find.byKey(const Key('zoom-indicator'));
+      expect(indicator, findsNothing);
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      expect(indicator, findsOneWidget);
+      expect(find.text('110%'), findsOneWidget);
+      await tester.tap(indicator);
+      await tester.pumpAndSettle();
+      expect(s.zoom, 100);
+      expect(indicator, findsNothing);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('split views draw each tab at its own zoom', (tester) async {
+      final s = await show(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      await newTab(tester);
+      // 110, 125, 150, 175, 200.
+      for (var i = 0; i < 5; i++) {
+        await ctrl(tester, LogicalKeyboardKey.equal);
+      }
+      expect(s.textStyle.fontSize, 30);
+      double otherSize() =>
+          ((tester.widget(find.byKey(const Key('other-view'))) as dynamic).style
+                  as TextStyle)
+              .fontSize!;
+      expect(otherSize(), 15, reason: 'the first tab, at 100%');
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+      await tester.pumpAndSettle();
+      expect(s.zoom, 100);
+      expect(s.textStyle.fontSize, 15);
+      expect(otherSize(), 30, reason: 'the new tab, at 200%');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+  });
+
   group('pinch', () {
     Offset middle(WidgetTester tester) =>
         tester.getCenter(find.byKey(const Key('scroll-bar'))) -
         const Offset(300, 0);
 
-    testWidgets('two fingers parting zoom in, snapping to a step, saved', (
+    testWidgets('two fingers parting zoom in, snapping to a step', (
       tester,
     ) async {
       final s = await show(tester);
@@ -188,7 +284,7 @@ void main() {
       await b.up();
       await tester.pump();
       expect(s.zoom, 150, reason: 'the nearest step');
-      expect(saved['zoom'], '150');
+      expect(saved['zoom'], isNull);
       expect(status(), 'Zoom 150%');
 
       // The finger left down doesn't scroll or tap.

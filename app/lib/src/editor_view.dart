@@ -189,19 +189,34 @@ class EditorViewState extends State<EditorView>
 
   String? _message;
 
-  /// The text's size, in percent of [EditorStyle.body]'s: one of
-  /// [zoomSteps], saved.
-  late int _zoom = _savedZoom();
+  /// The size new tabs open at, in percent of [EditorStyle.body]'s: one
+  /// of [zoomSteps], saved (View ▸ Use this zoom for new tabs).
+  late int _defaultZoom = _savedZoom();
   static const _zoomSetting = 'zoom';
+
+  /// Each tab's own size, by tab id, where it isn't the default; not
+  /// kept between runs.
+  final Map<int, int> _tabZooms = {};
+
+  /// The size of the tab with `id`.
+  int _zoomOf(int id) => _tabZooms[id] ?? _defaultZoom;
+
+  /// The active tab's size: one of [zoomSteps], or between them while
+  /// pinching.
+  int get _zoom => _zoomOf(_ws.tabId(_ws.activeTab));
 
   /// The sizes Zoom in and Zoom out step through, as a browser's.
   static const zoomSteps = [
     50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, //
   ];
 
-  /// The zoom, for tests.
+  /// The active tab's zoom, for tests.
   @visibleForTesting
   int get zoom => _zoom;
+
+  /// The zoom new tabs open at, for tests.
+  @visibleForTesting
+  int get defaultZoom => _defaultZoom;
 
   /// File ▸ Open recent: read when the File menu opens.
   late List<String> _recentFiles = widget.recent?.list() ?? const [];
@@ -666,17 +681,23 @@ class EditorViewState extends State<EditorView>
   static double get _numberGap => touchPlatform ? 6 : 12;
 
   /// The numbers' style: smaller than the text on a phone.
-  TextStyle get _numberStyle => touchPlatform
-      ? _style.copyWith(fontSize: _style.fontSize! * 0.85)
-      : _style;
+  TextStyle get _numberStyle => _numberStyleOf(_style);
+
+  /// The numbers' style beside text in `style`.
+  static TextStyle _numberStyleOf(TextStyle style) =>
+      touchPlatform ? style.copyWith(fontSize: style.fontSize! * 0.85) : style;
 
   /// The width of the line numbers' column for a document of `lines`
-  /// lines (where the text starts).
-  double _gutterFor(int lines) {
+  /// lines (where the text starts), beside text in `style` (the edited
+  /// tab's if none).
+  double _gutterFor(int lines, [TextStyle? style]) {
     if (!_lineNumbers) return _bareGutter;
     final digits = '$lines'.length;
     final p = TextPainter(
-      text: TextSpan(text: '0' * digits, style: _numberStyle),
+      text: TextSpan(
+        text: '0' * digits,
+        style: style == null ? _numberStyle : _numberStyleOf(style),
+      ),
       textDirection: TextDirection.ltr,
     )..layout();
     final width = _numberLeft + p.width + _numberGap;
@@ -1909,16 +1930,18 @@ class EditorViewState extends State<EditorView>
       if (scroll == null || scroll.tabId != tab) {
         scroll = _scrolls[id] = _ViewScroll(tab);
       }
+      // Drawn at its own tab's zoom.
+      final style = _styleAt(_zoomOf(tab)).copyWith(color: _style.color);
       area = _OtherView(
         key: const Key('other-view'),
         ws: _ws,
         view: view,
         scroll: scroll,
-        style: _style,
+        style: style,
         colors: _colors,
         wrap: _wrap,
-        gutter: _gutterFor,
-        numberStyle: _numberStyle,
+        gutter: (lines) => _gutterFor(lines, style),
+        numberStyle: _numberStyleOf(style),
         numbers: _lineNumbers,
         numberGap: _numberGap,
         // The same tab shows what the editor highlights.
@@ -2471,9 +2494,12 @@ class EditorViewState extends State<EditorView>
 
   // ------------------------------------------------------------ zoom
 
-  /// The text style at the zoom.
-  TextStyle get _zoomed => EditorStyle.body.copyWith(
-    fontSize: EditorStyle.body.fontSize! * _zoom / 100,
+  /// The text style at the active tab's zoom.
+  TextStyle get _zoomed => _styleAt(_zoom);
+
+  /// The text style at `zoom` percent.
+  static TextStyle _styleAt(int zoom) => EditorStyle.body.copyWith(
+    fontSize: EditorStyle.body.fontSize! * zoom / 100,
   );
 
   int _savedZoom() {
@@ -2481,15 +2507,40 @@ class EditorViewState extends State<EditorView>
     return zoomSteps.contains(value) ? value! : 100;
   }
 
-  /// Zoom in (1), out (-1), or back to 100% (0), saved. The top line
-  /// stays at the top; a cursor that was in view stays in view.
+  /// Zooms the active tab in (1), out (-1), or back to the default (0).
+  /// The top line stays at the top; a cursor that was in view stays in
+  /// view.
   void _zoomBy(int step) {
     final at = zoomSteps.indexOf(_zoom);
     final next = step == 0
-        ? 100
+        ? _defaultZoom
+        : at < 0
+        ? _nearestStep(_zoom)
         : zoomSteps[(at + step).clamp(0, zoomSteps.length - 1)];
     _setZoom(next);
-    _saveZoom();
+    _sayZoom();
+  }
+
+  /// View ▸ Use this zoom for new tabs: the active tab's zoom becomes the
+  /// default, saved.
+  void _useZoomForNewTabs() {
+    final zoom = _zoom;
+    widget.preferences?[_zoomSetting] = '$zoom';
+    setState(() {
+      _defaultZoom = zoom;
+      // Tabs at it now just follow the default.
+      _tabZooms.removeWhere((_, z) => z == zoom);
+    });
+    _say(widget.tr('zoom-default-set', {'percent': '$zoom'}));
+  }
+
+  /// The step nearest to `zoom`.
+  static int _nearestStep(int zoom) {
+    var nearest = zoomSteps.first;
+    for (final step in zoomSteps) {
+      if ((step - zoom).abs() < (nearest - zoom).abs()) nearest = step;
+    }
+    return nearest;
   }
 
   /// Sets the zoom to `percent`, a step or, while pinching, between
@@ -2499,16 +2550,18 @@ class EditorViewState extends State<EditorView>
     final cursorShown = _caretRect != null;
     // The same part of the top line stays at the top.
     _topOffset = _topOffset * percent / _zoom;
-    _zoom = percent;
+    final id = _ws.tabId(_ws.activeTab);
+    if (percent == _defaultZoom) {
+      _tabZooms.remove(id);
+    } else {
+      _tabZooms[id] = percent;
+    }
     _revealCursor = cursorShown;
     setState(() {});
   }
 
-  /// Saves the zoom and says it.
-  void _saveZoom() {
-    widget.preferences?[_zoomSetting] = '$_zoom';
-    _say(widget.tr('zoom-level', {'percent': '$_zoom'}));
-  }
+  /// Says the active tab's zoom.
+  void _sayZoom() => _say(widget.tr('zoom-level', {'percent': '$_zoom'}));
 
   // A pinch: two fingers on the text zoom it as they part or close, and
   // it snaps to the nearest step when one lifts.
@@ -2548,12 +2601,8 @@ class EditorViewState extends State<EditorView>
   /// still down does nothing more.
   void _endPinch() {
     _pinchPointer = null;
-    var nearest = zoomSteps.first;
-    for (final step in zoomSteps) {
-      if ((step - _zoom).abs() < (nearest - _zoom).abs()) nearest = step;
-    }
-    _setZoom(nearest);
-    _saveZoom();
+    _setZoom(_nearestStep(_zoom));
+    _sayZoom();
   }
 
   // ------------------------------------------------------------ word wrap
@@ -3731,6 +3780,7 @@ class EditorViewState extends State<EditorView>
       }
     });
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
+    _tabZooms.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
     // Closed: its kept changes go now, so it can't come back.
     _keepNow();
     return true;
@@ -4885,6 +4935,24 @@ class EditorViewState extends State<EditorView>
                         ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ),
+                // This tab's own zoom, when not the default's: a click
+                // puts it back.
+                if (!touchPlatform && _zoom != _defaultZoom)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(end: 12),
+                    child: Tooltip(
+                      message: widget.tr('zoom-indicator-tip'),
+                      child: InkWell(
+                        key: const Key('zoom-indicator'),
+                        onTap: () => _zoomBy(0),
+                        child: Text(
+                          '$_zoom%',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
+                  ),
                 // Phones have Help in the ⋮ menu, and need the width.
                 if (!touchPlatform)
                   Text(
@@ -5257,6 +5325,10 @@ class EditorViewState extends State<EditorView>
           () => _zoomBy(0),
           label: tr('menu-zoom-reset', {'percent': '$_zoom'}),
           keys: ctrl(LogicalKeyboardKey.digit0, control: true),
+        ),
+        item(
+          'menu-zoom-default',
+          _zoom != _defaultZoom ? _useZoomForNewTabs : null,
         ),
         const MenuLine(),
         item(

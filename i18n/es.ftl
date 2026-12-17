@@ -209,7 +209,7 @@ help-text-app =
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
     Ctrl+Y          Rehacer
     Ctrl+G          Ir a la línea
-    Ctrl++ / Ctrl+-  Agrandar / achicar el texto (también Ctrl+=; Ctrl+0: vuelve al 100%; también Ctrl+rueda)
+    Ctrl++ / Ctrl+-  Agrandar / achicar el texto de esta pestaña (también Ctrl+=; Ctrl+0: vuelve al predeterminado; también Ctrl+rueda)
     Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
     Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza y avanza, Ctrl+A reemplaza todo)
     Flechas         Mover el cursor (↑/↓ mantienen la columna)
@@ -337,6 +337,9 @@ menu-zoom-in = Acercar
 menu-zoom-out = Alejar
 menu-zoom-reset = Restablecer zoom ({ $percent }%)
 zoom-level = Zoom { $percent }%
+menu-zoom-default = Usar este zoom en pestañas nuevas
+zoom-default-set = Las pestañas nuevas se abrirán al { $percent }%
+zoom-indicator-tip = El zoom de esta pestaña; haz clic para restablecerlo
 menu-word-wrap = Ajuste de línea
 menu-line-highlight = Resaltar línea actual
 menu-selection-matches = Resaltar coincidencias de la selección

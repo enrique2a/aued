@@ -207,7 +207,7 @@ help-text-app =
     Ctrl+Z          撤销（输入时一次撤销一个词）
     Ctrl+Y          重做
     Ctrl+G          跳转到行
-    Ctrl++ / Ctrl+-  放大 / 缩小文字（也可 Ctrl+=；Ctrl+0：恢复 100%；也可 Ctrl+滚轮）
+    Ctrl++ / Ctrl+-  放大 / 缩小此标签页的文字（也可 Ctrl+=；Ctrl+0：恢复默认；也可 Ctrl+滚轮）
     Ctrl+F          查找（高亮匹配项，忽略大小写和重音）
     Ctrl+R          查找和替换（Tab 切换输入框，Enter 替换并继续，Ctrl+A 全部替换）
     方向键          移动光标（↑/↓ 保持列位置）
@@ -335,6 +335,9 @@ menu-zoom-in = 放大
 menu-zoom-out = 缩小
 menu-zoom-reset = 重置缩放（{ $percent }%）
 zoom-level = 缩放 { $percent }%
+menu-zoom-default = 新标签页使用此缩放
+zoom-default-set = 新标签页将以 { $percent }% 打开
+zoom-indicator-tip = 此标签页的缩放；点击可重置
 menu-word-wrap = 自动换行
 menu-line-highlight = 高亮当前行
 menu-selection-matches = 高亮所选文本的其他匹配
