@@ -6,9 +6,10 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 12;
+const int apiVersion = 13;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -472,6 +473,78 @@ class AuedLib {
         ),
         int Function(Pointer<_Workspace>, Pointer<Uint8>, int, Pointer<Bool>)
       >('aued_doc_save_as');
+  late final _tabOpenDocument = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Size>,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Size>,
+        )
+      >('aued_tab_open_document');
+  late final _docPrepareSave = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+          Int32,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint64>,
+          Pointer<_Str>,
+          Pointer<Bool>,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+          int,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint64>,
+          Pointer<_Str>,
+          Pointer<Bool>,
+        )
+      >('aued_doc_prepare_save');
+  late final _docFinishSave = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Uint64),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_doc_finish_save');
+  late final _docDropSave = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Workspace>, Uint64),
+        void Function(Pointer<_Workspace>, int)
+      >('aued_doc_drop_save');
+  late final _tabDisplayName = _strAt('aued_tab_display_name');
+  late final _tabIsDocument = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_tab_is_document');
   late final _docSaveAsWithKey = _lib
       .lookupFunction<
         Int32 Function(
@@ -977,6 +1050,25 @@ class AuedLib {
     }
   }
 
+  /// Runs `f` with `bytes` in library memory.
+  T _withBytes<T>(Uint8List bytes, T Function(Pointer<Uint8>, int) f) {
+    final buf = _bufNew(bytes.length);
+    buf.asTypedList(bytes.length).setAll(0, bytes);
+    try {
+      return f(buf, bytes.length);
+    } finally {
+      _bufFree(buf, bytes.length);
+    }
+  }
+
+  /// Takes returned bytes, freeing the library's copy.
+  Uint8List _takeBytes(_Str s) {
+    if (s.ptr == nullptr) return Uint8List(0);
+    final bytes = Uint8List.fromList(s.ptr.asTypedList(s.len));
+    _strFree(s);
+    return bytes;
+  }
+
   /// Runs `f` with zeroed memory for `size` bytes of out values.
   T _withOut<T>(int size, T Function(Pointer<Uint8>) f) {
     final buf = _bufNew(size);
@@ -1239,6 +1331,101 @@ class Workspace {
 
   void closeTab(int index) => _l._tabClose(_ws, index);
   bool moveTab(int from, int to) => _l._tabMove(_ws, from, to);
+
+  /// Opens a document the system handed out (Android's picker) from its
+  /// `bytes`: `address` (its `content://` URI) identifies it, `name` is
+  /// shown and decides whether it is an age file; `password` opens one
+  /// encrypted with it. One already open just becomes the active tab.
+  /// Returns the tab's index; throws [AuedFileException].
+  int openDocument(
+    String address,
+    String name,
+    Uint8List bytes, {
+    String password = '',
+  }) => _l._withOut(8, (out) {
+    final index = out.cast<Size>();
+    _check(
+      _l._withText(
+        address,
+        (a, an) => _l._withText(
+          name,
+          (n, nn) => _l._withBytes(
+            bytes,
+            (b, bn) => _l._withSecret(
+              password,
+              (w, wn) =>
+                  _l._tabOpenDocument(_ws, a, an, n, nn, b, bn, w, wn, index),
+            ),
+          ),
+        ),
+      ),
+    );
+    return index.value;
+  });
+
+  /// Makes the bytes to save the active tab as a document, for the app to
+  /// write: to its own address, or (Save as) to `address`, named `name`.
+  /// [DocumentSave.auto] saves as before (an `.age` name to the key).
+  /// Once written, [finishSave] marks it saved; if not, [dropSave].
+  /// Throws [AuedFileException].
+  PreparedSave prepareSave({
+    String address = '',
+    String name = '',
+    DocumentSave how = DocumentSave.auto,
+    String password = '',
+  }) {
+    const tokenSize = 8;
+    final strSize = sizeOf<_Str>();
+    return _l._withOut(tokenSize + strSize + 8, (out) {
+      final token = out.cast<Uint64>();
+      final bytes = Pointer<_Str>.fromAddress(out.address + tokenSize);
+      final made = Pointer<Bool>.fromAddress(out.address + tokenSize + strSize);
+      _check(
+        _l._withText(
+          address,
+          (a, an) => _l._withText(
+            name,
+            (n, nn) => _l._withSecret(
+              password,
+              (w, wn) => _l._docPrepareSave(
+                _ws,
+                a,
+                an,
+                n,
+                nn,
+                how.index,
+                w,
+                wn,
+                token,
+                bytes,
+                made,
+              ),
+            ),
+          ),
+        ),
+      );
+      return (
+        token: token.value,
+        bytes: _l._takeBytes(bytes.ref),
+        keyMade: made.value,
+      );
+    });
+  }
+
+  /// The bytes of the save `token` were written: its tab is saved, unless
+  /// it changed meanwhile. False if there is no such save or tab.
+  bool finishSave(int token) => _l._docFinishSave(_ws, token);
+
+  /// The bytes of the save `token` could not be written: it is forgotten.
+  void dropSave(int token) => _l._docDropSave(_ws, token);
+
+  /// The name to show for the tab at `index`: its document's, its file's,
+  /// or the one given to it while untitled ('' for none).
+  String tabDisplayName(int index) => _l._take(_l._tabDisplayName(_ws, index));
+
+  /// Whether the tab at `index` is a document the system handed out
+  /// rather than a file.
+  bool tabIsDocument(int index) => _l._tabIsDocument(_ws, index);
 
   /// The tab's file path, or null for an untitled tab.
   String? tabPath(int index) {
@@ -1803,6 +1990,14 @@ class BrowserNoSuchFolder extends BrowserAction {
 /// the files (or names) to tell about: not found (kept in an untitled
 /// tab), changed on disk since, with a password (kept in an untitled tab),
 /// lost (couldn't be read) and failed (couldn't be opened).
+/// How [Workspace.prepareSave] encrypts: as before, to the key, or with
+/// a password (in the order the library numbers them).
+enum DocumentSave { auto, key, password }
+
+/// A document's bytes made for saving: written by the app, then
+/// [Workspace.finishSave] or [Workspace.dropSave] with the token.
+typedef PreparedSave = ({int token, Uint8List bytes, bool keyMade});
+
 typedef RestoreReport = ({
   int tabs,
   List<String> notFound,

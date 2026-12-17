@@ -56,11 +56,11 @@ use aued_core::settings::{self, Settings};
 use aued_core::strength::{self, Strength, Weakness};
 use aued_core::unsaved::{Session, Unsaved};
 use aued_core::BlockMove;
-use aued_core::{Buffer, GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
+use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 12;
+pub const API_VERSION: u32 = 13;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -242,6 +242,30 @@ unsafe fn file_op(ws: *mut Workspace, f: impl FnOnce(&mut Workspace) -> AuedStat
         return invalid("no workspace");
     }
     with_ws(ws, AuedStatus::Other, f)
+}
+
+/// The bytes at `ptr`/`len`, copied (none for a null pointer).
+unsafe fn in_bytes(ptr: *const u8, len: usize) -> Vec<u8> {
+    if ptr.is_null() || len == 0 {
+        return Vec::new();
+    }
+    std::slice::from_raw_parts(ptr, len).to_vec()
+}
+
+/// `bytes` handed out as an [`AuedStr`], freed with `aued_str_free`.
+fn out_bytes(bytes: Vec<u8>) -> AuedStr {
+    if bytes.is_empty() {
+        return AuedStr {
+            ptr: ptr::null_mut(),
+            len: 0,
+        };
+    }
+    let bytes = bytes.into_boxed_slice();
+    let len = bytes.len();
+    AuedStr {
+        ptr: Box::into_raw(bytes) as *mut u8,
+        len,
+    }
 }
 
 unsafe fn in_path(ptr: *const u8, len: usize) -> Option<PathBuf> {
@@ -1198,6 +1222,134 @@ pub unsafe extern "C" fn aued_tab_line_of(ws: *mut Workspace, index: usize, pos:
     with_ws(ws, 0, |ws| {
         ws.get(index).map_or(0, |doc| doc.screen_line_col(pos).0)
     })
+}
+
+// ---------------------------------------------------------------- documents
+
+/// Opens a document handed out by the system (Android's picker) from its
+/// `bytes`: its `address` (a `content://` URI) identifies it, and `name`
+/// is shown and decides whether it is an age file. A `password` (or an
+/// empty one for none) opens one encrypted with it. One already open just
+/// becomes the active tab. Statuses as for `aued_tab_open`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_open_document(
+    ws: *mut Workspace,
+    address: *const u8,
+    address_len: usize,
+    name: *const u8,
+    name_len: usize,
+    bytes: *const u8,
+    bytes_len: usize,
+    password: *const u8,
+    password_len: usize,
+    out_index: *mut usize,
+) -> AuedStatus {
+    let (Some(address), Some(name)) = (
+        in_str(address, address_len).filter(|a| !a.is_empty()),
+        in_str(name, name_len).filter(|n| !n.is_empty()),
+    ) else {
+        return invalid("the address or name is empty or not UTF-8");
+    };
+    let Some(password) = in_str(password, password_len) else {
+        return invalid("the password is not UTF-8");
+    };
+    let bytes = in_bytes(bytes, bytes_len);
+    file_op(ws, |ws| {
+        let opened = if password.is_empty() {
+            ws.open_document(address, name, bytes)
+        } else {
+            ws.open_document_with_password(address, name, bytes, password)
+        };
+        match opened {
+            Ok(index) => {
+                write(out_index, index);
+                AuedStatus::Ok
+            }
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+/// Makes the bytes to save the active tab as a document, for the app to
+/// write: to its own address, or (Save as) to `address`, named `name`
+/// (both empty for its own). `how`: 0 as before (an `.age` name to the
+/// key), 1 encrypted to the key, 2 with `password`. Gives a token for
+/// `aued_doc_finish_save` once written (or `aued_doc_drop_save` if not),
+/// the bytes (freed with `aued_str_free`) and whether the key was just
+/// made. A tab that is no document with no `address` is
+/// `InvalidArgument`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_prepare_save(
+    ws: *mut Workspace,
+    address: *const u8,
+    address_len: usize,
+    name: *const u8,
+    name_len: usize,
+    how: i32,
+    password: *const u8,
+    password_len: usize,
+    out_token: *mut u64,
+    out_bytes: *mut AuedStr,
+    out_key_made: *mut bool,
+) -> AuedStatus {
+    write(out_token, 0);
+    write(out_bytes, out_str(String::new()));
+    write(out_key_made, false);
+    let (Some(address), Some(name)) = (in_str(address, address_len), in_str(name, name_len)) else {
+        return invalid("the address or name is not UTF-8");
+    };
+    let to = match (address.is_empty(), name.is_empty()) {
+        (true, true) => None,
+        (false, false) => Some((address, name)),
+        _ => return invalid("give both the address and the name, or neither"),
+    };
+    let how = match how {
+        0 => SaveHow::Auto,
+        1 => SaveHow::Key,
+        2 => match in_str(password, password_len).filter(|p| !p.is_empty()) {
+            Some(p) => SaveHow::Password(p.to_string()),
+            None => return invalid("the password is empty or not UTF-8"),
+        },
+        _ => return invalid("no such way to save"),
+    };
+    file_op(ws, |ws| match ws.prepare_save(to, how) {
+        Ok((token, bytes, made)) => {
+            write(out_token, token);
+            write(out_bytes, self::out_bytes(bytes));
+            write(out_key_made, made);
+            AuedStatus::Ok
+        }
+        Err(e) => status_of(&e),
+    })
+}
+
+/// The bytes of the save `token` were written: its tab is saved (unless
+/// it changed meanwhile). False if there is no such save or tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_finish_save(ws: *mut Workspace, token: u64) -> bool {
+    with_ws(ws, false, |ws| ws.finish_save(token))
+}
+
+/// The bytes of the save `token` could not be written: it is forgotten.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_drop_save(ws: *mut Workspace, token: u64) {
+    with_ws(ws, (), |ws| ws.drop_save(token))
+}
+
+/// The name to show for the tab at `index`: its document's, its file's,
+/// or the one given to it while untitled (empty for none).
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_display_name(ws: *mut Workspace, index: usize) -> AuedStr {
+    with_ws(ws, out_str(String::new()), |ws| {
+        out_str(ws.display_name(index).unwrap_or_default())
+    })
+}
+
+/// Whether the tab at `index` is a document handed out by the system
+/// rather than a file.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_is_document(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.is_document(index))
 }
 
 // ---------------------------------------------------------------- files
@@ -3229,6 +3381,114 @@ mod tests {
             aued_workspace_free(ws);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_document_opens_from_bytes_and_saves_in_two_steps() {
+        let address = "content://docs/document/1";
+        let name = "notas.txt";
+        let take_bytes = |s: AuedStr| unsafe {
+            let bytes = if s.ptr.is_null() {
+                Vec::new()
+            } else {
+                std::slice::from_raw_parts(s.ptr, s.len).to_vec()
+            };
+            aued_str_free(s);
+            bytes
+        };
+        unsafe {
+            let ws = aued_workspace_new();
+            let mut index = 9;
+            assert_eq!(
+                aued_tab_open_document(
+                    ws,
+                    address.as_ptr(),
+                    address.len(),
+                    name.as_ptr(),
+                    name.len(),
+                    b"hola".as_ptr(),
+                    4,
+                    ptr::null(),
+                    0,
+                    &mut index,
+                ),
+                AuedStatus::Ok
+            );
+            assert_eq!(index, 0);
+            assert!(aued_tab_is_document(ws, 0));
+            assert_eq!(take(aued_tab_display_name(ws, 0)), "notas.txt");
+            assert_eq!(aued_doc_save(ws), AuedStatus::Other, "not to a path");
+            aued_doc_set_cursor(ws, 4);
+            assert!(insert(ws, "!"));
+
+            let (mut token, mut bytes, mut made) = (0, out_str(String::new()), true);
+            assert_eq!(
+                aued_doc_prepare_save(
+                    ws,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    0,
+                    ptr::null(),
+                    0,
+                    &mut token,
+                    &mut bytes,
+                    &mut made,
+                ),
+                AuedStatus::Ok
+            );
+            assert_eq!(take_bytes(bytes), b"hola!");
+            assert!(!made);
+            assert!(aued_doc_is_dirty(ws), "until written");
+            assert!(aued_doc_finish_save(ws, token));
+            assert!(!aued_doc_is_dirty(ws));
+
+            // Save as an untitled tab, then a failed write.
+            aued_tab_new(ws);
+            assert!(insert(ws, "nueva"));
+            let mut bytes = out_str(String::new());
+            assert_eq!(
+                aued_doc_prepare_save(
+                    ws,
+                    ptr::null(),
+                    0,
+                    ptr::null(),
+                    0,
+                    0,
+                    ptr::null(),
+                    0,
+                    &mut token,
+                    &mut bytes,
+                    &mut made,
+                ),
+                AuedStatus::InvalidArgument,
+                "untitled: where to?"
+            );
+            let (to, to_name) = ("content://docs/document/2", "nueva.txt");
+            assert_eq!(
+                aued_doc_prepare_save(
+                    ws,
+                    to.as_ptr(),
+                    to.len(),
+                    to_name.as_ptr(),
+                    to_name.len(),
+                    0,
+                    ptr::null(),
+                    0,
+                    &mut token,
+                    &mut bytes,
+                    &mut made,
+                ),
+                AuedStatus::Ok
+            );
+            assert_eq!(take_bytes(bytes), b"nueva");
+            aued_doc_drop_save(ws, token);
+            assert!(!aued_doc_finish_save(ws, token));
+            assert!(aued_doc_is_dirty(ws));
+            assert!(!aued_tab_is_document(ws, 1));
+            aued_workspace_free(ws);
+        }
     }
 
     #[test]

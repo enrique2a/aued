@@ -1,7 +1,9 @@
 // Calls the real Rust library through the bindings. Build it first:
 // `cargo build -p aued-ffi` in the repository root.
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:aued/src/aued_ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -33,6 +35,79 @@ void main() {
 
   test('only Windows tells a remote session', () {
     if (!Platform.isWindows) expect(lib.remoteSession(), isFalse);
+  });
+
+  test('a document opens from bytes and saves in two steps', () {
+    const address = 'content://docs/document/1';
+    final index = ws.openDocument(
+      address,
+      'notas.txt',
+      Uint8List.fromList(utf8.encode('hola')),
+    );
+    expect(ws.text, 'hola');
+    expect(ws.tabIsDocument(index), isTrue);
+    expect(ws.tabDisplayName(index), 'notas.txt');
+    expect(ws.tabPath(index), address);
+    expect(
+      ws.openDocument(address, 'notas.txt', Uint8List(0)),
+      index,
+      reason: 'already open',
+    );
+
+    ws.cursor = 4;
+    ws.insert('!');
+    var save = ws.prepareSave();
+    expect(utf8.decode(save.bytes), 'hola!');
+    expect(save.keyMade, isFalse);
+    expect(ws.isDirty, isTrue, reason: 'until written');
+    expect(ws.finishSave(save.token), isTrue);
+    expect(ws.isDirty, isFalse);
+
+    // Save as, encrypted with a password, then opened again with it.
+    ws.newTab();
+    ws.insert('secreto');
+    expect(
+      () => ws.prepareSave(),
+      throwsA(isA<AuedFileException>()),
+      reason: 'untitled: where to?',
+    );
+    save = ws.prepareSave(
+      address: 'content://docs/document/2',
+      name: 's.age',
+      how: DocumentSave.password,
+      password: 'x7#Kq9!mPz2w',
+    );
+    expect(utf8.decode(save.bytes.sublist(0, 6)), 'age-en');
+    ws.dropSave(save.token);
+    expect(ws.tabIsDocument(ws.activeTab), isFalse, reason: 'not written');
+    save = ws.prepareSave(
+      address: 'content://docs/document/2',
+      name: 's.age',
+      how: DocumentSave.password,
+      password: 'x7#Kq9!mPz2w',
+    );
+    expect(ws.finishSave(save.token), isTrue);
+    expect(ws.tabDisplayName(ws.activeTab), 's.age');
+
+    final other = lib.newWorkspace();
+    addTearDown(other.dispose);
+    expect(
+      () => other.openDocument('content://x', 's.age', save.bytes),
+      throwsA(
+        isA<AuedFileException>().having(
+          (e) => e.status,
+          'status',
+          AuedStatus.needsPassword,
+        ),
+      ),
+    );
+    other.openDocument(
+      'content://x',
+      's.age',
+      save.bytes,
+      password: 'x7#Kq9!mPz2w',
+    );
+    expect(other.text, 'secreto');
   });
 
   test('unsaved changes are kept and come back in a new run', () {
