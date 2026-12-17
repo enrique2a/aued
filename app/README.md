@@ -336,8 +336,16 @@ Work in progress. What works:
   a picked document back in place; a tab shows the name the system
   gives it, and Copy path copies that name (the system doesn't tell
   the folder). A Save as that is cancelled, or fails, takes away the
-  empty document the picker made. Picked documents are not in Open
-  recent or the reopened views yet.
+  empty document the picker made.
+- Picked documents, and those other apps open in aued with lasting
+  access, are in File ▸ Open recent (by name) and come back at the next
+  start like files: in their views, and with their unsaved changes,
+  saying so if one changed elsewhere meanwhile (aued compares a
+  fingerprint of its bytes). At start, aued reads them again first; one
+  gone, or no longer allowed, is not reopened, and its unsaved changes
+  come back in an untitled tab under its name. Android keeps access to
+  a limited number of documents, so aued gives back the access to those
+  no longer open or recent.
 - Other apps open documents in aued too: "Open with aued" from a file
   manager, Drive or a mail attachment (text, JSON, XML, scripts and
   `.age` files), and Share (one or more documents, or text, which goes
@@ -525,7 +533,9 @@ is in `android/app/src/main/kotlin/com/aurlen/aued/MainActivity.kt`
 apps send (`ACTION_VIEW`, `ACTION_EDIT`, `ACTION_SEND` and
 `ACTION_SEND_MULTIPLE`, with the intent filters in
 `AndroidManifest.xml`) is read there too and handed to Dart; the
-activity is `singleTask`, so it is always the same aued.
+activity is `singleTask`, so it is always the same aued. At start it
+reads again the documents the last run left (`readDocuments`) and gives
+back the access to unused ones (`tidyAccess`).
 
 ## Test
 

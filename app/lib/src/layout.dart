@@ -6,8 +6,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'aued_ffi.dart';
+import 'recent.dart' show documentEntry, splitEntry;
+import 'storage.dart' show PickedDocument;
 
-/// One view as saved: its files, in tab order, and the one it shows.
+/// One view as saved: its files, in tab order, and the one it shows. A
+/// document the system handed out is its [documentEntry].
 class SavedView {
   const SavedView(this.files, this.shown);
 
@@ -44,6 +47,9 @@ class SavedLayout {
     String? kept(int index) {
       final path = ws.tabPath(index);
       if (path == null || ws.tabHasPassword(index)) return null;
+      if (ws.tabIsDocument(index)) {
+        return documentEntry(path, ws.tabDisplayName(index));
+      }
       return File(path).existsSync() ? path : null;
     }
 
@@ -60,6 +66,14 @@ class SavedLayout {
       ],
     );
   }
+
+  /// The addresses of the documents in the views, to read before
+  /// [restoreLayout].
+  List<String> documentAddresses() => [
+    for (final view in views)
+      for (final file in view.files)
+        if (splitEntry(file).name != null) splitEntry(file).path,
+  ];
 
   String encode() => jsonEncode({
     'columns': columns,
@@ -134,8 +148,15 @@ class SavedLayout {
 /// empty tab). With `reopen`, each view's files open in it, showing the
 /// one it showed; else each view shows the tab active at start. The
 /// files given at start go to the view being edited, the active one
-/// shown. Returns how many files could not be opened.
-int restoreLayout(Workspace ws, SavedLayout layout, {required bool reopen}) {
+/// shown. A document opens from `documents`, read before by address; one
+/// missing there counts as not opened. Returns how many files could not
+/// be opened.
+int restoreLayout(
+  Workspace ws,
+  SavedLayout layout, {
+  required bool reopen,
+  Map<String, PickedDocument> documents = const {},
+}) {
   if (ws.viewCount != 1) return 0;
   final startup = [for (var i = 0; i < ws.tabCount; i++) ws.tabId(i)];
   final active = ws.tabId(ws.activeTab);
@@ -167,15 +188,29 @@ int restoreLayout(Workspace ws, SavedLayout layout, {required bool reopen}) {
     for (var g = 0; g < count && g < layout.views.length; g++) {
       final saved = layout.views[g];
       ws.focusView(g);
-      for (final path in saved.files) {
+      for (final entry in saved.files) {
+        final (:path, :name) = splitEntry(entry);
         try {
-          ws.open(path);
+          if (name == null) {
+            ws.open(path);
+          } else {
+            final doc = documents[path];
+            if (doc == null) {
+              failed++;
+            } else {
+              ws.openDocument(path, doc.name, doc.bytes);
+            }
+          }
         } on AuedFileException {
           failed++;
         }
       }
+      final shown = switch (saved.shown) {
+        final entry? => splitEntry(entry).path,
+        null => null,
+      };
       for (final i in ws.groupTabs(g)) {
-        if (saved.shown != null && ws.tabPath(i) == saved.shown) {
+        if (shown != null && ws.tabPath(i) == shown) {
           ws.switchTab(i);
           break;
         }

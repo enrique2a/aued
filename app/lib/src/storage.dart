@@ -15,11 +15,17 @@ sealed class Incoming {
 }
 
 /// A document to open; `writable` false when the sender allows reading
-/// only.
+/// only, `kept` when aued may read it again in later runs (so it goes to
+/// the recent files).
 class IncomingDocument extends Incoming {
-  const IncomingDocument(this.document, {required this.writable});
+  const IncomingDocument(
+    this.document, {
+    required this.writable,
+    this.kept = false,
+  });
   final PickedDocument document;
   final bool writable;
+  final bool kept;
 }
 
 /// Text shared to aued.
@@ -96,6 +102,31 @@ class Storage {
         'bytes': bytes,
       });
 
+  /// Reads again the documents at `addresses`, kept from earlier runs:
+  /// those that could be read, with their names now; one gone, or no
+  /// longer allowed, is left out.
+  Future<List<PickedDocument>> readDocuments(List<String> addresses) async {
+    final items =
+        await _channel.invokeListMethod<Map<Object?, Object?>>(
+          'readDocuments',
+          {'addresses': addresses},
+        ) ??
+        const [];
+    return [
+      for (final item in items)
+        (
+          address: item['address']! as String,
+          name: item['name']! as String,
+          bytes: item['bytes']! as Uint8List,
+        ),
+    ];
+  }
+
+  /// Gives back the access kept to every document but those at `keep`
+  /// (Android keeps a limited number).
+  Future<void> tidyAccess(List<String> keep) =>
+      _channel.invokeMethod<void>('tidyAccess', {'keep': keep});
+
   /// What other apps sent before the app was ready; from now on, they go
   /// to the handler set with [onIncoming].
   Future<List<Incoming>> incoming() async {
@@ -122,11 +153,15 @@ class Storage {
 
   static Incoming _incoming(Map<Object?, Object?> item) =>
       switch (item['kind']) {
-        'document' => IncomingDocument((
-          address: item['address']! as String,
-          name: item['name']! as String,
-          bytes: item['bytes']! as Uint8List,
-        ), writable: item['writable'] == true),
+        'document' => IncomingDocument(
+          (
+            address: item['address']! as String,
+            name: item['name']! as String,
+            bytes: item['bytes']! as Uint8List,
+          ),
+          writable: item['writable'] == true,
+          kept: item['kept'] == true,
+        ),
         'text' => IncomingText(item['text']! as String),
         _ => IncomingError('${item['error']}'),
       };

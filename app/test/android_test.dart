@@ -74,6 +74,29 @@ class FakeStorage implements Storage {
     written[address] = bytes;
   }
 
+  /// The documents kept from earlier runs that can still be read, by
+  /// address.
+  final Map<String, PickedDocument> stored = {};
+
+  /// The addresses asked for with readDocuments, each call's.
+  final List<List<String>> reads = [];
+
+  /// The addresses whose access was kept at the last tidyAccess.
+  List<String>? tidied;
+
+  @override
+  Future<List<PickedDocument>> readDocuments(List<String> addresses) async {
+    _noPicker();
+    reads.add(addresses);
+    return [for (final a in addresses) ?stored[a]];
+  }
+
+  @override
+  Future<void> tidyAccess(List<String> keep) async {
+    _noPicker();
+    tidied = keep;
+  }
+
   /// What other apps sent before the app asked.
   List<Incoming> pending = [];
 

@@ -355,16 +355,28 @@ class EditorViewState extends State<EditorView>
   /// left (its tabs, or only those with changes when files aren't
   /// reopened), and starts keeping. Says how it went.
   void _openUnsaved() {
+    final store = _takeUnsaved();
+    if (store != null) _restoreUnsaved(store);
+  }
+
+  /// The store of unsaved changes, opened but not restored yet; null if
+  /// not kept, or it couldn't be opened (said on the status line).
+  UnsavedStore? _takeUnsaved() {
     final open = widget.openUnsaved;
-    if (open == null || !_keepUnsaved || _unsaved != null) return;
-    final tr = widget.tr;
+    if (open == null || !_keepUnsaved || _unsaved != null) return null;
     try {
-      _unsaved = open();
+      return open();
     } on AuedFileException catch (e) {
-      _message ??= tr('unsaved-open-failed', {'error': e.message});
-      return;
+      _message ??= widget.tr('unsaved-open-failed', {'error': e.message});
+      return null;
     }
-    final report = _unsaved!.restore(_ws, all: _reopenFiles);
+  }
+
+  /// Brings back what `store` holds and starts keeping into it.
+  void _restoreUnsaved(UnsavedStore store) {
+    final tr = widget.tr;
+    _unsaved = store;
+    final report = store.restore(_ws, all: _reopenFiles);
     if (report.tabs > 0) {
       _message = tr('unsaved-restored', {'count': '${report.tabs}'});
     }
@@ -476,9 +488,22 @@ class EditorViewState extends State<EditorView>
     );
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
-    // Before the views: their files then go back to them.
-    _openUnsaved();
-    _restoreLayout();
+    // Before the views: their files then go back to them. On Android,
+    // documents kept from the last run are read first, if there are any.
+    final store = _takeUnsaved();
+    final storage = widget.storage;
+    final wanted = {
+      ...?store?.documents(),
+      if (_reopenFiles) ...?_savedLayout()?.documentAddresses(),
+    }.toList();
+    if (storage == null || wanted.isEmpty) {
+      if (store != null) _restoreUnsaved(store);
+      _restoreLayout();
+      _startReceiving();
+    } else {
+      _restoring = true;
+      unawaited(_restoreWithDocuments(storage, store, wanted));
+    }
     if (widget.askPasswords.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
         for (final path in widget.askPasswords) {
@@ -487,19 +512,78 @@ class EditorViewState extends State<EditorView>
         }
       });
     }
-    // What other apps sent: after the restored tabs, so it is added to
-    // them, not replaced.
-    final storage = widget.storage;
-    if (storage != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) async {
-        if (!mounted) return;
-        storage.onIncoming(_receive);
-        try {
-          await _receive(await storage.incoming());
-        } on MissingPluginException {
-          // No Android here.
+  }
+
+  /// The start is still reading documents to restore: nothing is kept
+  /// yet, so the last run's views and changes aren't written over.
+  bool _restoring = false;
+
+  /// Restores unsaved changes and views once the documents at `wanted`
+  /// are read; then takes what other apps sent.
+  Future<void> _restoreWithDocuments(
+    Storage storage,
+    UnsavedStore? store,
+    List<String> wanted,
+  ) async {
+    var read = <PickedDocument>[];
+    try {
+      read = await storage.readDocuments(wanted);
+    } on MissingPluginException {
+      // No Android here: none can be read.
+    } on PlatformException {
+      // Counted as not found.
+    }
+    if (!mounted) {
+      store?.dispose();
+      return;
+    }
+    setState(() {
+      if (store != null) {
+        for (final doc in read) {
+          store.addDocument(doc.address, doc.bytes);
         }
-      });
+        _restoreUnsaved(store);
+      }
+      _restoreLayout({for (final doc in read) doc.address: doc});
+      _restoring = false;
+    });
+    _startReceiving();
+  }
+
+  /// What other apps sent: after the restored tabs, so it is added to
+  /// them, not replaced. Then the access to documents no longer used is
+  /// given back.
+  void _startReceiving() {
+    final storage = widget.storage;
+    if (storage == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      storage.onIncoming(_receive);
+      try {
+        await _receive(await storage.incoming());
+      } on MissingPluginException {
+        return; // No Android here.
+      }
+      if (mounted) await _tidyAccess();
+    });
+  }
+
+  /// Keeps access only to the documents in the recent files or open.
+  Future<void> _tidyAccess() async {
+    final storage = widget.storage;
+    if (storage == null) return;
+    final keep = {
+      for (final entry in widget.recent?.list() ?? const <String>[])
+        if (splitEntry(entry).name != null) splitEntry(entry).path,
+      for (var i = 0; i < _ws.tabCount; i++)
+        if (_ws.tabIsDocument(i)) ?_ws.tabPath(i),
+    };
+    try {
+      await storage.tidyAccess(keep.toList());
+    } on MissingPluginException {
+      // No Android here.
+    } on PlatformException {
+      // Tried again next start.
     }
   }
 
@@ -1108,7 +1192,7 @@ class EditorViewState extends State<EditorView>
 
   /// Opens a picked document in a tab, or switches to its tab; asks the
   /// password of one that has one, again after a wrong one.
-  Future<bool> _openDocument(PickedDocument doc) async {
+  Future<bool> _openDocument(PickedDocument doc, {bool remember = true}) async {
     final tr = widget.tr;
     var password = '';
     var wrong = false;
@@ -1145,6 +1229,7 @@ class EditorViewState extends State<EditorView>
         wrong = true;
         continue;
       }
+      if (remember) widget.recent?.addDocument(doc.address, doc.name);
       _say(tr('opened', {'file': doc.name}));
       return true;
     }
@@ -1161,12 +1246,14 @@ class EditorViewState extends State<EditorView>
     for (final item in items) {
       if (!mounted) return;
       switch (item) {
-        case IncomingDocument(:final document, :final writable):
+        case IncomingDocument(:final document, :final writable, :final kept):
           final open = [
             for (var i = 0; i < _ws.tabCount; i++)
               if (_ws.tabPath(i) == document.address) i,
           ];
-          if (!await _openDocument(document) || !mounted) continue;
+          if (!await _openDocument(document, remember: kept) || !mounted) {
+            continue;
+          }
           if (!writable && open.isEmpty) {
             final tab = _ws.activeTab;
             _readOnlyDocuments.add(_ws.tabId(tab));
@@ -1310,7 +1397,10 @@ class EditorViewState extends State<EditorView>
     }
     _ws.finishSave(prepared.token);
     // A copy of its own now: it may be written.
-    if (to != null) _readOnlyDocuments.remove(_ws.tabId(tab));
+    if (to != null) {
+      _readOnlyDocuments.remove(_ws.tabId(tab));
+      widget.recent?.addDocument(to.address, to.name);
+    }
     if (!mounted) return true;
     _say(switch ((prepared.keyMade, how)) {
       (true, _) => tr('key-created', {'file': name, 'path': _ws.keyPath!}),
@@ -1877,20 +1967,30 @@ class EditorViewState extends State<EditorView>
 
   /// The views as they were last time, with their files if Reopen files
   /// at start is on; else, from older settings, a split in two.
-  void _restoreLayout() {
+  /// The views saved last time, if any.
+  SavedLayout? _savedLayout() => SavedLayout.decode(
+    widget.preferences?[_layoutSetting],
+    maxColumns: _ws.maxGroupColumns,
+    maxRows: _ws.maxGroupRows,
+  );
+
+  /// The views as they were last time; documents in them open from
+  /// `documents`, read before.
+  void _restoreLayout([Map<String, PickedDocument> documents = const {}]) {
     _layoutSaved = widget.preferences?[_layoutSetting];
-    final layout = SavedLayout.decode(
-      _layoutSaved,
-      maxColumns: _ws.maxGroupColumns,
-      maxRows: _ws.maxGroupRows,
-    );
+    final layout = _savedLayout();
     // A phone splits in two, one above the other, at most.
     final fits =
         layout != null &&
         (!touchPlatform ||
             layout.columns.length == 1 && layout.columns.first <= 2);
     if (fits) {
-      final failed = restoreLayout(_ws, layout, reopen: _reopenFiles);
+      final failed = restoreLayout(
+        _ws,
+        layout,
+        reopen: _reopenFiles,
+        documents: documents,
+      );
       _columnShares = [...layout.widths];
       for (var c = 0; c < layout.heights.length; c++) {
         _rowShares[c] = [...layout.heights[c]];
@@ -1910,7 +2010,12 @@ class EditorViewState extends State<EditorView>
   /// being edited), keeps them for next time. Nothing is written for one
   /// view with no files, until something else was.
   void _keepLayout() {
-    if (widget.preferences == null || _layoutPending || _resizing) return;
+    if (widget.preferences == null ||
+        _layoutPending ||
+        _resizing ||
+        _restoring) {
+      return;
+    }
     _layoutPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _layoutPending = false;
@@ -3809,9 +3914,14 @@ class EditorViewState extends State<EditorView>
 
   /// File ▸ Open recent ▸ a file. One that is gone is taken out of the
   /// list, with a message.
-  void _openRecentFile(String path) {
+  void _openRecentFile(String entry) {
     final recent = widget.recent;
     if (recent == null) return;
+    final (:path, :name) = splitEntry(entry);
+    if (name != null) {
+      unawaited(_openRecentDocument(path, name));
+      return;
+    }
     if (_ws.lib.pathKind(path) != PathKind.file) {
       recent.remove(path);
       _say(widget.tr('recent-missing', {'file': shortName(path)}));
@@ -3819,6 +3929,34 @@ class EditorViewState extends State<EditorView>
     } else {
       if (_browser != null) _closeBrowser();
       _openFile(path);
+    }
+  }
+
+  /// File ▸ Open recent ▸ a document the system handed out, read again.
+  /// One gone, or no longer allowed, leaves the list, with a message.
+  Future<void> _openRecentDocument(String address, String name) async {
+    final storage = widget.storage;
+    if (storage == null) return;
+    var read = <PickedDocument>[];
+    try {
+      read = await storage.readDocuments([address]);
+    } on MissingPluginException {
+      // No Android here: as if gone.
+    } on PlatformException {
+      // The same.
+    }
+    if (!mounted) return;
+    if (read.isEmpty) {
+      widget.recent?.remove(address);
+      _say(widget.tr('recent-missing', {'file': name}));
+      _focusEditor();
+      return;
+    }
+    if (_browser != null) _closeBrowser();
+    await _openDocument(read.first);
+    if (mounted) {
+      setState(() {});
+      _focusEditor();
     }
   }
 
@@ -5525,11 +5663,11 @@ class EditorViewState extends State<EditorView>
               if (_recentFiles.isEmpty)
                 MenuCommand('recent-none', tr('recent-none'), null),
               for (final (i, file) in _recentFiles.indexed)
-                MenuCommand(
-                  'recent-$i',
-                  '${shortName(file)} — ${folderOf(file)}',
-                  () => _openRecentFile(file),
-                ),
+                MenuCommand('recent-$i', switch (splitEntry(file)) {
+                  (name: final name?, path: _) => name,
+                  (:final path, name: null) =>
+                    '${shortName(path)} — ${folderOf(path)}',
+                }, () => _openRecentFile(file)),
             ]),
           item('menu-open-files', _openFiles),
           const MenuLine(),

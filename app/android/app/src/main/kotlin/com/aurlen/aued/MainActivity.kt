@@ -84,7 +84,7 @@ class MainActivity : FlutterActivity() {
                 items.add(
                     try {
                         val writable = grantsWrite || canWrite(uri)
-                        keep(uri, writable)
+                        val kept = keep(uri, writable)
                         val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
                             ?: throw java.io.IOException("can't read $uri")
                         mapOf(
@@ -93,6 +93,7 @@ class MainActivity : FlutterActivity() {
                             "name" to nameOf(uri),
                             "bytes" to bytes,
                             "writable" to writable,
+                            "kept" to kept,
                         )
                     } catch (e: Exception) {
                         mapOf("kind" to "error", "error" to (e.message ?: e.toString()))
@@ -156,6 +157,12 @@ class MainActivity : FlutterActivity() {
                         result,
                     )
                     "deleteDocument" -> deleteDocument(call.argument<String>("address")!!, result)
+                    "readDocuments" ->
+                        readDocuments(call.argument<List<String>>("addresses")!!, result)
+                    "tidyAccess" -> {
+                        tidyAccess(call.argument<List<String>>("keep")!!)
+                        result.success(null)
+                    }
                     "incoming" -> {
                         dartListening = true
                         result.success(incoming.toList())
@@ -261,13 +268,54 @@ class MainActivity : FlutterActivity() {
      * Keeps access to the document across runs, where the sender allows it:
      * reading, and writing if `write`.
      */
-    private fun keep(uri: Uri, write: Boolean = true) {
+    private fun keep(uri: Uri, write: Boolean = true): Boolean {
         val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
             if (write) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
-        try {
+        return try {
             contentResolver.takePersistableUriPermission(uri, flags)
+            true
         } catch (e: SecurityException) {
-            // Only for this run, then.
+            false // Only for this run, then.
+        }
+    }
+
+    /**
+     * Reads the documents at `addresses` again (kept from an earlier run),
+     * off the main thread: the name and bytes of each one that could be
+     * read; one gone, or no longer allowed, is left out.
+     */
+    private fun readDocuments(addresses: List<String>, result: MethodChannel.Result) {
+        Thread {
+            val read = mutableListOf<Map<String, Any>>()
+            for (address in addresses) {
+                try {
+                    val uri = Uri.parse(address)
+                    val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                        ?: continue
+                    read.add(mapOf("address" to address, "name" to nameOf(uri), "bytes" to bytes))
+                } catch (e: Exception) {
+                    // Left out.
+                }
+            }
+            main.post { result.success(read) }
+        }.start()
+    }
+
+    /**
+     * Gives back the access kept to documents not in `keep` (Android
+     * keeps a limited number), so it never runs out.
+     */
+    private fun tidyAccess(keep: List<String>) {
+        val wanted = keep.toSet()
+        for (permission in contentResolver.persistedUriPermissions) {
+            if (permission.uri.toString() in wanted) continue
+            val flags = (if (permission.isReadPermission) Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or
+                if (permission.isWritePermission) Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0
+            try {
+                contentResolver.releasePersistableUriPermission(permission.uri, flags)
+            } catch (e: SecurityException) {
+                // Already gone.
+            }
         }
     }
 
