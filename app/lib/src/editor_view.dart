@@ -404,6 +404,41 @@ class EditorViewState extends State<EditorView>
     }
   }
 
+  /// Whether the store was let go by [_releaseUnsaved] while the app
+  /// stays.
+  bool _released = false;
+
+  /// Writes what changed and lets the store's folder go, as the app ends:
+  /// on Android the process may outlive the app, and its next start (in
+  /// the same process) would find the folder still held and restore
+  /// nothing.
+  void _releaseUnsaved() {
+    final store = _unsaved;
+    if (store == null) return;
+    _keepTimer?.cancel();
+    _keepTimer = null;
+    try {
+      store.keep(_ws);
+    } on AuedFileException {
+      // Kept as far as it could be.
+    }
+    store.dispose();
+    _unsaved = null;
+    _released = true;
+  }
+
+  /// Back after [_releaseUnsaved] with the same tabs (Android brought the
+  /// app back after all): keeps into the store again, restoring nothing.
+  void _takeBackUnsaved() {
+    if (!_released) return;
+    _released = false;
+    final store = _takeUnsaved();
+    if (store == null) return;
+    _unsaved = store;
+    _keepTimer = Timer.periodic(const Duration(seconds: 3), (_) => _keepNow());
+    _keepNow();
+  }
+
   /// Whether the tab at `index` has its changes kept, so quitting needn't
   /// ask about it.
   bool _isKept(int index) => _unsaved?.isKept(_ws, index) ?? false;
@@ -483,7 +518,14 @@ class EditorViewState extends State<EditorView>
       onExitRequested: _onExitRequested,
       // Leaving the foreground (a phone may then close the app unasked).
       onStateChange: (state) {
-        if (state != AppLifecycleState.resumed) _keepNow();
+        switch (state) {
+          case AppLifecycleState.resumed:
+            _takeBackUnsaved();
+          case AppLifecycleState.detached:
+            _releaseUnsaved();
+          default:
+            _keepNow();
+        }
       },
     );
     WidgetsBinding.instance.addObserver(this);
@@ -5381,6 +5423,7 @@ class EditorViewState extends State<EditorView>
   Future<void> _quit() async {
     if (!canQuit || !await confirmQuit()) return;
     if (touchPlatform) {
+      _releaseUnsaved();
       await SystemNavigator.pop();
     } else {
       await exitApp();

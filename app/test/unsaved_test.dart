@@ -119,6 +119,69 @@ void main() {
     await stop(tester);
   }, variant: desktop);
 
+  testWidgets('Android: Back writes the changes and lets their folder go, '
+      'so the next start in the same process finds them', (tester) async {
+    final popped = <String>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        popped.add(call.method);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        null,
+      ),
+    );
+    final (ws, _) = await start(tester);
+    ws.insert('sin guardar');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(popped, contains('SystemNavigator.pop'));
+
+    // The old app is never disposed (Android kept the process); a new
+    // start must still get the folder.
+    final store = lib.openUnsaved(settings);
+    addTearDown(store.dispose);
+    final next = lib.newWorkspace();
+    workspaces.add(next);
+    expect(store.restore(next).tabs, 1);
+    expect(next.text, 'sin guardar');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Android: detached lets the folder go; brought back, it keeps '
+      'again', (tester) async {
+    final (ws, view) = await start(tester);
+    ws.insert('uno');
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.detached,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump();
+    var store = lib.openUnsaved(settings);
+    final other = lib.newWorkspace();
+    workspaces.add(other);
+    expect(store.restore(other).tabs, 1, reason: 'written and let go');
+    store.dispose();
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    // The app holds its folder again: another start gets an empty one.
+    store = lib.openUnsaved(settings);
+    addTearDown(store.dispose);
+    final third = lib.newWorkspace();
+    workspaces.add(third);
+    expect(store.restore(third).tabs, 0, reason: 'held by the app');
+    expect(await view.confirmQuit(), isTrue, reason: 'kept, so not asked');
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('a password tab without a key is still asked about, alone; '
       'closing a tab still asks', (tester) async {
     var (ws, s) = await start(tester);
