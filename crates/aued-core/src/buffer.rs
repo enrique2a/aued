@@ -8,8 +8,10 @@ use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 use crate::crypt::{self, Encryption, Keys, Password};
 
 mod block;
+mod document;
 mod lines;
 pub use block::{Block, BlockMove};
+pub use document::{PreparedSave, SaveHow};
 
 /// A recorded change, kept so it can be inverted for undo/redo.
 ///
@@ -101,6 +103,10 @@ pub struct Buffer {
     /// Grows with every change to the text, undo and redo included, so
     /// whoever keeps a copy can tell it is out of date.
     revision: u64,
+    /// For a document handed out by the system (see
+    /// [`Buffer::open_document`]), its name; `path` then holds its
+    /// address, which is no path on disk.
+    document: Option<String>,
 }
 
 /// Where a view of a document has its cursor, mark and column selection.
@@ -127,6 +133,7 @@ impl Buffer {
             block: None,
             parked: Vec::new(),
             revision: 0,
+            document: None,
         }
     }
 
@@ -166,7 +173,17 @@ impl Buffer {
         path: &Path,
         decrypt: impl FnOnce(&[u8]) -> io::Result<(String, Encryption)>,
     ) -> io::Result<Self> {
-        let bytes = fs::read(path)?;
+        let mut buffer = Self::decode(fs::read(path)?, decrypt)?;
+        buffer.path = Some(path.to_path_buf());
+        Ok(buffer)
+    }
+
+    /// A buffer of `bytes`, UTF-8 text or an age file opened with
+    /// `decrypt`; it has no path yet.
+    fn decode(
+        bytes: Vec<u8>,
+        decrypt: impl FnOnce(&[u8]) -> io::Result<(String, Encryption)>,
+    ) -> io::Result<Self> {
         let mut buffer = Self::new();
         let text = if crypt::is_age(&bytes) {
             let (text, encryption) = decrypt(&bytes)?;
@@ -176,7 +193,6 @@ impl Buffer {
             String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
         };
         buffer.rope = Rope::from_str(&text);
-        buffer.path = Some(path.to_path_buf());
         Ok(buffer)
     }
 
@@ -222,6 +238,12 @@ impl Buffer {
     /// Fails with [`io::ErrorKind::InvalidInput`] if the buffer has no path
     /// yet; use [`Buffer::save_as`] for that.
     pub fn save(&mut self) -> io::Result<()> {
+        if self.document.is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a document is saved through the system",
+            ));
+        }
         let path = self.path.clone().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -296,6 +318,7 @@ impl Buffer {
             }
         }
         self.path = Some(path.to_path_buf());
+        self.document = None;
         self.saved_at = Some(self.undo_stack.len());
         self.group_open = false;
         Ok(())

@@ -14,7 +14,7 @@ pub mod strength;
 pub mod unsaved;
 mod workspace;
 
-pub use buffer::{Block, BlockMove, Buffer, Caret};
+pub use buffer::{Block, BlockMove, Buffer, Caret, PreparedSave, SaveHow};
 pub use workspace::{GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 pub const NAME: &str = "aued-core";

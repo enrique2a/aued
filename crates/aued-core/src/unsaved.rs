@@ -199,13 +199,25 @@ impl Unsaved {
                 }
             }
             let buffer = ws.get(index).expect("a tab");
+            // A document's address is no path: for now its changes come
+            // back in an untitled tab with its name, and a clean one not
+            // at all.
+            let (path, name) = match buffer.document_name() {
+                Some(_) if kept.copy.is_none() => {
+                    live.insert(id, kept);
+                    continue;
+                }
+                Some(doc) => (None, Some(doc.to_string())),
+                None => (buffer.path().map(Path::to_path_buf), name),
+            };
             tabs.push(SessionTab {
-                path: buffer.path().map(Path::to_path_buf),
+                path,
                 name,
                 cursor: buffer.cursor(),
                 file: kept
                     .copy
                     .as_ref()
+                    .filter(|_| buffer.document_name().is_none())
                     .and_then(|_| buffer.path().and_then(file_stamp)),
                 password: buffer.has_password(),
                 copy: kept.copy.clone(),
@@ -605,6 +617,39 @@ mod tests {
 
     fn texts(ws: &Workspace) -> Vec<String> {
         (0..ws.len()).map(|i| ws.get(i).unwrap().text()).collect()
+    }
+
+    #[test]
+    fn a_document_with_changes_comes_back_untitled_under_its_name() {
+        let base = temp_dir("documents");
+        let mut ws = workspace(&base);
+        let (mut store, _) = Unsaved::open(&base).unwrap();
+        let changed = ws
+            .open_document("content://d/1", "notas.txt", b"uno".to_vec())
+            .unwrap();
+        ws.get_mut(changed).unwrap().insert("nuevo ");
+        ws.new_tab();
+        ws.open_document("content://d/2", "igual.txt", b"dos".to_vec())
+            .unwrap();
+        store.keep(&mut ws, false).unwrap();
+        assert!(store.all_kept(&ws));
+        drop(store);
+
+        let (store, last) = Unsaved::open(&base).unwrap();
+        assert_eq!(last.tabs.len(), 1, "the clean one isn't kept");
+        assert_eq!(last.tabs[0].path, None, "no address as a path");
+        let mut again = workspace(&base);
+        let report = store.restore(&mut again, &last, true);
+        assert_eq!(
+            report,
+            Restored {
+                tabs: 1,
+                ..Restored::default()
+            }
+        );
+        assert_eq!(texts(&again), ["nuevo uno"]);
+        assert_eq!(again.tab_name(0), Some("notas.txt"));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use crate::buffer::{Buffer, Caret};
+use crate::buffer::{Buffer, Caret, PreparedSave, SaveHow};
 use crate::crypt::Keys;
 
 mod groups;
@@ -40,6 +40,9 @@ pub struct Workspace {
     next_view: u32,
     /// The key for encrypted files; none until [`Workspace::use_key_file`].
     keys: Keys,
+    /// Saves of documents made but not yet written, by token, with the
+    /// id of the tab each is for (see [`Workspace::prepare_save`]).
+    pending: Vec<(u64, u64, PreparedSave)>,
 }
 
 /// What the workspace keeps about a tab besides its document.
@@ -91,6 +94,7 @@ impl Workspace {
             focused: 0,
             next_view: 1,
             keys: Keys::new(None),
+            pending: Vec::new(),
         }
     }
 
@@ -123,6 +127,104 @@ impl Workspace {
         }
         let buffer = Buffer::open_with_password(path, password)?;
         Ok(self.add(buffer))
+    }
+
+    /// Opens the document at `address`, named `name`, from its `bytes`
+    /// (see [`Buffer::open_document`]); one already open just becomes the
+    /// active tab.
+    pub fn open_document(
+        &mut self,
+        address: &str,
+        name: &str,
+        bytes: Vec<u8>,
+    ) -> io::Result<usize> {
+        if let Some(index) = self.find(Path::new(address)) {
+            self.switch_to(index);
+            return Ok(index);
+        }
+        let buffer = Buffer::open_document(address, name, bytes, &mut self.keys)?;
+        Ok(self.add(buffer))
+    }
+
+    /// Like [`Workspace::open_document`], for one encrypted with
+    /// `password`.
+    pub fn open_document_with_password(
+        &mut self,
+        address: &str,
+        name: &str,
+        bytes: Vec<u8>,
+        password: &str,
+    ) -> io::Result<usize> {
+        if let Some(index) = self.find(Path::new(address)) {
+            self.switch_to(index);
+            return Ok(index);
+        }
+        let buffer = Buffer::open_document_with_password(address, name, bytes, password)?;
+        Ok(self.add(buffer))
+    }
+
+    /// Makes the bytes to save the active tab as a document (see
+    /// [`Buffer::prepare_document_save`]): a token for
+    /// [`Workspace::finish_save`] once they are written, the bytes, and
+    /// whether the key was just made.
+    pub fn prepare_save(
+        &mut self,
+        to: Option<(&str, &str)>,
+        how: SaveHow,
+    ) -> io::Result<(u64, Vec<u8>, bool)> {
+        let mut prepared =
+            self.buffers[self.active].prepare_document_save(to, how, &mut self.keys)?;
+        let bytes = std::mem::take(&mut prepared.bytes);
+        let key_created = prepared.key_created;
+        let token = self.fresh_id();
+        self.pending
+            .push((token, self.tabs[self.active].id, prepared));
+        Ok((token, bytes, key_created))
+    }
+
+    /// The bytes of the save `token` were written: its tab, if still open,
+    /// is saved there. False if there is no such save or tab.
+    pub fn finish_save(&mut self, token: u64) -> bool {
+        let Some(at) = self.pending.iter().position(|(t, _, _)| *t == token) else {
+            return false;
+        };
+        let (_, id, prepared) = self.pending.remove(at);
+        match self.index_of(id) {
+            Some(index) => {
+                self.buffers[index].finish_document_save(prepared);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The save `token` was not written: it is forgotten.
+    pub fn drop_save(&mut self, token: u64) {
+        self.pending.retain(|(t, _, _)| *t != token);
+    }
+
+    /// The name to show for the tab at `index`: its document's, its
+    /// file's, or the one given to it while untitled.
+    pub fn display_name(&self, index: usize) -> Option<String> {
+        let buffer = self.buffers.get(index)?;
+        if let Some(name) = buffer.document_name() {
+            return Some(name.to_string());
+        }
+        match buffer.path() {
+            Some(path) => Some(path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            )),
+            None => self.tab_name(index).map(str::to_string),
+        }
+    }
+
+    /// Whether the tab at `index` is a document handed out by the system
+    /// rather than a file (see [`Buffer::open_document`]).
+    pub fn is_document(&self, index: usize) -> bool {
+        self.buffers
+            .get(index)
+            .is_some_and(|b| b.document_name().is_some())
     }
 
     /// Uses the key file at `path` for encrypted files, made by the first
@@ -272,6 +374,12 @@ impl Workspace {
         let Some(buffer) = self.buffers.get_mut(index) else {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "no such tab"));
         };
+        if buffer.document_name().is_some() {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "a document can't be renamed here",
+            ));
+        }
         let Some(old) = buffer.path().map(Path::to_path_buf) else {
             self.tabs[index].name = Some(name.to_string());
             return Ok(());
