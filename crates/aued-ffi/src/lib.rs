@@ -60,7 +60,7 @@ use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 13;
+pub const API_VERSION: u32 = 14;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -2090,6 +2090,39 @@ pub unsafe extern "C" fn aued_unsaved_free(h: *mut UnsavedStore) {
     }
 }
 
+/// The addresses of the last session's documents (see
+/// `aued_tab_open_document`) whose bytes [`aued_unsaved_restore`] needs,
+/// separated by NUL bytes; empty if none. Hand each one read with
+/// [`aued_unsaved_add_document`]; one not handed counts as not found.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_documents(h: *mut UnsavedStore) -> AuedStr {
+    let list = with_unsaved(h, Vec::new(), |h| h.session.document_addresses());
+    out_str(list.join("\0"))
+}
+
+/// Gives the bytes of the document at `address`, read for
+/// [`aued_unsaved_restore`].
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_add_document(
+    h: *mut UnsavedStore,
+    address: *const u8,
+    address_len: usize,
+    bytes: *const u8,
+    bytes_len: usize,
+) -> AuedStatus {
+    if h.is_null() {
+        return invalid("no unsaved store");
+    }
+    let Some(address) = in_str(address, address_len).filter(|a| !a.is_empty()) else {
+        return invalid("the address is empty or not UTF-8");
+    };
+    let bytes = in_bytes(bytes, bytes_len);
+    with_unsaved(h, AuedStatus::Other, |h| {
+        h.store.add_document(address, bytes);
+        AuedStatus::Ok
+    })
+}
+
 /// Reopens the last session's tabs in `ws` (once: later calls restore
 /// nothing); without `all`, only those with unsaved changes and named
 /// untitled ones. `out_count` gets how many tabs, and `out_report` what
@@ -3541,6 +3574,43 @@ mod tests {
             assert_eq!(count, 2);
             assert_eq!(take(report), format!("not_found\t{gone_str}\n"));
             assert_eq!(aued_tab_count(ws), 2);
+            // A document, read back with its bytes.
+            let (addr, name, bytes) = ("content://d/1", "d.txt", b"doc");
+            aued_tab_open_document(
+                ws,
+                addr.as_ptr(),
+                addr.len(),
+                name.as_ptr(),
+                name.len(),
+                bytes.as_ptr(),
+                bytes.len(),
+                ptr::null(),
+                0,
+                &mut index,
+            );
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            assert_eq!(aued_unsaved_keep(h, ws, false), AuedStatus::Ok);
+            aued_unsaved_free(h);
+            let mut h = ptr::null_mut();
+            aued_unsaved_open(settings.as_ptr(), settings.len(), &mut h);
+            assert_eq!(take(aued_unsaved_documents(h)), addr);
+            assert_eq!(
+                aued_unsaved_add_document(h, addr.as_ptr(), addr.len(), bytes.as_ptr(), 3),
+                AuedStatus::Ok
+            );
+            assert_eq!(
+                aued_unsaved_add_document(h, ptr::null(), 0, bytes.as_ptr(), 3),
+                AuedStatus::InvalidArgument
+            );
+            aued_workspace_free(ws);
+            let ws = aued_workspace_new();
+            let mut report = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            assert!(aued_unsaved_restore(h, ws, false, &mut count, &mut report));
+            assert_eq!((count, take(report)), (3, String::new()));
+            assert!(aued_tab_is_document(ws, 2));
             // Once only.
             let mut report = AuedStr {
                 ptr: ptr::null_mut(),

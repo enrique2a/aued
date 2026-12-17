@@ -9,7 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 13;
+const int apiVersion = 14;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -885,6 +885,28 @@ class AuedLib {
         Bool Function(Pointer<_Unsaved>, Pointer<_Workspace>, Size),
         bool Function(Pointer<_Unsaved>, Pointer<_Workspace>, int)
       >('aued_unsaved_is_kept');
+  late final _unsavedDocuments = _lib
+      .lookupFunction<
+        _Str Function(Pointer<_Unsaved>),
+        _Str Function(Pointer<_Unsaved>)
+      >('aued_unsaved_documents');
+  late final _unsavedAddDocument = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Unsaved>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        int Function(
+          Pointer<_Unsaved>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_unsaved_add_document');
   late final _unsavedClear = _lib
       .lookupFunction<
         Int32 Function(Pointer<_Unsaved>),
@@ -2019,6 +2041,23 @@ class UnsavedStore {
     _l._unsavedFree(_h);
     _h = nullptr;
   }
+
+  /// The addresses of the last run's documents whose bytes [restore]
+  /// needs: read each and give it with [addDocument].
+  List<String> documents() {
+    final text = _l._take(_l._unsavedDocuments(_h));
+    return text.isEmpty ? [] : text.split('\u0000');
+  }
+
+  /// The bytes of the document at `address`, read for [restore]; one not
+  /// given counts as not found.
+  void addDocument(String address, Uint8List bytes) => _l._withText(
+    address,
+    (a, an) => _l._withBytes(
+      bytes,
+      (b, bn) => _l._unsavedAddDocument(_h, a, an, b, bn),
+    ),
+  );
 
   /// Reopens the last run's tabs in `ws` (once); without `all`, only
   /// those with unsaved changes and named untitled ones.

@@ -139,6 +139,33 @@ void main() {
     store.clear();
   });
 
+  test('unsaved documents come back from the bytes given', () {
+    final settings = '${dir.path}/aued/settings';
+    var store = lib.openUnsaved(settings);
+    ws.openDocument('content://d/1', 'a.txt', utf8.encode('uno'));
+    ws.insert('¡');
+    ws.newTab();
+    ws.openDocument('content://d/2', 'b.txt', utf8.encode('dos'));
+    ws.insert('x');
+    store.keep(ws);
+    store.dispose();
+
+    store = lib.openUnsaved(settings);
+    addTearDown(store.dispose);
+    expect(store.documents(), ['content://d/1', 'content://d/2']);
+    store.addDocument('content://d/1', utf8.encode('uno'));
+    final other = lib.newWorkspace();
+    addTearDown(other.dispose);
+    final report = store.restore(other);
+    expect(report.tabs, 2);
+    expect(report.notFound, ['b.txt']);
+    expect(other.tabIsDocument(0), isTrue);
+    expect(other.tabDisplayName(0), 'a.txt');
+    other.switchTab(0);
+    expect(other.text, '¡uno');
+    expect(other.tabIsDocument(1), isFalse);
+  });
+
   test('the key backs up with a password and comes back elsewhere', () {
     ws.useKey('${dir.path}/old/settings');
     expect(ws.hasKey, isFalse);
