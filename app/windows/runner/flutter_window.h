@@ -16,6 +16,11 @@
 constexpr const wchar_t kInstanceProperty[] = L"com.aurlen.aued.instance";
 constexpr ULONG_PTR kHandOverId = 0x61756564;  // "aued"
 
+// Posted to the window by aued/window's "quit": it then destroys itself,
+// as its close button does, so the engine shuts down while the message
+// loop still runs.
+constexpr UINT kQuitMessage = WM_APP + 1;
+
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
  public:

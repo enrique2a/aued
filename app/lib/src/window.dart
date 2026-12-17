@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' show AppExitType;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -23,6 +25,18 @@ abstract interface class WindowControl {
   Future<void> restore();
   Future<void> setFullscreen(bool on);
   Future<void> setBounds(Box box);
+}
+
+/// Ends the app. On Windows (`windows`, by default when running there)
+/// the runner destroys its window, as its close button does: Flutter's
+/// exitApplication ends the message loop first there, and the engine,
+/// shut down after it, never finishes. Elsewhere, exitApplication.
+Future<void> quitApp({bool? windows}) async {
+  if (windows ?? Platform.isWindows) {
+    await const MethodChannel('aued/window').invokeMethod<void>('quit');
+  } else {
+    await ServicesBinding.instance.exitApplication(AppExitType.required);
+  }
 }
 
 /// The window through the runner's `aued/window` channel (my_application.cc

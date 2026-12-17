@@ -134,6 +134,12 @@ void FlutterWindow::HandleWindowCall(
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
   HWND hwnd = GetHandle();
   const std::string& method = call.method_name();
+  if (method == "quit") {
+    // After answering, from the message loop.
+    result->Success();
+    PostMessage(hwnd, kQuitMessage, 0, 0);
+    return;
+  }
   if (method == "state") {
     RECT frame;
     GetWindowRect(hwnd, &frame);
@@ -266,6 +272,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == kQuitMessage) {
+    DestroyWindow(hwnd);
+    return 0;
+  }
   if (message == WM_COPYDATA) {
     const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
     if (data != nullptr && data->dwData == kHandOverId) {

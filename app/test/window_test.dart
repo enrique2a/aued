@@ -50,6 +50,29 @@ class FakeWindow implements WindowControl {
 }
 
 void main() {
+  testWidgets('quitting on Windows asks the runner to destroy its window; '
+      'elsewhere it is Flutter\'s exitApplication', (tester) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final calls = <String>[];
+    const window = MethodChannel('aued/window');
+    messenger.setMockMethodCallHandler(window, (call) async {
+      calls.add('window ${call.method}');
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(window, null);
+    });
+    await quitApp(windows: true);
+    expect(calls, ['window quit']);
+    calls.clear();
+    // The test binding refuses a real exit request: it got there.
+    await expectLater(
+      quitApp(windows: false),
+      throwsA(predicate((e) => '$e'.contains('application exit request'))),
+    );
+    expect(calls, isEmpty, reason: 'not the runner');
+  });
+
   const work = (x: 0.0, y: 40.0, width: 1920.0, height: 1040.0);
 
   group('sizes', () {

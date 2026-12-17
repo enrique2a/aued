@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show AppExitResponse, AppExitType;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
@@ -5586,8 +5586,7 @@ class EditorViewState extends State<EditorView>
 
   /// Ends a desktop app; tests, which may not exit, replace it.
   @visibleForTesting
-  static Future<void> Function() exitApp = () =>
-      ServicesBinding.instance.exitApplication(AppExitType.required);
+  static Future<void> Function() exitApp = quitApp;
 
   /// Ctrl+Q and the menu's Quit: asks first if anything is unsaved. A
   /// phone closes as with back; a desktop exits without asking again.
