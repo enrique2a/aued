@@ -313,10 +313,14 @@ impl Unsaved {
 
     /// Reopens the tabs of `session` (from [`Unsaved::open`]) in `ws`,
     /// after any already open, each with its unsaved text marked as
-    /// unsaved (one undo step back to the file) and its cursor.
-    pub fn restore(&self, ws: &mut Workspace, session: &Session) -> Restored {
+    /// unsaved (one undo step back to the file) and its cursor. Without
+    /// `all`, only the tabs with unsaved changes, and named untitled ones.
+    pub fn restore(&self, ws: &mut Workspace, session: &Session, all: bool) -> Restored {
         let mut report = Restored::default();
         for tab in &session.tabs {
+            if !all && tab.copy.is_none() && !(tab.path.is_none() && tab.name.is_some()) {
+                continue;
+            }
             let label = || {
                 tab.path
                     .as_ref()
@@ -632,7 +636,7 @@ mod tests {
         let (store, last) = Unsaved::open(&base).unwrap();
         assert_eq!(last.tabs.len(), 4);
         let mut again = workspace(&base);
-        let report = store.restore(&mut again, &last);
+        let report = store.restore(&mut again, &last, true);
         assert_eq!(report.tabs, 4);
         assert_eq!(
             report,
@@ -650,6 +654,11 @@ mod tests {
         // One undo step back to the file.
         again.get_mut(0).unwrap().undo();
         assert_eq!(again.get(0).unwrap().text(), "uno");
+
+        // Only the tabs with changes (and named untitled ones).
+        let mut changed = workspace(&base);
+        assert_eq!(store.restore(&mut changed, &last, false).tabs, 3);
+        assert_eq!(texts(&changed), ["uno más", "una nota", "idea"]);
         let _ = fs::remove_dir_all(&base);
         let _ = fs::remove_dir_all(&files);
     }
@@ -695,7 +704,7 @@ mod tests {
 
         let (store, last) = Unsaved::open(&base).unwrap();
         let mut again = workspace(&base);
-        let report = store.restore(&mut again, &last);
+        let report = store.restore(&mut again, &last, true);
         assert_eq!(report.needs_password, [base.join("p.age")]);
         assert_eq!(
             texts(&again),
@@ -708,7 +717,7 @@ mod tests {
 
         // Without the key, the encrypted copies are lost; files open as on disk.
         let mut no_key = Workspace::new();
-        let report = store.restore(&mut no_key, &last);
+        let report = store.restore(&mut no_key, &last, true);
         assert_eq!(report.lost.len(), 3, "{report:?}");
         let _ = fs::remove_dir_all(&base);
     }
@@ -774,7 +783,7 @@ mod tests {
 
         let (store, last) = Unsaved::open(&base).unwrap();
         let mut again = workspace(&base);
-        let report = store.restore(&mut again, &last);
+        let report = store.restore(&mut again, &last, true);
         assert_eq!(report.not_found, std::slice::from_ref(&gone));
         assert_eq!(report.changed_on_disk, std::slice::from_ref(&changed));
         assert_eq!(texts(&again), ["nuevo x", "nuevo y"]);

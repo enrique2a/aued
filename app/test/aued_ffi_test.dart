@@ -35,6 +35,35 @@ void main() {
     if (!Platform.isWindows) expect(lib.remoteSession(), isFalse);
   });
 
+  test('unsaved changes are kept and come back in a new run', () {
+    final settings = '${dir.path}/aued/settings';
+    final gone = File('${dir.path}/gone.txt')..writeAsStringSync('x');
+    var store = lib.openUnsaved(settings);
+    ws.insert('una nota');
+    ws.open(gone.path);
+    ws.insert('más ');
+    expect(store.allKept(ws), isFalse);
+    store.keep(ws);
+    expect(store.allKept(ws), isTrue);
+    expect(store.isKept(ws, 0), isTrue);
+    store.dispose();
+    gone.deleteSync();
+
+    store = lib.openUnsaved(settings);
+    addTearDown(store.dispose);
+    final other = lib.newWorkspace();
+    addTearDown(other.dispose);
+    final report = store.restore(other);
+    expect(report.tabs, 2);
+    expect(report.notFound, [gone.path]);
+    expect(report.changed, isEmpty);
+    expect(other.tabCount, 2);
+    other.switchTab(1);
+    expect(other.text, 'más x');
+    expect(store.restore(other).tabs, 0, reason: 'once');
+    store.clear();
+  });
+
   test('the key backs up with a password and comes back elsewhere', () {
     ws.useKey('${dir.path}/old/settings');
     expect(ws.hasKey, isFalse);

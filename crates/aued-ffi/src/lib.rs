@@ -54,12 +54,13 @@ use aued_core::i18n::{self, Lang, Translations};
 use aued_core::recent;
 use aued_core::settings::{self, Settings};
 use aued_core::strength::{self, Strength, Weakness};
+use aued_core::unsaved::{Session, Unsaved};
 use aued_core::BlockMove;
 use aued_core::{Buffer, GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 11;
+pub const API_VERSION: u32 = 12;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1875,6 +1876,166 @@ unsafe fn with_browser<T>(b: *mut Browser, default: T, f: impl FnOnce(&mut Brows
     }
 }
 
+// ---------------------------------------------------------- unsaved
+//
+// Unsaved changes kept beside the settings between runs (see
+// aued_core::unsaved): a store, opened once at start, keeps the
+// workspace's tabs and restores the last session's.
+
+/// This run's folder of unsaved changes and what the last run left.
+pub struct UnsavedStore {
+    store: Unsaved,
+    session: Session,
+}
+
+unsafe fn with_unsaved<T>(
+    h: *mut UnsavedStore,
+    default: T,
+    f: impl FnOnce(&mut UnsavedStore) -> T,
+) -> T {
+    match h.as_mut() {
+        None => default,
+        Some(h) => catch_unwind(AssertUnwindSafe(|| f(h))).unwrap_or(default),
+    }
+}
+
+/// Opens the unsaved changes kept beside the settings file `settings`
+/// (in `unsaved/`): the last session's folder if no running aued holds
+/// it, else a new one. The handle goes to `out` (null on failure) and is
+/// freed with [`aued_unsaved_free`], which frees the folder for the next
+/// run.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_open(
+    settings: *const u8,
+    settings_len: usize,
+    out: *mut *mut UnsavedStore,
+) -> AuedStatus {
+    write(out, ptr::null_mut());
+    let Some(settings) = in_path(settings, settings_len) else {
+        return invalid("the settings path is empty or not UTF-8");
+    };
+    let Some(base) = settings.parent().map(Path::to_path_buf) else {
+        return invalid("the settings path has no folder");
+    };
+    let opened = catch_unwind(|| Unsaved::open(&base));
+    match opened {
+        Ok(Ok((store, session))) => {
+            write(
+                out,
+                Box::into_raw(Box::new(UnsavedStore { store, session })),
+            );
+            AuedStatus::Ok
+        }
+        Ok(Err(e)) => status_of(&e),
+        Err(_) => AuedStatus::Other,
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_free(h: *mut UnsavedStore) {
+    if !h.is_null() {
+        drop(Box::from_raw(h));
+    }
+}
+
+/// Reopens the last session's tabs in `ws` (once: later calls restore
+/// nothing); without `all`, only those with unsaved changes and named
+/// untitled ones. `out_count` gets how many tabs, and `out_report` what
+/// to tell, one line each, a kind and a tab between it and the file or
+/// name: `not_found`, `changed`, `password`, `lost` or `failed`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_restore(
+    h: *mut UnsavedStore,
+    ws: *mut Workspace,
+    all: bool,
+    out_count: *mut usize,
+    out_report: *mut AuedStr,
+) -> bool {
+    write(out_count, 0);
+    write(out_report, out_str(String::new()));
+    let Some(ws) = ws.as_mut() else {
+        return false;
+    };
+    with_unsaved(h, false, |h| {
+        let session = std::mem::take(&mut h.session);
+        let report = h.store.restore(ws, &session, all);
+        let mut lines = String::new();
+        let paths = |kind: &str, list: &[PathBuf], lines: &mut String| {
+            for path in list {
+                lines.push_str(&format!("{kind}\t{}\n", path.display()));
+            }
+        };
+        paths("not_found", &report.not_found, &mut lines);
+        paths("changed", &report.changed_on_disk, &mut lines);
+        paths("password", &report.needs_password, &mut lines);
+        for label in &report.lost {
+            lines.push_str(&format!("lost\t{label}\n"));
+        }
+        paths("failed", &report.failed, &mut lines);
+        write(out_count, report.tabs);
+        write(out_report, out_str(lines));
+        true
+    })
+}
+
+/// Writes what changed in `ws`'s tabs since the last time (see
+/// `Unsaved::keep`); `encrypt_all` copies plain tabs encrypted to the key
+/// too. Cheap when nothing changed.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_keep(
+    h: *mut UnsavedStore,
+    ws: *mut Workspace,
+    encrypt_all: bool,
+) -> AuedStatus {
+    let Some(ws) = ws.as_mut() else {
+        return invalid("no workspace");
+    };
+    if h.is_null() {
+        return invalid("no unsaved store");
+    }
+    with_unsaved(h, AuedStatus::Other, |h| {
+        match h.store.keep(ws, encrypt_all) {
+            Ok(()) => AuedStatus::Ok,
+            Err(e) => status_of(&e),
+        }
+    })
+}
+
+/// Whether every tab of `ws` has its changes kept (or none), so quitting
+/// loses nothing.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_all_kept(h: *mut UnsavedStore, ws: *mut Workspace) -> bool {
+    let Some(ws) = ws.as_ref() else {
+        return false;
+    };
+    with_unsaved(h, false, |h| h.store.all_kept(ws))
+}
+
+/// Whether the tab at `index` has its changes kept (or none).
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_is_kept(
+    h: *mut UnsavedStore,
+    ws: *mut Workspace,
+    index: usize,
+) -> bool {
+    let Some(ws) = ws.as_ref() else {
+        return false;
+    };
+    with_unsaved(h, false, |h| h.store.is_kept(ws, index))
+}
+
+/// Deletes everything kept, for when keeping is turned off.
+#[no_mangle]
+pub unsafe extern "C" fn aued_unsaved_clear(h: *mut UnsavedStore) -> AuedStatus {
+    if h.is_null() {
+        return invalid("no unsaved store");
+    }
+    with_unsaved(h, AuedStatus::Other, |h| match h.store.clear() {
+        Ok(()) => AuedStatus::Ok,
+        Err(e) => status_of(&e),
+    })
+}
+
 /// Opens a file browser; `mode` is 0 for Open, 1 for Save. It starts in
 /// `dir`, or, if that is empty or can't be read, the current folder, then
 /// the home folder. The handle goes to `out` (null on failure) and is freed
@@ -3066,6 +3227,74 @@ mod tests {
                 AuedStatus::BadKey
             );
             aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsaved_changes_survive_a_restart() {
+        let dir = temp_dir("unsaved");
+        let settings = dir.join("aued/settings").display().to_string();
+        let take = |s: AuedStr| unsafe {
+            let text = if s.ptr.is_null() {
+                String::new()
+            } else {
+                String::from_utf8(std::slice::from_raw_parts(s.ptr, s.len).to_vec()).unwrap()
+            };
+            aued_str_free(s);
+            text
+        };
+        let gone = dir.join("gone.txt");
+        fs::write(&gone, "x").unwrap();
+        let gone_str = gone.display().to_string();
+        unsafe {
+            let mut h = ptr::null_mut();
+            assert_eq!(
+                aued_unsaved_open(settings.as_ptr(), settings.len(), &mut h),
+                AuedStatus::Ok
+            );
+            let ws = aued_workspace_new();
+            let text = "una nota";
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            let mut index = 0;
+            aued_tab_open(ws, gone_str.as_ptr(), gone_str.len(), &mut index);
+            aued_doc_insert(ws, text.as_ptr(), text.len());
+            assert!(!aued_unsaved_all_kept(h, ws));
+            assert_eq!(aued_unsaved_keep(h, ws, false), AuedStatus::Ok);
+            assert!(aued_unsaved_all_kept(h, ws) && aued_unsaved_is_kept(h, ws, 0));
+            assert!(!aued_unsaved_is_kept(h, ws, 9));
+            aued_workspace_free(ws);
+            aued_unsaved_free(h);
+            fs::remove_file(&gone).unwrap();
+
+            let mut h = ptr::null_mut();
+            aued_unsaved_open(settings.as_ptr(), settings.len(), &mut h);
+            let ws = aued_workspace_new();
+            let (mut count, mut report) = (
+                0,
+                AuedStr {
+                    ptr: ptr::null_mut(),
+                    len: 0,
+                },
+            );
+            assert!(aued_unsaved_restore(h, ws, true, &mut count, &mut report));
+            assert_eq!(count, 2);
+            assert_eq!(take(report), format!("not_found\t{gone_str}\n"));
+            assert_eq!(aued_tab_count(ws), 2);
+            // Once only.
+            let mut report = AuedStr {
+                ptr: ptr::null_mut(),
+                len: 0,
+            };
+            assert!(aued_unsaved_restore(h, ws, true, &mut count, &mut report));
+            assert_eq!((count, take(report)), (0, String::new()));
+            assert_eq!(aued_unsaved_clear(h), AuedStatus::Ok);
+            assert_eq!(
+                aued_unsaved_keep(ptr::null_mut(), ws, false),
+                AuedStatus::InvalidArgument
+            );
+            aued_workspace_free(ws);
+            aued_unsaved_free(h);
         }
         let _ = fs::remove_dir_all(&dir);
     }

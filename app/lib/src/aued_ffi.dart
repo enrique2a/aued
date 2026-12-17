@@ -8,7 +8,7 @@ import 'dart:ffi';
 import 'dart:io';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 11;
+const int apiVersion = 12;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -30,6 +30,8 @@ final class _Ranges extends Struct {
 
 /// An open file browser in the library: opaque on this side.
 final class _Browser extends Opaque {}
+
+final class _Unsaved extends Opaque {}
 
 /// What happened after an action in the file browser.
 final class _BrowserAction extends Struct {
@@ -768,6 +770,53 @@ class AuedLib {
           Pointer<Pointer<_Browser>>,
         )
       >('aued_browser_new');
+  late final _unsavedOpen = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<Uint8>, Size, Pointer<Pointer<_Unsaved>>),
+        int Function(Pointer<Uint8>, int, Pointer<Pointer<_Unsaved>>)
+      >('aued_unsaved_open');
+  late final _unsavedFree = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Unsaved>),
+        void Function(Pointer<_Unsaved>)
+      >('aued_unsaved_free');
+  late final _unsavedRestore = _lib
+      .lookupFunction<
+        Bool Function(
+          Pointer<_Unsaved>,
+          Pointer<_Workspace>,
+          Bool,
+          Pointer<Size>,
+          Pointer<_Str>,
+        ),
+        bool Function(
+          Pointer<_Unsaved>,
+          Pointer<_Workspace>,
+          bool,
+          Pointer<Size>,
+          Pointer<_Str>,
+        )
+      >('aued_unsaved_restore');
+  late final _unsavedKeep = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Unsaved>, Pointer<_Workspace>, Bool),
+        int Function(Pointer<_Unsaved>, Pointer<_Workspace>, bool)
+      >('aued_unsaved_keep');
+  late final _unsavedAllKept = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Unsaved>, Pointer<_Workspace>),
+        bool Function(Pointer<_Unsaved>, Pointer<_Workspace>)
+      >('aued_unsaved_all_kept');
+  late final _unsavedIsKept = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Unsaved>, Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Unsaved>, Pointer<_Workspace>, int)
+      >('aued_unsaved_is_kept');
+  late final _unsavedClear = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Unsaved>),
+        int Function(Pointer<_Unsaved>)
+      >('aued_unsaved_clear');
   late final _browserFree = _lib
       .lookupFunction<
         Void Function(Pointer<_Browser>),
@@ -1054,6 +1103,19 @@ class AuedLib {
   /// Opens a file browser in `dir`, or, if that is empty or can't be
   /// read, the current folder, then the home folder. Returns the browser,
   /// or the error if no folder could be opened.
+  /// Opens the unsaved changes kept beside the settings file `settings`:
+  /// the last run's, if no running aued holds them, else a new folder.
+  /// Throws [AuedFileException]; free it with [UnsavedStore.dispose].
+  UnsavedStore openUnsaved(String settings) => _withOut(8, (out) {
+    final handle = out.cast<Pointer<_Unsaved>>();
+    final code = _withText(settings, (p, n) => _unsavedOpen(p, n, handle));
+    final status = AuedStatus.fromCode(code);
+    if (status != AuedStatus.ok || handle.value == nullptr) {
+      throw AuedFileException(status, _take(_lastError()));
+    }
+    return UnsavedStore._(this, handle.value);
+  });
+
   (FileBrowser?, BrowserAction) openBrowser(BrowserMode mode, String dir) =>
       _withOut(8, (out) {
         final handle = out.cast<Pointer<_Browser>>();
@@ -1737,6 +1799,76 @@ class BrowserNoSuchFolder extends BrowserAction {
 
 /// The file browser for Open and Save as, shared with the console.
 /// Call [dispose] when done.
+/// What restoring the last run's unsaved changes did: how many tabs, and
+/// the files (or names) to tell about: not found (kept in an untitled
+/// tab), changed on disk since, with a password (kept in an untitled tab),
+/// lost (couldn't be read) and failed (couldn't be opened).
+typedef RestoreReport = ({
+  int tabs,
+  List<String> notFound,
+  List<String> changed,
+  List<String> password,
+  List<String> lost,
+  List<String> failed,
+});
+
+/// Unsaved changes kept on disk between runs, beside the settings.
+class UnsavedStore {
+  UnsavedStore._(this._l, this._h);
+
+  final AuedLib _l;
+  Pointer<_Unsaved> _h;
+
+  /// Frees the folder for the next run.
+  void dispose() {
+    _l._unsavedFree(_h);
+    _h = nullptr;
+  }
+
+  /// Reopens the last run's tabs in `ws` (once); without `all`, only
+  /// those with unsaved changes and named untitled ones.
+  RestoreReport restore(Workspace ws, {bool all = true}) =>
+      _l._withOut(sizeOf<Size>() + sizeOf<_Str>(), (out) {
+        final count = out.cast<Size>();
+        final report = Pointer<_Str>.fromAddress(out.address + sizeOf<Size>());
+        _l._unsavedRestore(_h, ws._ws, all, count, report);
+        final lists = <String, List<String>>{};
+        for (final line in _l._take(report.ref).split('\n')) {
+          final tab = line.indexOf('\t');
+          if (tab < 0) continue;
+          (lists[line.substring(0, tab)] ??= []).add(line.substring(tab + 1));
+        }
+        return (
+          tabs: count.value,
+          notFound: lists['not_found'] ?? const [],
+          changed: lists['changed'] ?? const [],
+          password: lists['password'] ?? const [],
+          lost: lists['lost'] ?? const [],
+          failed: lists['failed'] ?? const [],
+        );
+      });
+
+  /// Writes what changed in `ws`'s tabs; cheap when nothing did. Throws
+  /// [AuedFileException].
+  void keep(Workspace ws, {bool encryptAll = false}) =>
+      ws._check(_l._unsavedKeep(_h, ws._ws, encryptAll));
+
+  /// Whether every tab of `ws` has its changes kept (or none).
+  bool allKept(Workspace ws) => _l._unsavedAllKept(_h, ws._ws);
+
+  /// Whether the tab at `index` has its changes kept (or none).
+  bool isKept(Workspace ws, int index) => _l._unsavedIsKept(_h, ws._ws, index);
+
+  /// Deletes everything kept. Throws [AuedFileException].
+  void clear() {
+    final code = _l._unsavedClear(_h);
+    final status = AuedStatus.fromCode(code);
+    if (status != AuedStatus.ok) {
+      throw AuedFileException(status, _l._take(_l._lastError()));
+    }
+  }
+}
+
 class FileBrowser {
   FileBrowser._(this._l, this._b, this.mode) {
     _refresh();
