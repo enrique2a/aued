@@ -37,6 +37,7 @@ import 'window.dart';
 import 'recent.dart';
 import 'scroll_bar.dart';
 import 'storage.dart';
+import 'settings_folder.dart';
 import 'tab_strip.dart';
 import 'unsaved_dialog.dart';
 import 'touch.dart';
@@ -1378,6 +1379,14 @@ class EditorViewState extends State<EditorView>
   }
 
   /// File ▸ Encryption key ▸ Where is my key?
+  /// File ▸ Settings folder…: the folder of the settings, the key and
+  /// the unsaved changes, to open or copy.
+  Future<void> _showSettingsFolder() async {
+    final folder = folderOf(_ws.keyPath);
+    if (folder.isEmpty) return;
+    await showSettingsFolder(context, widget.tr, folder, onError: _say);
+  }
+
   Future<void> _showKeyPlace() async {
     final path = _ws.keyPath;
     if (path == null) return;
@@ -5101,6 +5110,8 @@ class EditorViewState extends State<EditorView>
               item('menu-key-restore', _restoreKey),
               item('menu-key-where', _showKeyPlace),
             ]),
+          if (_ws.keyPath != null)
+            item('menu-settings-folder', _showSettingsFolder),
           const MenuLine(),
           item(
             'menu-close-tab',

@@ -266,12 +266,16 @@ off (it's on by default).
   changed on disk since comes back with your changes, and a dialog lists
   both.
 
-**Moving to another computer:** copy the whole `aued` settings folder
+**Moving to another computer:** File ▸ Settings folder… shows where
+the folder is, with buttons to open it in the file manager (on desktops)
+and to copy its path. Copy the whole `aued` settings folder
 (`settings`, `key.txt` and `unsaved/`) to the same place on the new one,
 with aued closed on both. Your settings, your key and your unsaved tabs
 come along; files at paths the new computer doesn't have come back as
 untitled tabs. That folder holds your key: keep the copy as safe as
-the key itself (or move the key with a backup, see above).
+the key itself (or move the key with a backup, see above). On Android and
+iOS the folder belongs to the app and can't be copied out this way; the
+dialog shows where it is, without Open folder.
 
 ## Testing
 
