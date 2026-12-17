@@ -38,6 +38,7 @@ import 'recent.dart';
 import 'scroll_bar.dart';
 import 'storage.dart';
 import 'tab_strip.dart';
+import 'unsaved_dialog.dart';
 import 'touch.dart';
 
 part 'other_view.dart';
@@ -63,12 +64,17 @@ class EditorView extends StatefulWidget {
     this.window,
     this.storage,
     this.fileDialogs,
+    this.openUnsaved,
     this.recent,
     this.preferences,
     this.remoteSession = false,
     this.themeMode = ThemeMode.system,
     this.onThemeMode,
   });
+
+  /// Opens the unsaved changes kept between runs (beside the settings),
+  /// while View ▸ Keep unsaved changes is on; null keeps none.
+  final UnsavedStore Function()? openUnsaved;
 
   /// The app's settings, as whether the edit panel shows; null keeps
   /// them for this run only.
@@ -304,8 +310,98 @@ class EditorViewState extends State<EditorView>
     widget.preferences?.setFlag(_reopenSetting, _reopenFiles);
   }
 
-  /// Asks before the app quits with unsaved changes.
+  /// Asks before the app quits with unsaved changes, and keeps them
+  /// when it leaves the foreground.
   late final AppLifecycleListener _lifecycle;
+
+  /// View ▸ Keep unsaved changes: they are written beside the settings
+  /// as you work and come back next time, and quitting doesn't ask about
+  /// them. Saved; on unless turned off.
+  late bool _keepUnsaved =
+      widget.preferences?.flag(_keepUnsavedSetting, orElse: true) ?? true;
+  static const _keepUnsavedSetting = 'keep_unsaved';
+
+  @visibleForTesting
+  bool get keepUnsaved => _keepUnsaved;
+
+  /// Where they are kept, while on.
+  UnsavedStore? _unsaved;
+
+  /// Writes them every few seconds.
+  Timer? _keepTimer;
+
+  /// A failed write was told already (told once until one works).
+  bool _keepFailed = false;
+
+  /// Takes the folder of unsaved changes, brings back what the last run
+  /// left (its tabs, or only those with changes when files aren't
+  /// reopened), and starts keeping. Says how it went.
+  void _openUnsaved() {
+    final open = widget.openUnsaved;
+    if (open == null || !_keepUnsaved || _unsaved != null) return;
+    final tr = widget.tr;
+    try {
+      _unsaved = open();
+    } on AuedFileException catch (e) {
+      _message ??= tr('unsaved-open-failed', {'error': e.message});
+      return;
+    }
+    final report = _unsaved!.restore(_ws, all: _reopenFiles);
+    if (report.tabs > 0) {
+      _message = tr('unsaved-restored', {'count': '${report.tabs}'});
+    }
+    if (reportHasNotes(report)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showRestoreReport(context, tr, report);
+      });
+    }
+    _keepTimer = Timer.periodic(const Duration(seconds: 3), (_) => _keepNow());
+  }
+
+  /// Writes what changed since the last time; cheap when nothing did. A
+  /// failure is told once.
+  void _keepNow() {
+    final store = _unsaved;
+    if (store == null) return;
+    try {
+      store.keep(_ws);
+      _keepFailed = false;
+    } on AuedFileException catch (e) {
+      if (!_keepFailed && mounted) {
+        _keepFailed = true;
+        _say(widget.tr('unsaved-keep-failed', {'error': e.message}));
+      }
+    }
+  }
+
+  /// Whether the tab at `index` has its changes kept, so quitting needn't
+  /// ask about it.
+  bool _isKept(int index) => _unsaved?.isKept(_ws, index) ?? false;
+
+  /// View ▸ Keep unsaved changes. Turning it off asks first, then deletes
+  /// what is kept; on, it starts keeping (and brings back any left).
+  Future<void> _toggleKeepUnsaved() async {
+    final tr = widget.tr;
+    if (_keepUnsaved) {
+      if (!await askYesNo(context, tr, tr('unsaved-off-question'))) return;
+      _keepTimer?.cancel();
+      _keepTimer = null;
+      try {
+        _unsaved?.clear();
+      } on AuedFileException catch (e) {
+        _say(tr('unsaved-keep-failed', {'error': e.message}));
+      }
+      _unsaved?.dispose();
+      _unsaved = null;
+    }
+    if (!mounted) return;
+    setState(() => _keepUnsaved = !_keepUnsaved);
+    widget.preferences?.setFlag(_keepUnsavedSetting, _keepUnsaved);
+    if (_keepUnsaved) {
+      setState(_openUnsaved);
+      _keepNow();
+    }
+  }
 
   TextInputConnection? _input;
   TextEditingValue _ime = TextEditingValue.empty;
@@ -353,9 +449,17 @@ class EditorViewState extends State<EditorView>
     _focus.addListener(_focusChanged);
     _queryFocus.addListener(_typingChanged);
     _replacementFocus.addListener(_typingChanged);
-    _lifecycle = AppLifecycleListener(onExitRequested: _onExitRequested);
+    _lifecycle = AppLifecycleListener(
+      onExitRequested: _onExitRequested,
+      // Leaving the foreground (a phone may then close the app unasked).
+      onStateChange: (state) {
+        if (state != AppLifecycleState.resumed) _keepNow();
+      },
+    );
     WidgetsBinding.instance.addObserver(this);
     _readWindow();
+    // Before the views: their files then go back to them.
+    _openUnsaved();
     _restoreLayout();
     if (widget.askPasswords.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -369,6 +473,14 @@ class EditorViewState extends State<EditorView>
 
   @override
   void dispose() {
+    _keepTimer?.cancel();
+    // A last write, with no message: the view is going away.
+    try {
+      _unsaved?.keep(_ws);
+    } on AuedFileException {
+      // Kept as far as it could be.
+    }
+    _unsaved?.dispose();
     _finishSaveAs();
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
@@ -3610,6 +3722,8 @@ class EditorViewState extends State<EditorView>
       }
     });
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
+    // Closed: its kept changes go now, so it can't come back.
+    _keepNow();
     return true;
   }
 
@@ -3672,9 +3786,11 @@ class EditorViewState extends State<EditorView>
   /// answer to "quit anyway?".
   @visibleForTesting
   Future<bool> confirmQuit() async {
+    // Kept changes come back next time: only the others are asked about.
+    _keepNow();
     final dirty = [
       for (var i = 0; i < _ws.tabCount; i++)
-        if (_ws.tabIsDirty(i)) i,
+        if (_ws.tabIsDirty(i) && !_isKept(i)) i,
     ];
     // The active tab first, then the others in order.
     final ids = [
@@ -3686,7 +3802,7 @@ class EditorViewState extends State<EditorView>
     ];
     for (final id in ids) {
       final index = _ws.tabIndexOf(id);
-      if (index == null || !_ws.tabIsDirty(index)) continue;
+      if (index == null || !_ws.tabIsDirty(index) || _isKept(index)) continue;
       if (!await _settleUnsaved(index) || !mounted) return false;
     }
     return true;
@@ -5167,6 +5283,8 @@ class EditorViewState extends State<EditorView>
           keys: const SingleActivator(LogicalKeyboardKey.f6),
         ),
         item('menu-reopen-files', _toggleReopenFiles, checked: _reopenFiles),
+        if (widget.openUnsaved != null)
+          item('menu-keep-unsaved', _toggleKeepUnsaved, checked: _keepUnsaved),
         const MenuLine(),
         if (widget.onThemeMode case final onThemeMode?)
           MenuGroup('menu-theme', tr('menu-theme'), [

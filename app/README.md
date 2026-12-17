@@ -66,6 +66,18 @@ Work in progress. What works:
   view's strip keeps its + button, leaving Open, Save and the list
   (still in the menus) out. Phones split in two, one above the other
   (Ctrl+\\ again unsplits).
+- Unsaved changes are kept, as in Notepad++: while View ▸ Keep unsaved
+  changes is on (the default; saved as `keep_unsaved`), every few
+  seconds, when the window loses focus or the app goes to the
+  background, and on quitting, aued writes the text of each tab with
+  unsaved changes beside the settings, so quitting doesn't ask about
+  them and they come back next time, marked unsaved (an untitled tab
+  with its name; undo goes back to the file's text). Only tabs it
+  couldn't keep (a password tab when there is no key) are still asked
+  about; closing a single tab still asks. With Reopen files at start
+  off, only the tabs with changes come back. Files gone or changed on
+  disk since are listed in a dialog. Turning the setting off asks, then
+  deletes what was kept. See "Unsaved changes" in the main README.
 - The views come back next time as they were left: their columns and
   rows, their sizes, the one being edited and, while View ▸ Reopen files
   at start is on (saved as `reopen_files`), each view's files, in order,

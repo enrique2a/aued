@@ -243,6 +243,14 @@ class _AuedAppState extends State<AuedApp> {
     return _tr('language-save-failed', {'error': error});
   }
 
+  /// Opens the unsaved changes kept beside the settings; null where
+  /// there is no settings folder.
+  late final UnsavedStore Function()? _openUnsaved = switch (widget.lib
+      .settingsPath()) {
+    final path? => () => widget.lib.openUnsaved(path),
+    null => null,
+  };
+
   @override
   Widget build(BuildContext context) => EditorApp(
     workspace: widget.workspace,
@@ -253,6 +261,7 @@ class _AuedAppState extends State<AuedApp> {
     window: widget.window,
     storage: widget.storage,
     fileDialogs: widget.fileDialogs,
+    openUnsaved: _openUnsaved,
     recent: _recent,
     preferences: _preferences,
     remoteSession: _remoteSession,
@@ -290,10 +299,14 @@ class EditorApp extends StatefulWidget {
     this.preferences,
     this.remoteSession = false,
     this.fileDialogs,
+    this.openUnsaved,
   });
 
   /// The platform's Open and Save dialogs (desktops); null for none.
   final FileDialogs? fileDialogs;
+
+  /// Opens the unsaved changes kept between runs; null keeps none.
+  final UnsavedStore Function()? openUnsaved;
 
   /// The app's settings; null keeps them for this run only.
   final Preferences? preferences;
@@ -380,6 +393,7 @@ class _EditorAppState extends State<EditorApp> {
           window: widget.window,
           storage: widget.storage,
           fileDialogs: widget.fileDialogs,
+          openUnsaved: widget.openUnsaved,
           recent: widget.recent,
           preferences: widget.preferences,
           remoteSession: widget.remoteSession,

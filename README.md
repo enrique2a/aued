@@ -203,6 +203,15 @@ aued opens and saves files encrypted in the age format
 - In the app, an encrypted tab (and the file in the list of open files on
   a phone) shows a key icon, for the key and for a password alike.
 
+This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
+`encryption` Cargo feature, on by default. It brings about 130 crates,
+all under permissive licenses (mostly MIT / Apache-2.0, plus BSD-3-Clause,
+Unicode-3.0 and Unlicense). To build without it:
+`cargo build -p aued-core --no-default-features`. The app lists every
+crate built into its library, with its license, in Help ▸ About ▸
+Licenses; `crates/aued-ffi/licenses/collect.py` writes that list and must
+be run again when a dependency changes.
+
 ### Backing up your key
 
 The key lives only in `key.txt` on this computer: a new computer or a
@@ -226,14 +235,36 @@ The backup is an ordinary age file: `age -d aued-key-backup.age` opens
 it too, with its password. Keep the backup and its password apart from
 this computer, and the password apart from the backup.
 
-This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
-`encryption` Cargo feature, on by default. It brings about 130 crates,
-all under permissive licenses (mostly MIT / Apache-2.0, plus BSD-3-Clause,
-Unicode-3.0 and Unlicense). To build without it:
-`cargo build -p aued-core --no-default-features`. The app lists every
-crate built into its library, with its license, in Help ▸ About ▸
-Licenses; `crates/aued-ffi/licenses/collect.py` writes that list and must
-be run again when a dependency changes.
+## Unsaved changes
+
+The app keeps the text of every tab with unsaved changes on disk as you
+work, so quitting doesn't ask about them, and closing it, a crash or
+turning the computer off loses nothing: they come back next time,
+marked unsaved, as in Notepad++. View ▸ Keep unsaved changes turns it
+off (it's on by default).
+
+- They are kept beside the settings, in `unsaved/` (on Windows
+  `%APPDATA%\aued\unsaved`), one numbered folder per running aued,
+  each with a `session` list of its tabs and a copy of each changed
+  tab's text. Two aued running at once never write over each other.
+- **Encrypted tabs are never written in plain text:** a tab encrypted
+  to the key is kept encrypted to it, and one with a password is kept
+  encrypted to your key, or not at all if you have none (quitting then
+  asks about it). Such a tab comes back as an untitled tab named after
+  its file: save it again, with its password.
+- **Plain tabs are kept in plain text** in that folder, readable only by
+  you on Linux and macOS, and by your user on Windows, like the settings
+  and the key. Turn the setting off if that's not wanted.
+- A file that is gone comes back as an untitled tab with its text; one
+  changed on disk since comes back with your changes, and a dialog lists
+  both.
+
+**Moving to another computer:** copy the whole `aued` settings folder
+(`settings`, `key.txt` and `unsaved/`) to the same place on the new one,
+with aued closed on both. Your settings, your key and your unsaved tabs
+come along; files at paths the new computer doesn't have come back as
+untitled tabs. That folder holds your key: keep the copy as safe as
+the key itself (or move the key with a backup, see above).
 
 ## Testing
 
