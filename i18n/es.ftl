@@ -29,7 +29,7 @@ help-text =
                     las flechas la amplían; escribir, Ctrl+V, Retroceso
                     y Supr actúan en cada línea; Ctrl+C copia, Esc la
                     termina
-    Ctrl+C          Copiar desde la marca hasta el cursor, quita la marca
+    Ctrl+C          Copiar de la marca al cursor (sin marca: la palabra)
     Ctrl+V          Pegar
     Alt+W           Copiar la palabra actual o la siguiente
     Alt+L           Copiar la línea actual
@@ -180,6 +180,7 @@ nothing-to-redo = No hay nada que rehacer
 nothing-marked = No hay nada marcado (pulsa F8/Ctrl+K para marcar)
 copied = Copiado
 copied-word = Palabra copiada
+copied-word-is = Palabra copiada: { $word }
 copied-line = Línea copiada
 copied-previous-line = Línea anterior copiada
 copied-next-line = Línea siguiente copiada
@@ -239,7 +240,7 @@ help-text-app =
     Alt+Z           Ajuste de línea sí o no (no: las líneas largas se desplazan de lado, con Mayús+rueda o el dedo)
     F8 / Ctrl+K     Marcar inicio / quitar la marca
     Ctrl+B          Selección por columnas (también Alt+Mayús+flechas, o Alt+arrastrar con el ratón): las flechas la amplían; escribir, Ctrl+V, Retroceso y Supr actúan en cada línea; Ctrl+C / Ctrl+X la copian o cortan; Esc la termina
-    Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor
+    Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor; sin ninguna, la palabra del cursor
     Ctrl+V          Pegar
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
     Ctrl+A          Seleccionar todo

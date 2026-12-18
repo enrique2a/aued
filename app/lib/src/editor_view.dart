@@ -2210,8 +2210,13 @@ class EditorViewState extends State<EditorView>
   }
 
   /// Ctrl+C: the column selection, or from the mark (or the selection) to
-  /// the cursor.
+  /// the cursor; with neither, the cursor's word, as Copy word.
   void _copySelection() {
+    if (!_ws.hasBlock && _ws.mark == null) {
+      final word = _ws.copyWord();
+      if (word == null) return _say(widget.tr('no-word'));
+      return _copy(word, 'copied-word', 'no-word', said: _wordSaid(word));
+    }
     if (_ws.hasBlock) {
       final text = _ws.blockText;
       _ws.clearBlock();
@@ -3040,11 +3045,7 @@ class EditorViewState extends State<EditorView>
             Icons.content_cut,
             editable && selected ? _cut : null,
           ),
-          PanelAction(
-            'context-copy',
-            Icons.content_copy,
-            selected ? _copySelection : null,
-          ),
+          PanelAction('context-copy', Icons.content_copy, _copySelection),
           PanelAction(
             'context-paste',
             Icons.content_paste,
@@ -3559,7 +3560,19 @@ class EditorViewState extends State<EditorView>
 
   /// Puts `text` on the clipboard and says `done`, or says `none` if
   /// there was nothing to copy.
-  void _copy(String? text, String done, String none, {bool clearMark = false}) {
+  /// "Copied word: hola", shortened if the word is long.
+  String _wordSaid(String word) => widget.tr('copied-word-is', {
+    'word': word.length > 40 ? '${word.substring(0, 40)}…' : word,
+  });
+
+  /// `said` in place of `done`'s text, if given.
+  void _copy(
+    String? text,
+    String done,
+    String none, {
+    bool clearMark = false,
+    String? said,
+  }) {
     if (text == null) {
       _say(widget.tr(none));
       return;
@@ -3570,7 +3583,7 @@ class EditorViewState extends State<EditorView>
       _temporaryMark = false;
     }
     _moved();
-    _say(widget.tr(done));
+    _say(said ?? widget.tr(done));
   }
 
   /// Ctrl+V: the clipboard's text at the cursor, as one undo step.
@@ -3882,13 +3895,7 @@ class EditorViewState extends State<EditorView>
           _cut,
           enabled: editable && selected,
         ),
-        _menuItem(
-          'context-copy',
-          tr('context-copy'),
-          'Ctrl+C',
-          _copySelection,
-          enabled: selected,
-        ),
+        _menuItem('context-copy', tr('context-copy'), 'Ctrl+C', _copySelection),
         _menuItem(
           'context-copy-line-number',
           tr('context-copy-line-number'),
@@ -6089,7 +6096,7 @@ class EditorViewState extends State<EditorView>
         ),
         item(
           'context-copy',
-          selected ? _copySelection : null,
+          _copySelection,
           keys: ctrl(LogicalKeyboardKey.keyC, control: true),
         ),
         item(

@@ -275,7 +275,11 @@ Work in progress. What works:
   `zoom`); Reset zoom goes back to it. A tab at another zoom shows it at
   the right of the status line (a click resets it).
 - F8 or Ctrl+K marks where a copy starts (or cancels the mark); Ctrl+C
-  copies from it, or a mouse or Shift selection, to the system clipboard.
+  copies from it, or a mouse or Shift selection, to the system clipboard;
+  with neither, Ctrl+C (and Copy in the menus and the edit panel, so
+  never greyed out) copies the cursor's word as Alt+W does, the status
+  line saying which ("Copied word: hola"). The console's Ctrl+C does
+  the same.
   Alt+W copies the current or next word, Alt+L the line, Alt+↑/↓ the
   previous or next line; Ctrl+V pastes. Alt+M goes to the middle of the
   line, Alt+B/F by words.

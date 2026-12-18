@@ -155,6 +155,16 @@ const MOUSE_OFF: &str = "\x1b[?1006l\x1b[?1002l\x1b[?1000l";
 
 /// The last part of `path` (its file or folder name), for status
 /// messages: a full path would push the message off a narrow screen.
+/// "Copied word: hola", shortened if the word is long.
+fn copied_word_is(word: &str) -> String {
+    let shown: String = if word.chars().count() > 40 {
+        word.chars().take(40).chain(['…']).collect()
+    } else {
+        word.to_string()
+    };
+    tf("copied-word-is", &[("word", &shown)])
+}
+
 fn short_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -2167,7 +2177,15 @@ fn run(
                     status.clear();
                 }
                 'c' | 'C' => {
-                    if let Some(text) = buffer.selected_text() {
+                    if buffer.mark().is_none() {
+                        // No mark: the cursor's word, as Alt+W.
+                        if let Some(word) = buffer.copy_word() {
+                            status = clipboard::copy(&word, &copied_word_is(&word));
+                            clipboard = word;
+                        } else {
+                            status = t("no-word");
+                        }
+                    } else if let Some(text) = buffer.selected_text() {
                         buffer.clear_mark();
                         status = clipboard::copy(&text, &t("copied"));
                         clipboard = text;
@@ -2339,6 +2357,16 @@ fn run(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn ctrl_c_without_a_mark_says_the_word_it_copied() {
+        assert_eq!(super::copied_word_is("hola"), "Copied word: hola");
+        let long = "a".repeat(50);
+        assert_eq!(
+            super::copied_word_is(&long),
+            format!("Copied word: {}…", "a".repeat(40))
+        );
+    }
 
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |name| {

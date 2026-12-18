@@ -27,7 +27,7 @@ help-text =
     Ctrl+B          列选择（也可用 Alt+Shift+方向键）：方向键扩大选区；
                     输入、Ctrl+V、退格和 Delete 作用于每一行；Ctrl+C 复制，
                     Esc 结束
-    Ctrl+C          复制从标记到光标的内容，并取消标记
+    Ctrl+C          复制从标记到光标的内容（无标记：当前词）
     Ctrl+V          粘贴
     Alt+W           复制当前或下一个词
     Alt+L           复制当前行
@@ -177,6 +177,7 @@ nothing-to-redo = 没有可重做的操作
 nothing-marked = 未标记任何内容（按 F8/Ctrl+K 标记）
 copied = 已复制
 copied-word = 已复制词
+copied-word-is = 已复制词：{ $word }
 copied-line = 已复制行
 copied-previous-line = 已复制上一行
 copied-next-line = 已复制下一行
@@ -236,7 +237,7 @@ help-text-app =
     Alt+Z           开启或关闭自动换行（关闭时长行可横向滚动：Shift+滚轮或用手指）
     F8 / Ctrl+K     标记起点 / 取消标记
     Ctrl+B          列选择（也可用 Alt+Shift+方向键，或按住 Alt 用鼠标拖动）：方向键扩大选区；输入、Ctrl+V、退格和 Delete 作用于每一行；Ctrl+C / Ctrl+X 复制或剪切；Esc 结束
-    Ctrl+C          复制从标记（或选中内容）到光标的文本
+    Ctrl+C          复制从标记（或选中内容）到光标的文本；都没有时复制光标处的词
     Ctrl+V          粘贴
     Ctrl+X          剪切所选内容（或从标记到光标）
     Ctrl+A          全选

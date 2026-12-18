@@ -80,9 +80,6 @@ void main() {
   testWidgets('F8 marks, Ctrl+C copies to the clipboard and clears the '
       'mark, Ctrl+K cancels', (tester) async {
     await show(tester, 'hola mundo');
-    await press(tester, LogicalKeyboardKey.keyC, ctrl: true);
-    expect(status(), 'Nothing marked (press F8/Ctrl+K to mark)');
-
     await press(tester, LogicalKeyboardKey.f8);
     expect(status(), endsWith('-- MARK --  Ctrl+C copy  F8/Ctrl+K cancel'));
     for (var i = 0; i < 4; i++) {
@@ -99,6 +96,20 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyK, ctrl: true);
     expect(ws.mark, isNull);
     expect(status(), '[Untitled]*');
+  });
+
+  testWidgets('Ctrl+C with no mark and no selection copies the cursor\'s '
+      'word, as Alt+W', (tester) async {
+    await show(tester, 'hola mundo  ', cursor: 7);
+    await press(tester, LogicalKeyboardKey.keyC, ctrl: true);
+    expect(clipboard, 'mundo');
+    expect(status(), 'Copied word: mundo');
+    expect(ws.cursor, 7, reason: 'the cursor stays');
+
+    ws.cursor = 11;
+    await press(tester, LogicalKeyboardKey.keyC, ctrl: true);
+    expect(status(), 'No word to copy');
+    expect(clipboard, 'mundo');
   });
 
   testWidgets('a Shift selection copies too', (tester) async {
@@ -267,7 +278,7 @@ void main() {
     expect(enabled(tester, 'context-undo'), isTrue);
     expect(enabled(tester, 'context-redo'), isFalse);
     expect(enabled(tester, 'context-cut'), isFalse, reason: 'no selection');
-    expect(enabled(tester, 'context-copy'), isFalse);
+    expect(enabled(tester, 'context-copy'), isTrue, reason: 'the word');
     expect(enabled(tester, 'context-paste'), isTrue);
     await tester.ensureVisible(find.byKey(const Key('context-select-all')));
     await tester.pumpAndSettle();

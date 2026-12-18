@@ -27,7 +27,7 @@ help-text =
     Ctrl+B          Column selection (also Alt+Shift+arrows): arrows
                     grow it; typing, Ctrl+V, Backspace and Delete act
                     on every line; Ctrl+C copies, Esc ends it
-    Ctrl+C          Copy from mark to cursor, clears the mark
+    Ctrl+C          Copy from mark to cursor (no mark: the word)
     Ctrl+V          Paste
     Alt+W           Copy current/next word
     Alt+L           Copy current line
@@ -177,6 +177,7 @@ nothing-to-redo = Nothing to redo
 nothing-marked = Nothing marked (press F8/Ctrl+K to mark)
 copied = Copied
 copied-word = Copied word
+copied-word-is = Copied word: { $word }
 copied-line = Copied line
 copied-previous-line = Copied previous line
 copied-next-line = Copied next line
@@ -236,7 +237,7 @@ help-text-app =
     Alt+Z           Word wrap on or off (off: long lines scroll sideways, with Shift+wheel or a finger)
     F8 / Ctrl+K     Mark start / cancel mark
     Ctrl+B          Column selection (also Alt+Shift+arrows, or Alt+drag with the mouse): arrows grow it; typing, Ctrl+V, Backspace and Delete act on every line; Ctrl+C / Ctrl+X copy or cut it; Esc ends it
-    Ctrl+C          Copy from the mark (or the selection) to the cursor
+    Ctrl+C          Copy from the mark (or the selection) to the cursor; with neither, the cursor's word
     Ctrl+V          Paste
     Ctrl+X          Cut the selection (or from the mark to the cursor)
     Ctrl+A          Select all

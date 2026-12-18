@@ -122,7 +122,8 @@ void main() {
   ) async {
     await show(tester, 'uno dos');
     await open(tester, section: 2);
-    expect(enabled(tester, 'context-copy'), isFalse);
+    // Copy with no selection takes the cursor's word; Cut waits for one.
+    expect(enabled(tester, 'context-copy'), isTrue);
     expect(enabled(tester, 'context-cut'), isFalse);
     expect(enabled(tester, 'context-undo'), isTrue);
 
