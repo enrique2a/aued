@@ -326,9 +326,14 @@ Work in progress. What works:
   button at the right of the tabs, as a panel from the bottom: File,
   Edit… as large rows, and one tapped shows its entries in their place
   (a submenu, such as Theme, likewise), with ‹ at the top (or Back, or
-  Esc) to go up a level. The panel stays within the screen's safe area,
-  above the navigation bar and clear of the notch and the iPhone's home
-  indicator, and scrolls when a menu is longer than the screen. File has New tab, Open, Open recent,
+  Esc) to go up a level. The panel takes at most half the screen, so the
+  text it acts on stays in view: as it opens, the cursor's line scrolls
+  into the half above it if the panel would cover it, and the panel's
+  top shows that line's number and the start of its text ("Line 12 ·
+  hola mundo"). Its shade over the text is light, so the text can be
+  read. It stays within the screen's safe area, above the navigation bar
+  and clear of the notch and the iPhone's home indicator, and a menu
+  longer than the panel scrolls inside it. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands, Duplicate line, Delete line and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,

@@ -162,6 +162,8 @@ other-session-closing = Cerrando aued en la otra sesión…
 other-session-refused = El otro aued no pudo cerrarse: tiene cambios que no puede conservar. Ciérrelo allá.
 other-session-no-answer = El otro aued no respondió. Ciérrelo allá, o abra otro aquí.
 quit-request-refused = Otra sesión pidió cerrar aued, pero hay cambios aquí que no se pueden conservar. Guárdelos o ciérrelos, y vuelva a pedirlo.
+menu-where = Línea { $line } · { $text }
+menu-where-line = Línea { $line }
 
 ## Edición
 

@@ -159,6 +159,8 @@ other-session-closing = Closing aued in the other session…
 other-session-refused = The other aued couldn't close: it has changes it can't keep. Close it there.
 other-session-no-answer = The other aued didn't answer. Close it there, or open another one here.
 quit-request-refused = Another session asked aued to close, but some changes here can't be kept. Save or close them, then ask again.
+menu-where = Line { $line } · { $text }
+menu-where-line = Line { $line }
 
 ## Editing
 

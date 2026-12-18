@@ -559,6 +559,17 @@ class EditorViewState extends State<EditorView>
   @visibleForTesting
   int get topLine => _topLine;
 
+  /// Where the caret is on the screen, if it shows.
+  @visibleForTesting
+  Rect? get caretOnScreen {
+    final caret = _caretRect;
+    final text = _focus.context;
+    if (text == null || !text.mounted) return null;
+    final box = text.findRenderObject();
+    if (caret == null || box is! RenderBox || !box.attached) return null;
+    return caret.shift(box.localToGlobal(Offset.zero));
+  }
+
   @visibleForTesting
   double get topOffset => _topOffset;
 
@@ -872,7 +883,10 @@ class EditorViewState extends State<EditorView>
 
   void _focusChanged() {
     if (_focus.hasFocus) {
-      _openInput(show: _keyboardOnTap);
+      // Back from the phone's menu panel, the keyboard only as it was.
+      final menu = _keyboardBeforeMenu;
+      _keyboardBeforeMenu = null;
+      _openInput(show: menu ?? _keyboardOnTap);
     } else {
       _input?.close();
       _input = null;
@@ -1074,14 +1088,68 @@ class EditorViewState extends State<EditorView>
   void _scrollBy(double dy) {
     _moveTop(dy);
     final count = _ws.lineCount;
+    // The text ends at the bottom, or above the phone's menu panel while
+    // it is open, so its last lines can show above it.
+    final end = _height - _underMenu;
     var below = -_topOffset;
-    for (var l = _topLine; l < count && below < _height; l++) {
+    for (var l = _topLine; l < count && below < end; l++) {
       below += _painter(l).height;
     }
-    if (below < _height) _moveTop(below - _height);
+    if (below < end) _moveTop(below - end);
   }
 
-  void _ensureCursorVisible() {
+  /// How much of the text the phone's menu panel covers while open.
+  double _underMenu = 0;
+
+  /// Where the phone's menu acts, for its panel's top: the cursor's line
+  /// and the start of its text.
+  String _menuWhere() {
+    final (line, _) = _ws.cursorLineCol;
+    final text = _ws.lineText(line).trim();
+    final number = '${line + 1}';
+    return text.isEmpty
+        ? widget.tr('menu-where-line', {'line': number})
+        : widget.tr('menu-where', {'line': number, 'text': text});
+  }
+
+  /// The phone's menu panel opening over the bottom `share` of the
+  /// screen: the cursor's line comes into the text left above it.
+  void _menuOpening(double share) {
+    // From the window: the Scaffold hides the keyboard's inset from us.
+    _keyboardBeforeMenu = View.of(context).viewInsets.bottom > 0;
+    // Not while the text isn't shown (the file browser in its place).
+    final text = _focus.context;
+    if (text == null || !text.mounted) return;
+    final box = text.findRenderObject();
+    if (box is! RenderBox || !box.attached) return;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final screen = MediaQuery.sizeOf(context).height;
+    final above = math.min(_height, screen * (1 - share) - top);
+    if (above < _rowHeight(_ws.cursorLineCol.$1)) return;
+    setState(() {
+      _underMenu = _height - above;
+      _ensureCursorVisible(above);
+    });
+  }
+
+  /// Whether the system keyboard showed as the phone's menu panel
+  /// opened (taking the focus), to show it again, or not, as the panel
+  /// gives the focus back.
+  bool? _keyboardBeforeMenu;
+
+  void _menuClosed() {
+    // The focus came back already, if it was going to.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _keyboardBeforeMenu = null,
+    );
+    if (_underMenu == 0 || !mounted) return;
+    setState(() => _underMenu = 0);
+  }
+
+  /// Scrolls so the cursor shows in the top `height` of the text (all of
+  /// it by default).
+  void _ensureCursorVisible([double? height]) {
+    final shown = height ?? _height;
     final (line, col) = _ws.cursorLineCol;
     final caretY = _caretIn(line, col).dy;
     final rowH = _rowHeight(line);
@@ -1093,16 +1161,16 @@ class EditorViewState extends State<EditorView>
     var y = -_topOffset;
     for (var l = _topLine; l < line; l++) {
       y += _painter(l).height;
-      if (y > _height) {
+      if (y > shown) {
         // Far below: put the caret's row at the bottom.
         _topLine = line;
         _topOffset = caretY;
-        _moveTop(rowH - _height);
+        _moveTop(rowH - shown);
         return;
       }
     }
     y += caretY;
-    if (y + rowH > _height) _moveTop(y + rowH - _height);
+    if (y + rowH > shown) _moveTop(y + rowH - shown);
   }
 
   List<_Visible> _visible() {
@@ -2549,7 +2617,12 @@ class EditorViewState extends State<EditorView>
           : null,
       // A phone has the menus behind ⋮, on the top strip.
       trailing: touchPlatform && view == 0
-          ? AppMenuButton(groups: _menuGroups)
+          ? AppMenuButton(
+              groups: _menuGroups,
+              where: _menuWhere,
+              onOpening: _menuOpening,
+              onClosed: _menuClosed,
+            )
           : null,
     );
     final Widget area;

@@ -105,11 +105,28 @@ class AppMenuBar extends StatelessWidget {
 /// bar, the notch and the home indicator), scrolling when a level is
 /// longer than the screen. Back, Esc or the header's ‹ go up a level.
 class AppMenuButton extends StatelessWidget {
-  const AppMenuButton({super.key, required this.groups});
+  const AppMenuButton({
+    super.key,
+    required this.groups,
+    this.where,
+    this.onOpening,
+    this.onClosed,
+  });
 
   /// The menus, built afresh as the panel changes (a group's onOpen may
   /// change what it lists).
   final List<MenuGroup> Function() groups;
+
+  /// Where the commands act (the cursor's line and its start), shown at
+  /// the panel's top.
+  final String Function()? where;
+
+  /// Called as the panel opens, with the part of the screen it may take
+  /// from the bottom ([menuPanelShare]), so the text there can make way.
+  final void Function(double share)? onOpening;
+
+  /// Called once the panel has closed.
+  final VoidCallback? onClosed;
 
   @override
   Widget build(BuildContext context) => IconButton(
@@ -123,20 +140,33 @@ class AppMenuButton extends StatelessWidget {
     ),
     icon: const Icon(Icons.more_vert),
     tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-    onPressed: () => showModalBottomSheet<void>(
-      context: context,
-      useSafeArea: true,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (context) => _MenuSheet(groups: groups),
-    ),
+    onPressed: () {
+      onOpening?.call(menuPanelShare);
+      final screen = MediaQuery.sizeOf(context).height;
+      showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        isScrollControlled: true,
+        showDragHandle: true,
+        // At most half the screen, so the text it acts on shows above;
+        // a light shade, so it can be read.
+        constraints: BoxConstraints(maxHeight: screen * menuPanelShare),
+        barrierColor: Theme.of(context).colorScheme.scrim
+            .withValues(alpha: 0.08),
+        builder: (context) => _MenuSheet(groups: groups, where: where),
+      ).whenComplete(() => onClosed?.call());
+    },
   );
 }
 
+/// The most of the screen's height the phone's menu panel takes.
+const double menuPanelShare = 0.5;
+
 class _MenuSheet extends StatefulWidget {
-  const _MenuSheet({required this.groups});
+  const _MenuSheet({required this.groups, this.where});
 
   final List<MenuGroup> Function() groups;
+  final String Function()? where;
 
   @override
   State<_MenuSheet> createState() => _MenuSheetState();
@@ -236,6 +266,19 @@ class _MenuSheetState extends State<_MenuSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (widget.where case final where?)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                  child: Text(
+                    where(),
+                    key: const Key('menu-where'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
               if (group != null) ...[
                 ListTile(
                   key: const Key('menu-back'),

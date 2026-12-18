@@ -159,6 +159,8 @@ other-session-closing = 正在关闭另一个会话中的 aued…
 other-session-refused = 另一个 aued 无法关闭：它有无法保留的更改。请在那边关闭它。
 other-session-no-answer = 另一个 aued 没有响应。请在那边关闭它，或在这里另开一个。
 quit-request-refused = 另一个会话请求关闭 aued，但这里有些更改无法保留。请保存或关闭它们，然后再试一次。
+menu-where = 第 { $line } 行 · { $text }
+menu-where-line = 第 { $line } 行
 
 ## 编辑
 
