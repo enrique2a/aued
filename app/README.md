@@ -63,8 +63,8 @@ Work in progress. What works:
   the previous one; the strip of the view being edited marks its tab in
   the theme's color, the others in grey. The lines between views drag
   to resize them (a double click evens out the two beside it). A narrow
-  view's strip keeps its + button, leaving Open, Save and the list
-  (still in the menus) out. Phones split in two, one above the other
+  view's strip keeps its + button, leaving Open, Save, Undo, Redo and
+  the list (still in the menus) out. Phones split in two, one above the other
   (Ctrl+\\ again unsplits).
 - Unsaved changes are kept, as in Notepad++: while View ▸ Keep unsaved
   changes is on (the default; saved as `keep_unsaved`), every few
@@ -105,9 +105,14 @@ Work in progress. What works:
 - Open and Save buttons at the end of the strip, before the list button
   and +: Open shows the file browser as Ctrl+O does, and Save saves as
   Ctrl+S does (asking for a name if the tab is untitled); Save is shown
-  in the theme's color while the active tab has unsaved changes. On touch
-  screens these buttons, the list, + and ⋮ are narrower (40 px), to leave
-  the tabs room.
+  in the theme's color while the active tab has unsaved changes. After
+  them, Undo and Redo buttons (as Ctrl+Z and Ctrl+Y), greyed out when
+  there is nothing to undo or redo or the tab is locked; each view's
+  strip undoes in its own tab. They show on every desktop, but on a
+  phone or tablet only from 520 px wide (landscape, tablets), so a phone
+  in portrait keeps its room for tabs and undoes with the key bar's ↶ or
+  the edit panel. On touch screens these buttons, the list, + and ⋮ are
+  narrower (40 px), to leave the tabs room.
 - The list button beside + (with the number of tabs), or Open files… in
   the File menu, lists every tab with its number and folder, scrolled to
   the active one: tap one to switch, × to close it, a long press for the

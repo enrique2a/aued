@@ -9,7 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 15;
+const int apiVersion = 16;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -344,6 +344,16 @@ class AuedLib {
         Bool Function(Pointer<_Workspace>, Size),
         bool Function(Pointer<_Workspace>, int)
       >('aued_tab_is_dirty');
+  late final _tabCanUndo = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_tab_can_undo');
+  late final _tabCanRedo = _lib
+      .lookupFunction<
+        Bool Function(Pointer<_Workspace>, Size),
+        bool Function(Pointer<_Workspace>, int)
+      >('aued_tab_can_redo');
 
   // ------------------------------------------------------------ views
 
@@ -1515,6 +1525,10 @@ class Workspace {
   }
 
   bool tabIsDirty(int index) => _l._tabIsDirty(_ws, index);
+
+  /// Whether the tab at `index` has an edit to undo, or one to redo.
+  bool tabCanUndo(int index) => _l._tabCanUndo(_ws, index);
+  bool tabCanRedo(int index) => _l._tabCanRedo(_ws, index);
 
   // ------------------------------------------------------------ views
   //

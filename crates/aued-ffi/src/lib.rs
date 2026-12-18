@@ -60,7 +60,7 @@ use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 15;
+pub const API_VERSION: u32 = 16;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -925,6 +925,19 @@ pub unsafe extern "C" fn aued_key_restore(
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_is_dirty(ws: *mut Workspace, index: usize) -> bool {
     with_ws(ws, false, |ws| ws.get(index).is_some_and(Buffer::is_dirty))
+}
+
+/// Whether the tab at `index` has an edit to undo; false if out of range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_can_undo(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.get(index).is_some_and(Buffer::can_undo))
+}
+
+/// Whether the tab at `index` has an undone edit to redo; false if out of
+/// range.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_can_redo(ws: *mut Workspace, index: usize) -> bool {
+    with_ws(ws, false, |ws| ws.get(index).is_some_and(Buffer::can_redo))
 }
 
 // ---------------------------------------------------------------- views
@@ -3014,6 +3027,16 @@ mod tests {
             assert!(aued_tab_switch(ws, 2));
             assert_eq!(aued_doc_cursor(ws), 0);
             assert!(!aued_tab_is_dirty(ws, 2) && aued_tab_is_dirty(ws, 1));
+            // Undo and redo, read from any tab.
+            assert!(aued_tab_can_undo(ws, 1) && !aued_tab_can_undo(ws, 2));
+            assert!(!aued_tab_can_redo(ws, 1) && !aued_tab_can_redo(ws, 9));
+            assert!(aued_tab_switch(ws, 1));
+            assert!(aued_doc_undo(ws));
+            assert!(aued_tab_switch(ws, 2));
+            assert!(aued_tab_can_redo(ws, 1));
+            assert!(aued_tab_switch(ws, 1));
+            assert!(aued_doc_redo(ws));
+            assert!(aued_tab_switch(ws, 2));
             assert!(!aued_tab_switch(ws, 3));
 
             assert!(aued_tab_move(ws, 2, 0));

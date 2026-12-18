@@ -54,6 +54,8 @@ class TabStrip extends StatefulWidget {
     required this.onNew,
     this.onOpen,
     this.onSave,
+    this.onUndo,
+    this.onRedo,
     this.onList,
     this.onMenu,
     this.onRename,
@@ -95,6 +97,16 @@ class TabStrip extends StatefulWidget {
   /// changes.
   final VoidCallback? onOpen;
   final VoidCallback? onSave;
+
+  /// Undo and Redo, after Save; null greys one out. Shown where there
+  /// is room: always on a desktop, on a phone or tablet from [undoWidth]
+  /// wide.
+  final VoidCallback? onUndo;
+  final VoidCallback? onRedo;
+
+  /// How wide a touch screen's strip must be for Undo and Redo: not a
+  /// phone in portrait, so its tabs keep their room.
+  static const double undoWidth = 520;
 
   /// Shows the list of open files; without it there is no list button.
   final VoidCallback? onList;
@@ -267,6 +279,7 @@ class _TabStripState extends State<TabStrip> {
   Widget _row(ColorScheme scheme, double width) {
     final roomy = width >= 320;
     final listed = width >= 200;
+    final undo = roomy && (!touchPlatform || width >= TabStrip.undoWidth);
     return Row(
       children: [
         Expanded(
@@ -357,6 +370,22 @@ class _TabStripState extends State<TabStrip> {
             tooltip: widget.tr('tab-save'),
             onPressed: onSave,
           ),
+        if (undo) ...[
+          IconButton(
+            key: const Key('tab-undo'),
+            style: TabStrip.buttonStyle,
+            icon: const Icon(Icons.undo),
+            tooltip: widget.tr('tab-undo'),
+            onPressed: widget.onUndo,
+          ),
+          IconButton(
+            key: const Key('tab-redo'),
+            style: TabStrip.buttonStyle,
+            icon: const Icon(Icons.redo),
+            tooltip: widget.tr('tab-redo'),
+            onPressed: widget.onRedo,
+          ),
+        ],
         if (widget.onList case final onList? when listed)
           IconButton(
             key: const Key('tab-list'),

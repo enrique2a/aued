@@ -37,6 +37,10 @@ void main() {
       lib.translate('en', key, args);
 
   Future<void> show(WidgetTester tester, String text) async {
+    // Wide enough for the strip's buttons and several tabs beside them.
+    tester.view.physicalSize = const Size(1000, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     ws.insert(text);
     ws.cursor = 0;
     await tester.pumpWidget(

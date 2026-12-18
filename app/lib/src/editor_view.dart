@@ -2609,6 +2609,13 @@ class EditorViewState extends State<EditorView>
       onNew: () => inGroup(_newTab),
       onOpen: () => inGroup(_openOpen),
       onSave: () => inGroup(_saveButton),
+      // Greyed out with nothing to undo or redo, or a locked tab.
+      onUndo: _ws.tabCanUndo(shown) && !_ws.tabReadOnly(shown)
+          ? () => inGroup(_undo)
+          : null,
+      onRedo: _ws.tabCanRedo(shown) && !_ws.tabReadOnly(shown)
+          ? () => inGroup(_redo)
+          : null,
       onList: () => inGroup(_openFiles),
       onMenu: (at, position) => inGroup(() => _showTabMenu(tabs[at], position)),
       onRename: (at) => inGroup(() => _renameTab(tabs[at])),

@@ -42,6 +42,10 @@ void main() {
       lib.translate('en', key, args);
 
   Future<EditorViewState> show(WidgetTester tester) async {
+    // Wide enough for the strip's buttons and several tabs beside them.
+    tester.view.physicalSize = const Size(1000, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(EditorApp(workspace: ws, tr: tr));
     await tester.pump();
     return tester.state<EditorViewState>(find.byType(EditorView));
