@@ -208,16 +208,54 @@ class EditorViewState extends State<EditorView>
   late int _defaultZoom = _savedZoom();
   static const _zoomSetting = 'zoom';
 
-  /// Each tab's own size, by tab id, where it isn't the default; not
-  /// kept between runs.
-  final Map<int, int> _tabZooms = {};
+  /// Each tab's own size in each view, by (the view's group id, tab id),
+  /// where it isn't the default: the same file shown in two views has
+  /// one size in each. Not kept between runs.
+  final Map<(int, int), int> _tabZooms = {};
 
-  /// The size of the tab with `id`.
-  int _zoomOf(int id) => _tabZooms[id] ?? _defaultZoom;
+  /// The size of tab `tab` in the view whose group is `group`.
+  int _zoomIn(int? group, int tab) =>
+      _tabZooms[(group ?? -1, tab)] ?? _defaultZoom;
 
   /// The active tab's size: one of [zoomSteps], or between them while
   /// pinching.
-  int get _zoom => _zoomOf(_ws.tabId(_ws.activeTab));
+  int get _zoom =>
+      _zoomIn(_ws.groupId(_ws.focusedView), _ws.tabId(_ws.activeTab));
+
+  /// Each (group, tab) shown in a view now.
+  Set<(int, int)> _viewTabs() => {
+    for (var g = 0; g < _ws.viewCount; g++)
+      for (final i in _ws.groupTabs(g)) (_ws.groupId(g) ?? -1, _ws.tabId(i)),
+  };
+
+  /// Runs `change` (tabs moved between views, shown in another, split,
+  /// closed): a tab new to a view starts at the size it had where it
+  /// came from (the view it left, else the one being edited), and the
+  /// sizes of views it left are forgotten.
+  void _keepZooms(void Function() change) {
+    final before = _viewTabs();
+    final sizes = Map.of(_tabZooms);
+    final edited = _ws.groupId(_ws.focusedView) ?? -1;
+    try {
+      change();
+    } finally {
+      final now = _viewTabs();
+      for (final (group, tab) in now.difference(before)) {
+        final from =
+            [
+              for (final pair in before)
+                if (pair.$2 == tab) pair,
+            ]..sort((a, b) {
+              int rank((int, int) p) =>
+                  !now.contains(p) ? 0 : (p.$1 == edited ? 1 : 2);
+              return rank(a) - rank(b);
+            });
+        final size = from.isEmpty ? null : sizes[from.first];
+        if (size != null) _tabZooms[(group, tab)] = size;
+      }
+      _tabZooms.removeWhere((pair, _) => !now.contains(pair));
+    }
+  }
 
   /// The sizes Zoom in and Zoom out step through, as a browser's.
   static const zoomSteps = [
@@ -2290,7 +2328,9 @@ class EditorViewState extends State<EditorView>
       _topOffset,
       _scrollX,
     );
-    if (!_ws.splitGroup(below: below)) return;
+    var split = false;
+    _keepZooms(() => split = _ws.splitGroup(below: below));
+    if (!split) return;
     _scrolls[left] = scroll;
     setState(() {});
     _focusEditor();
@@ -2520,7 +2560,7 @@ class EditorViewState extends State<EditorView>
         scroll = _scrolls[id] = _ViewScroll(tab);
       }
       // Drawn at its own tab's zoom.
-      final style = _styleAt(_zoomOf(tab)).copyWith(color: _style.color);
+      final style = _styleAt(_zoomIn(id, tab)).copyWith(color: _style.color);
       area = _OtherView(
         key: const Key('other-view'),
         ws: _ws,
@@ -3139,7 +3179,7 @@ class EditorViewState extends State<EditorView>
     final cursorShown = _caretRect != null;
     // The same part of the top line stays at the top.
     _topOffset = _topOffset * percent / _zoom;
-    final id = _ws.tabId(_ws.activeTab);
+    final id = (_ws.groupId(_ws.focusedView) ?? -1, _ws.tabId(_ws.activeTab));
     if (percent == _defaultZoom) {
       _tabZooms.remove(id);
     } else {
@@ -4501,7 +4541,8 @@ class EditorViewState extends State<EditorView>
       }
     });
     _tabViews.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
-    _tabZooms.removeWhere((id, _) => _ws.tabIndexOf(id) == null);
+    final shown = _viewTabs();
+    _tabZooms.removeWhere((pair, _) => !shown.contains(pair));
     // Closed: its kept changes go now, so it can't come back.
     _keepNow();
     return true;
@@ -4527,7 +4568,7 @@ class EditorViewState extends State<EditorView>
       _search?.saved(_query.text, _replacement.text),
     );
     try {
-      change();
+      _keepZooms(change);
     } finally {
       final now = _ws.tabId(_ws.activeTab);
       final view = _tabViews.remove(now);

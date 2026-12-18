@@ -262,7 +262,9 @@ Work in progress. What works:
   snapping to the nearest step) zoom too, and the View menu has Zoom in,
   Zoom out and Reset zoom (showing the zoom). Tabs, menus and the panel
   keep their size. Each tab has its own zoom: zooming changes only the
-  tab being edited, and split views draw each tab at its size. New tabs
+  tab being edited, and split views draw each tab at its size. The same
+  file shown in two views has a zoom in each, and a tab moved or shown
+  in another view (or split) starts there at the zoom it had. New tabs
   (and every tab after a restart) open at the default zoom, which View ▸
   Use this zoom for new tabs sets from the current tab (saved as
   `zoom`); Reset zoom goes back to it. A tab at another zoom shows it at

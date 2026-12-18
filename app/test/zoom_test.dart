@@ -261,6 +261,42 @@ void main() {
       expect(s.textStyle.fontSize, 15);
       expect(otherSize(), 30, reason: 'the new tab, at 200%');
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
+
+    testWidgets('the same file in two views has a zoom in each; splitting '
+        'starts the new view at the zoom it had', (tester) async {
+      final s = await show(tester);
+      double otherSize() =>
+          ((tester.widget(find.byKey(const Key('other-view'))) as dynamic).style
+                  as TextStyle)
+              .fontSize!;
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      expect(s.zoom, 125);
+      // Ctrl+\: the same tab in a second view.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.backslash);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(ws.viewCount, 2);
+      expect(s.zoom, 125, reason: 'started at the zoom it had');
+      expect(otherSize(), closeTo(18.75, 0.01));
+
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      await ctrl(tester, LogicalKeyboardKey.equal);
+      expect(s.zoom, 175);
+      expect(
+        otherSize(),
+        closeTo(18.75, 0.01),
+        reason: 'the other view kept it',
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.f6);
+      await tester.pumpAndSettle();
+      expect(s.zoom, 125);
+      await ctrl(tester, LogicalKeyboardKey.minus);
+      expect(s.zoom, 110);
+      expect(otherSize(), closeTo(26.25, 0.01), reason: 'still 175% there');
+    }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   });
 
   group('pinch', () {
