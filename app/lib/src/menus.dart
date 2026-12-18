@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'touch.dart';
@@ -98,30 +99,168 @@ class AppMenuBar extends StatelessWidget {
   }
 }
 
-/// The menus behind a ⋮ button, each a submenu, for phones.
+/// The menus behind a ⋮ button, for phones: a panel from the bottom,
+/// one level at a time (File, Edit…, then a group's entries, then a
+/// submenu's), within the screen's safe area (clear of the navigation
+/// bar, the notch and the home indicator), scrolling when a level is
+/// longer than the screen. Back, Esc or the header's ‹ go up a level.
 class AppMenuButton extends StatelessWidget {
   const AppMenuButton({super.key, required this.groups});
 
-  final List<MenuGroup> groups;
+  /// The menus, built afresh as the panel changes (a group's onOpen may
+  /// change what it lists).
+  final List<MenuGroup> Function() groups;
 
   @override
-  Widget build(BuildContext context) => MenuAnchor(
-    menuChildren: [for (final g in groups) _entry(g)],
-    builder: (context, controller, _) => IconButton(
-      key: const Key('menu'),
-      // As narrow as the tab strip's buttons beside it.
-      style: touchPlatform
-          ? IconButton.styleFrom(
-              fixedSize: const Size(40, 48),
-              minimumSize: const Size(40, 48),
-              padding: EdgeInsets.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            )
-          : null,
-      icon: const Icon(Icons.more_vert),
-      tooltip: MaterialLocalizations.of(context).showMenuTooltip,
-      onPressed: () =>
-          controller.isOpen ? controller.close() : controller.open(),
+  Widget build(BuildContext context) => IconButton(
+    key: const Key('menu'),
+    // As narrow as the tab strip's buttons beside it.
+    style: IconButton.styleFrom(
+      fixedSize: const Size(40, 48),
+      minimumSize: const Size(40, 48),
+      padding: EdgeInsets.zero,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    icon: const Icon(Icons.more_vert),
+    tooltip: MaterialLocalizations.of(context).showMenuTooltip,
+    onPressed: () => showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => _MenuSheet(groups: groups),
     ),
   );
+}
+
+class _MenuSheet extends StatefulWidget {
+  const _MenuSheet({required this.groups});
+
+  final List<MenuGroup> Function() groups;
+
+  @override
+  State<_MenuSheet> createState() => _MenuSheetState();
+}
+
+class _MenuSheetState extends State<_MenuSheet> {
+  /// The ids of the groups opened, top first; empty shows File, Edit…
+  final List<String> _path = [];
+
+  /// The group open now, found again in the menus as they are now; null
+  /// at the top (or if it went away).
+  MenuGroup? _open() {
+    MenuGroup? group;
+    var entries = <MenuEntry>[...widget.groups()];
+    for (final id in _path) {
+      group = entries
+          .whereType<MenuGroup>()
+          .where((g) => g.id == id)
+          .firstOrNull;
+      if (group == null) return null;
+      entries = group.entries;
+    }
+    return group;
+  }
+
+  void _enter(MenuGroup group) {
+    group.onOpen?.call();
+    setState(() => _path.add(group.id));
+  }
+
+  void _up() {
+    if (_path.isEmpty) {
+      Navigator.of(context).pop();
+    } else {
+      setState(_path.removeLast);
+    }
+  }
+
+  void _run(VoidCallback action) {
+    Navigator.of(context).pop();
+    action();
+  }
+
+  Widget _row(MenuEntry entry) {
+    switch (entry) {
+      case MenuLine():
+        return const Divider(height: 8);
+      case MenuGroup():
+        return ListTile(
+          key: Key(entry.id),
+          title: Text(entry.label),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _enter(entry),
+        );
+      case MenuCommand(:final onPressed):
+        return ListTile(
+          key: Key(entry.id),
+          enabled: onPressed != null,
+          leading: switch (entry.checked) {
+            null => null,
+            true => const Icon(Icons.check),
+            false => const SizedBox(width: 24),
+          },
+          title: Text(entry.label),
+          onTap: onPressed == null ? null : () => _run(onPressed),
+        );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final group = _open();
+    if (group == null && _path.isNotEmpty) _path.clear();
+    final entries = group?.entries ?? widget.groups();
+    return PopScope(
+      canPop: _path.isEmpty,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _up();
+      },
+      // The sheet's own safe area keeps it below the status bar; its
+      // background reaches the bottom edge, its rows stop above the
+      // navigation bar (or the home indicator).
+      child: SafeArea(
+        top: false,
+        child: Focus(
+          autofocus: true,
+          onKeyEvent: (node, event) {
+            if (event is KeyDownEvent &&
+                event.logicalKey == LogicalKeyboardKey.escape) {
+              _up();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          },
+          child: Column(
+            key: const Key('menu-sheet'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (group != null) ...[
+                ListTile(
+                  key: const Key('menu-back'),
+                  leading: const Icon(Icons.chevron_left),
+                  title: Text(
+                    group.label,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  onTap: _up,
+                ),
+                const Divider(height: 1),
+              ],
+              Flexible(
+                child: SingleChildScrollView(
+                  key: const Key('menu-sheet-list'),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [for (final e in entries) _row(e)],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

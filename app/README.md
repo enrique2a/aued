@@ -322,8 +322,13 @@ Work in progress. What works:
   `settings` file the console uses.
 - Menus, for when the keys aren't known or at hand: on a desktop a menu
   bar (File, Edit, Search, View, Window, Help) above the tabs, with each
-  command's keys beside it; on a phone the same menus as submenus of the ⋮
-  button at the right of the tabs. File has New tab, Open, Open recent,
+  command's keys beside it; on a phone the same menus behind the ⋮
+  button at the right of the tabs, as a panel from the bottom: File,
+  Edit… as large rows, and one tapped shows its entries in their place
+  (a submenu, such as Theme, likewise), with ‹ at the top (or Back, or
+  Esc) to go up a level. The panel stays within the screen's safe area,
+  above the navigation bar and clear of the notch and the iPhone's home
+  indicator, and scrolls when a menu is longer than the screen. File has New tab, Open, Open recent,
   Open files, Save, Save as, Close tab and Quit; Edit has undo, the
   clipboard, selecting, the mark, the copy commands, Duplicate line, Delete line and Read-only; Search
   has Find, Replace and Go to line; View has Line numbers, Highlight selection matches, Split right, Split down,

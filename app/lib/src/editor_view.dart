@@ -2549,7 +2549,7 @@ class EditorViewState extends State<EditorView>
           : null,
       // A phone has the menus behind ⋮, on the top strip.
       trailing: touchPlatform && view == 0
-          ? AppMenuButton(groups: _menuGroups())
+          ? AppMenuButton(groups: _menuGroups)
           : null,
     );
     final Widget area;

@@ -11,6 +11,16 @@ Future<void> openMenu(
   String group, [
   List<String> then = const [],
 ]) async {
+  // A phone's menu panel left open (Esc goes up one level at a time)
+  // closes first, so ⋮ opens it at the top.
+  for (
+    var i = 0;
+    i < 5 && find.byKey(const Key('menu-sheet')).evaluate().isNotEmpty;
+    i++
+  ) {
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+  }
   final more = find.byKey(const Key('menu'));
   if (more.evaluate().isNotEmpty) {
     await tester.tap(more);

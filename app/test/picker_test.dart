@@ -210,10 +210,10 @@ void main() {
     await tester.ensureVisible(find.byKey(const Key('menu-path')));
     await tester.tap(find.byKey(const Key('menu-path')));
     await tester.pumpAndSettle();
-    final folder = tester.widget<MenuItemButton>(
+    final folder = tester.widget<ListTile>(
       find.byKey(const Key('path-copy-folder')),
     );
-    expect(folder.onPressed, isNull);
+    expect(folder.enabled, isFalse);
     await tester.tap(find.byKey(const Key('path-copy-full')));
     await tester.pumpAndSettle();
     expect(clipboard, 'uno.txt');
