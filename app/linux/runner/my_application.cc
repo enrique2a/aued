@@ -130,9 +130,10 @@ static void dialog_response_cb(GtkNativeDialog* dialog, gint response,
   g_object_unref(dialog);
 }
 
-// "open" and "save": a GtkFileChooserNative (the desktop's own dialog
-// through the portal where there is one), answered when it closes. The
-// texts come from the app, translated; GTK names the buttons.
+// "open" and "save": a GtkFileChooserNative, answered when it closes: the
+// desktop's own dialog where main.cc asks for the portal and there is one,
+// else GTK's. The texts come from the app, translated; the dialog names
+// its buttons.
 static void dialogs_call_cb(FlMethodChannel* channel, FlMethodCall* call,
                             gpointer user_data) {
   GtkWindow* window = MY_APPLICATION(user_data)->window;
