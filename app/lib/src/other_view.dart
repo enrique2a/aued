@@ -19,7 +19,7 @@ class _ViewScroll {
 
 /// The view that isn't being edited, when the window is split: its tab
 /// drawn from its own place, with its own cursor (dimmed) and selection.
-/// The wheel, a finger or its scroll bar scroll it; a tap or click edits
+/// The wheel, a finger, two on a touchpad or its scroll bar scroll it; a tap or click edits
 /// there, the cursor where it was tapped.
 class _OtherView extends StatefulWidget {
   const _OtherView({
@@ -79,8 +79,20 @@ class _OtherViewState extends State<_OtherView> {
   int get _count => widget.ws.tabLineCount(_tab);
   _ViewScroll get _s => widget.scroll;
 
+  /// Two fingers on a touchpad scroll it, as in the editor.
+  late final _trackpad = TrackpadGesture(
+    onScroll: (delta) {
+      if (!mounted) return;
+      setState(() {
+        _scrollBy(delta.dy);
+        _scrollSideways(delta.dx);
+      });
+    },
+  );
+
   @override
   void dispose() {
+    _trackpad.dispose();
     _forget();
     super.dispose();
   }
@@ -168,6 +180,7 @@ class _OtherViewState extends State<_OtherView> {
 
   void _onSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
+    _trackpad.stop();
     setState(() {
       final sideways = HardwareKeyboard.instance.isShiftPressed && !widget.wrap;
       if (sideways) {
@@ -256,7 +269,13 @@ class _OtherViewState extends State<_OtherView> {
             child: Listener(
               behavior: HitTestBehavior.opaque,
               onPointerSignal: _onSignal,
-              onPointerDown: (e) => _down = e.localPosition,
+              onPointerPanZoomStart: _trackpad.start,
+              onPointerPanZoomUpdate: _trackpad.update,
+              onPointerPanZoomEnd: _trackpad.end,
+              onPointerDown: (e) {
+                _trackpad.stop();
+                _down = e.localPosition;
+              },
               onPointerMove: _onMove,
               onPointerUp: _onUp,
               onPointerCancel: (_) => _down = null,

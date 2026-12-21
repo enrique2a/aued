@@ -45,6 +45,7 @@ import 'settings_folder.dart';
 import 'tab_strip.dart';
 import 'unsaved_dialog.dart';
 import 'touch.dart';
+import 'trackpad.dart';
 
 part 'other_view.dart';
 
@@ -858,6 +859,7 @@ class EditorViewState extends State<EditorView>
     _finishSaveAs();
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
+    _trackpad.dispose();
     _focus.removeListener(_focusChanged);
     _queryFocus.removeListener(_typingChanged);
     _replacementFocus.removeListener(_typingChanged);
@@ -4891,6 +4893,7 @@ class EditorViewState extends State<EditorView>
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
+    _trackpad.stop();
     // While composing, keys belong to the input method.
     if (_preedit.isNotEmpty) return KeyEventResult.ignored;
     return _editKey(KeyPress.from(event))
@@ -5081,6 +5084,7 @@ class EditorViewState extends State<EditorView>
   int? _pinchDone;
 
   void _onPointerDown(PointerDownEvent e) {
+    _trackpad.stop();
     final first = _pointer;
     if (first != null) {
       // A second finger beside the first: a pinch.
@@ -5266,6 +5270,7 @@ class EditorViewState extends State<EditorView>
 
   void _onPointerSignal(PointerSignalEvent event) {
     if (event is! PointerScrollEvent) return;
+    _trackpad.stop();
     final keys = HardwareKeyboard.instance;
     // Ctrl+wheel zooms: up in, down out, a step a notch.
     if (keys.isControlPressed || keys.isMetaPressed) {
@@ -5281,6 +5286,28 @@ class EditorViewState extends State<EditorView>
     }
     setState(() => _scrollBy(delta.dy));
   }
+
+  /// Two fingers on a touchpad: they scroll, glide on after a quick
+  /// swipe, and a pinch zooms, snapping to the nearest step at its end.
+  late final _trackpad = TrackpadGesture(
+    onScroll: (delta) {
+      if (!mounted) return;
+      setState(() => _scrollBy(delta.dy));
+      _scrollSideways(delta.dx);
+    },
+    onZoomStart: () => _pinchZoom = _zoom,
+    onZoom: (scale) {
+      if (!mounted) return;
+      _setZoom(
+        (_pinchZoom * scale).round().clamp(zoomSteps.first, zoomSteps.last),
+      );
+    },
+    onZoomEnd: () {
+      if (!mounted) return;
+      _setZoom(_nearestStep(_zoom));
+      _sayZoom();
+    },
+  );
 
   // ------------------------------------------------------------ input method
 
@@ -6490,6 +6517,9 @@ class EditorViewState extends State<EditorView>
         child: Listener(
           behavior: HitTestBehavior.opaque,
           onPointerSignal: _onPointerSignal,
+          onPointerPanZoomStart: _trackpad.start,
+          onPointerPanZoomUpdate: _trackpad.update,
+          onPointerPanZoomEnd: _trackpad.end,
           onPointerDown: _onPointerDown,
           onPointerMove: _onPointerMove,
           onPointerUp: _onPointerUp,
