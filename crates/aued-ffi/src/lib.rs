@@ -1691,6 +1691,20 @@ pub unsafe extern "C" fn aued_doc_replace_selection(
     with_doc(ws, false, |doc| doc.replace_selection(text))
 }
 
+/// Selects from the cursor to the start of the document, the cursor
+/// staying. False with the cursor already at the start.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_select_to_start(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.select_to_start())
+}
+
+/// Selects from the cursor to the end of the document, the cursor
+/// staying. False with the cursor already at the end.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_select_to_end(ws: *mut Workspace) -> bool {
+    with_doc(ws, false, |doc| doc.select_to_end())
+}
+
 /// Selects the word at the cursor. False on spaces or punctuation.
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_select_word(ws: *mut Workspace) -> bool {
@@ -2780,6 +2794,15 @@ mod tests {
             aued_doc_set_cursor(ws, 0);
             aued_doc_delete_forward(ws, 3);
             assert!(!aued_doc_select_word(ws), "on a space");
+            insert(ws, "uno dos");
+            aued_doc_set_cursor(ws, 3);
+            assert!(aued_doc_select_to_start(ws));
+            assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (0, 3));
+            assert!(aued_doc_select_to_end(ws));
+            assert_eq!((aued_doc_mark(ws), aued_doc_cursor(ws)), (7, 3));
+            aued_doc_set_cursor(ws, 7);
+            aued_doc_clear_mark(ws);
+            assert!(!aued_doc_select_to_end(ws), "at the end");
             aued_workspace_free(ws);
         }
     }

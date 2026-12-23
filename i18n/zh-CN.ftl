@@ -21,6 +21,8 @@ help-text =
     PgUp / PgDn     向上 / 向下翻一屏
     Home / End      行首 / 行尾
     Ctrl+Home / End 文档开头 / 结尾
+    Ctrl+Shift+Home 从光标选择到文档开头（Ctrl+Shift+End：到结尾）；
+                    没有这些键时：先按 Ctrl+K，再按 Ctrl+Home 或 Ctrl+End
     Ctrl+← / →      上一个 / 下一个词（也可用 Alt+B / Alt+F）
     Alt+M           行的中间
     F8 / Ctrl+K     标记起点 / 取消标记
@@ -29,6 +31,8 @@ help-text =
                     Esc 结束
     Ctrl+C          复制从标记到光标的内容（无标记：当前词）
     Ctrl+V          粘贴
+    Ctrl+X          剪切从标记到光标的内容
+    退格 / Delete   删除所选内容（无选择时：一个字符）
     Alt+W           复制当前或下一个词
     Alt+L           复制当前行
     Alt+↑ / ↓       复制上一行 / 下一行
@@ -241,6 +245,7 @@ help-text-app =
     Ctrl+V          粘贴
     Ctrl+X          剪切所选内容（或从标记到光标）
     Ctrl+A          全选
+    Ctrl+Shift+Home / End  从光标选择到文档开头 / 结尾（也在“编辑”菜单和右键菜单中）
     Alt+W           复制当前或下一个词
     Alt+L           复制当前行
     Alt+↑ / ↓       复制上一行 / 下一行
@@ -264,6 +269,8 @@ context-paste = 粘贴
 context-select-all = 全选
 context-select-word = 选择词
 context-select-line = 选择行
+context-select-to-start = 选择到开头
+context-select-to-end = 选择到末尾
 context-column-select = 列选择
 context-copy-line-number = 复制行号
 copied-line-number = 已复制行号 { $number }

@@ -3005,6 +3005,18 @@ class EditorViewState extends State<EditorView>
             hasText ? () => _selectWith(_ws.selectLine) : null,
           ),
           PanelAction(
+            'context-select-to-start',
+            Icons.vertical_align_top,
+            _ws.cursor > 0 ? () => _selectWith(_ws.selectToStart) : null,
+          ),
+          PanelAction(
+            'context-select-to-end',
+            Icons.vertical_align_bottom,
+            _ws.cursor < _ws.lengthChars
+                ? () => _selectWith(_ws.selectToEnd)
+                : null,
+          ),
+          PanelAction(
             'context-select-all',
             Icons.select_all,
             hasText ? _selectAll : null,
@@ -3967,6 +3979,20 @@ class EditorViewState extends State<EditorView>
           '',
           () => _selectWith(_ws.selectLine),
           enabled: _ws.lengthChars > 0,
+        ),
+        _menuItem(
+          'context-select-to-start',
+          tr('context-select-to-start'),
+          'Ctrl+Shift+Home',
+          () => _selectWith(_ws.selectToStart),
+          enabled: _ws.cursor > 0,
+        ),
+        _menuItem(
+          'context-select-to-end',
+          tr('context-select-to-end'),
+          'Ctrl+Shift+End',
+          () => _selectWith(_ws.selectToEnd),
+          enabled: _ws.cursor < _ws.lengthChars,
         ),
         _menuItem(
           'context-column-select',
@@ -6146,6 +6172,18 @@ class EditorViewState extends State<EditorView>
         item(
           'context-select-line',
           hasText ? () => _selectWith(_ws.selectLine) : null,
+        ),
+        item(
+          'context-select-to-start',
+          _ws.cursor > 0 ? () => _selectWith(_ws.selectToStart) : null,
+          keys: ctrl(LogicalKeyboardKey.home, control: true, shift: true),
+        ),
+        item(
+          'context-select-to-end',
+          _ws.cursor < _ws.lengthChars
+              ? () => _selectWith(_ws.selectToEnd)
+              : null,
+          keys: ctrl(LogicalKeyboardKey.end, control: true, shift: true),
         ),
         item(
           'panel-mark',

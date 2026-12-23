@@ -765,6 +765,33 @@ impl Buffer {
         self.move_to(self.rope.len_chars());
     }
 
+    /// Selects from the cursor to the start of the document: the mark at
+    /// the start, the cursor where it is, so the view stays. False,
+    /// changing nothing, with the cursor already at the start.
+    pub fn select_to_start(&mut self) -> bool {
+        if self.cursor == 0 {
+            return false;
+        }
+        self.block = None;
+        self.mark = Some(0);
+        self.group_open = false;
+        true
+    }
+
+    /// Selects from the cursor to the end of the document: the mark at
+    /// the end, the cursor where it is. False, changing nothing, with the
+    /// cursor already at the end.
+    pub fn select_to_end(&mut self) -> bool {
+        let end = self.rope.len_chars();
+        if self.cursor == end {
+            return false;
+        }
+        self.block = None;
+        self.mark = Some(end);
+        self.group_open = false;
+        true
+    }
+
     /// Selects the word at the cursor (as [`Buffer::word_range_at`]): the
     /// mark at its start and the cursor at its end. False, changing
     /// nothing, on spaces or punctuation.
@@ -1561,6 +1588,41 @@ mod tests {
         assert_eq!(buf.selection_range(), Some((0, 10)));
         assert_eq!(buf.cut().as_deref(), Some("uno dos 你好"));
         assert_eq!(buf.text(), "");
+    }
+
+    #[test]
+    fn select_to_start_and_end() {
+        let mut buf = Buffer::new();
+        assert!(!buf.select_to_start() && !buf.select_to_end(), "empty");
+        buf.insert(
+            "uno
+dos 你好",
+        );
+        assert!(!buf.select_to_end(), "already at the end");
+        assert_eq!(buf.mark(), None);
+        buf.set_cursor(5);
+        assert!(buf.select_to_start());
+        assert_eq!((buf.mark(), buf.cursor()), (Some(0), 5), "cursor stays");
+        assert_eq!(
+            buf.selected_text().as_deref(),
+            Some(
+                "uno
+d"
+            )
+        );
+        assert!(buf.select_to_end());
+        assert_eq!((buf.mark(), buf.cursor()), (Some(10), 5));
+        assert_eq!(buf.cut().as_deref(), Some("os 你好"));
+        assert_eq!(
+            buf.text(),
+            "uno
+d"
+        );
+        buf.set_cursor(0);
+        assert!(!buf.select_to_start(), "already at the start");
+        buf.toggle_block();
+        assert!(buf.select_to_end());
+        assert!(buf.block().is_none(), "a column selection ends");
     }
 
     #[test]

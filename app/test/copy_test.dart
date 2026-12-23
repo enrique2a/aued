@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'aued_ffi_test.dart' show loadLib;
 import 'ime_helper.dart';
+import 'menu_helper.dart';
 
 void main() {
   late AuedLib lib;
@@ -452,6 +453,46 @@ void main() {
     await press(tester, LogicalKeyboardKey.keyX, ctrl: true);
     expect(ws.text, 'tres');
     expect(clipboard, 'uno dos\n');
+  });
+
+  testWidgets('the menus select from the cursor to the start or the end', (
+    tester,
+  ) async {
+    final s = await show(tester, 'uno dos\ntres');
+    Future<void> menuAt(int col, String key) async {
+      final g = await tester.startGesture(
+        onText(tester, s, col),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await g.up();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(Key(key)));
+      await tester.pumpAndSettle();
+    }
+
+    await menuAt(4, 'context-select-to-start');
+    expect(ws.selectedText, 'uno ');
+    expect(ws.cursor, 4, reason: 'the cursor stays');
+    await press(tester, LogicalKeyboardKey.keyX, ctrl: true);
+    expect(ws.text, 'dos\ntres');
+    expect(clipboard, 'uno ');
+
+    await menuAt(1, 'context-select-to-end');
+    expect(ws.selectedText, 'os\ntres');
+    await press(tester, LogicalKeyboardKey.delete);
+    expect(ws.text, 'd');
+
+    // The Edit menu does the same, at the cursor.
+    ws.cursor = 1;
+    await pickMenu(tester, 'menu-group-edit', 'context-select-to-start');
+    expect(ws.selectedText, 'd');
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await pickMenu(tester, 'menu-group-edit', 'context-select-to-end');
+    expect(ws.mark, isNull, reason: 'already at the end');
+    await closeMenus(tester);
   });
 
   group('a selection is replaced', () {

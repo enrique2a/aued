@@ -732,6 +732,8 @@ class AuedLib {
   late final _docSelectAll = _void('aued_doc_select_all');
   late final _docSelectWord = _bool('aued_doc_select_word');
   late final _docSelectLine = _bool('aued_doc_select_line');
+  late final _docSelectToStart = _bool('aued_doc_select_to_start');
+  late final _docSelectToEnd = _bool('aued_doc_select_to_end');
   late final _docDuplicateLines = _void('aued_doc_duplicate_lines');
   late final _docDeleteLines = _bool('aued_doc_delete_lines');
   late final _docCut = _optStr('aued_doc_cut');
@@ -1833,6 +1835,14 @@ class Workspace {
 
   /// Selects the cursor's line with its line break; false if it is empty.
   bool selectLine() => _l._docSelectLine(_ws);
+
+  /// Selects from the cursor to the start of the document, the cursor
+  /// staying; false with it already there.
+  bool selectToStart() => _l._docSelectToStart(_ws);
+
+  /// Selects from the cursor to the end of the document, the cursor
+  /// staying; false with it already there.
+  bool selectToEnd() => _l._docSelectToEnd(_ws);
 
   /// Duplicates the cursor's line, or the lines a selection or column
   /// selection covers, right below them, as one undo step; the cursor

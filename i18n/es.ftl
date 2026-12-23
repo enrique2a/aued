@@ -22,6 +22,9 @@ help-text =
     RePág / AvPág   Subir / bajar una pantalla
     Inicio / Fin    Inicio / fin de la línea
     Ctrl+Inicio/Fin Inicio / fin del documento
+    Ctrl+Mayús+     Seleccionar desde el cursor hasta el inicio / fin del
+    Inicio / Fin    documento; sin esas teclas, Ctrl+K y luego
+                    Ctrl+Inicio o Ctrl+Fin
     Ctrl+← / →      Palabra anterior / siguiente (también Alt+B / Alt+F)
     Alt+M           Mitad de la línea
     F8 / Ctrl+K     Marcar inicio / quitar la marca
@@ -31,6 +34,8 @@ help-text =
                     termina
     Ctrl+C          Copiar de la marca al cursor (sin marca: la palabra)
     Ctrl+V          Pegar
+    Ctrl+X          Cortar de la marca al cursor
+    Retroceso/Supr  Borrar la selección (sin ella: un carácter)
     Alt+W           Copiar la palabra actual o la siguiente
     Alt+L           Copiar la línea actual
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
@@ -244,6 +249,7 @@ help-text-app =
     Ctrl+V          Pegar
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
     Ctrl+A          Seleccionar todo
+    Ctrl+Mayús+Inicio / Fin  Seleccionar desde el cursor hasta el inicio / fin del documento (también en el menú Editar y en el del clic derecho)
     Alt+W           Copiar la palabra actual o la siguiente
     Alt+L           Copiar la línea actual
     Alt+↑ / ↓       Copiar la línea anterior / siguiente
@@ -267,6 +273,8 @@ context-paste = Pegar
 context-select-all = Seleccionar todo
 context-select-word = Seleccionar palabra
 context-select-line = Seleccionar línea
+context-select-to-start = Seleccionar hasta el inicio
+context-select-to-end = Seleccionar hasta el final
 context-column-select = Selección por columnas
 context-copy-line-number = Copiar número de línea
 copied-line-number = Número de línea copiado: { $number }

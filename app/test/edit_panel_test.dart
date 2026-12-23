@@ -154,6 +154,20 @@ void main() {
     await tap(tester, 'panel-section-1');
     await tap(tester, 'panel:panel-copy-line');
     expect(clipboard, 'uno dos', reason: 'as Alt+L, without its break');
+
+    // From the cursor to the start or the end.
+    ws.cursor = 0;
+    await tap(tester, 'panel-section-0');
+    await tap(tester, 'panel-section-1');
+    expect(enabled(tester, 'context-select-to-start'), isFalse);
+    ws.cursor = 4;
+    await tap(tester, 'panel-section-0');
+    await tap(tester, 'panel-section-1');
+    await tap(tester, 'panel:context-select-to-end');
+    expect(ws.selectedText, 'dos');
+    await tap(tester, 'panel:context-select-to-start');
+    expect(ws.selectedText, 'uno ');
+    expect(ws.cursor, 4);
   });
 
   testWidgets('the panel is dragged by its handle', (tester) async {

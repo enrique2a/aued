@@ -21,6 +21,9 @@ help-text =
     PgUp / PgDn     Move a screen up / down
     Home / End      Start / end of line
     Ctrl+Home / End Start / end of document
+    Ctrl+Shift+Home Select from the cursor to the start of the document
+                    (Ctrl+Shift+End: to the end); without these keys,
+                    Ctrl+K then Ctrl+Home or Ctrl+End
     Ctrl+← / →      Previous / next word (also Alt+B / Alt+F)
     Alt+M           Middle of line
     F8 / Ctrl+K     Mark start / cancel mark
@@ -29,6 +32,8 @@ help-text =
                     on every line; Ctrl+C copies, Esc ends it
     Ctrl+C          Copy from mark to cursor (no mark: the word)
     Ctrl+V          Paste
+    Ctrl+X          Cut from mark to cursor
+    Backspace / Del Delete the selection (none: a character)
     Alt+W           Copy current/next word
     Alt+L           Copy current line
     Alt+Up / Down   Copy previous / next line
@@ -241,6 +246,7 @@ help-text-app =
     Ctrl+V          Paste
     Ctrl+X          Cut the selection (or from the mark to the cursor)
     Ctrl+A          Select all
+    Ctrl+Shift+Home / End  Select from the cursor to the start / end of the document (also in the Edit and right-click menus)
     Alt+W           Copy the current or next word
     Alt+L           Copy the current line
     Alt+↑ / ↓       Copy the previous / next line
@@ -264,6 +270,8 @@ context-paste = Paste
 context-select-all = Select all
 context-select-word = Select word
 context-select-line = Select line
+context-select-to-start = Select to start
+context-select-to-end = Select to end
 context-column-select = Column select
 context-copy-line-number = Copy line number
 copied-line-number = Copied line number { $number }

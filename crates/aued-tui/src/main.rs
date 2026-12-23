@@ -1238,6 +1238,36 @@ enum LineEdit {
 
 /// Ctrl+D or Ctrl+E on `buffer`: the status line after it (the
 /// read-only hint, instead of the edit, while locked).
+/// Backspace or Delete: the selection goes, as one undo step; without
+/// one, the character before or after the cursor.
+fn delete_key(buffer: &mut Buffer, forward: bool) {
+    if buffer.replace_selection("") {
+        return;
+    }
+    if forward {
+        buffer.delete_forward(1);
+    } else {
+        buffer.delete_backward(1);
+    }
+}
+
+/// Ctrl+X: takes the text from the mark to the cursor out, as one undo
+/// step, for the clipboard. Else the hint to show, changing nothing.
+fn cut_key(buffer: &mut Buffer, read_only: bool) -> Result<String, String> {
+    if read_only {
+        return Err(t("read-only-hint"));
+    }
+    buffer.cut().ok_or_else(|| t("nothing-marked"))
+}
+
+/// With Shift (Ctrl+Shift+Home / End), the move that follows selects
+/// from the cursor: the mark goes where it is, unless one is set.
+fn select_from_cursor(buffer: &mut Buffer, modifiers: KeyModifiers) {
+    if modifiers.contains(KeyModifiers::SHIFT) && buffer.mark().is_none() {
+        buffer.set_mark(buffer.cursor());
+    }
+}
+
 fn line_edit(buffer: &mut Buffer, read_only: bool, edit: LineEdit) -> String {
     if read_only {
         return t("read-only-hint");
@@ -2193,6 +2223,13 @@ fn run(
                         status = t("nothing-marked");
                     }
                 }
+                'x' | 'X' => match cut_key(buffer, read_only) {
+                    Ok(text) => {
+                        status = clipboard::copy(&text, &t("cut-done"));
+                        clipboard = text;
+                    }
+                    Err(hint) => status = hint,
+                },
                 'v' | 'V' if read_only => {
                     status = t("read-only-hint");
                 }
@@ -2305,11 +2342,11 @@ fn run(
                 status.clear();
             }
             KeyCode::Backspace => {
-                buffer.delete_backward(1);
+                delete_key(buffer, false);
                 status.clear();
             }
             KeyCode::Delete => {
-                buffer.delete_forward(1);
+                delete_key(buffer, true);
                 status.clear();
             }
             KeyCode::Left if key.modifiers.contains(KeyModifiers::CONTROL) => {
@@ -2340,10 +2377,12 @@ fn run(
                 }
             }
             KeyCode::Home if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                select_from_cursor(buffer, key.modifiers);
                 buffer.move_document_start();
             }
             KeyCode::Home => buffer.move_line_start(),
             KeyCode::End if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                select_from_cursor(buffer, key.modifiers);
                 buffer.move_document_end();
             }
             KeyCode::End => buffer.move_line_end(),
@@ -2919,6 +2958,62 @@ mod tests {
         assert!(!starts_description_at("Esc to close this help", 16));
         assert!(!starts_description_at("                indented", 16));
         assert!(!starts_description_at("short", 16));
+    }
+
+    #[test]
+    fn backspace_and_delete_take_the_selection_or_a_character() {
+        let mut buffer = Buffer::new();
+        buffer.insert("uno dos tres");
+        buffer.set_mark(4);
+        buffer.set_cursor(8);
+        delete_key(&mut buffer, false);
+        assert_eq!(buffer.text(), "uno tres");
+        assert_eq!((buffer.cursor(), buffer.mark()), (4, None));
+        delete_key(&mut buffer, false);
+        assert_eq!(buffer.text(), "unotres", "then a character");
+        assert!(buffer.undo() && buffer.undo());
+        assert_eq!(buffer.text(), "uno dos tres", "the selection: one step");
+        buffer.set_mark(0);
+        buffer.set_cursor(4);
+        delete_key(&mut buffer, true);
+        assert_eq!(buffer.text(), "dos tres");
+        delete_key(&mut buffer, true);
+        assert_eq!(buffer.text(), "os tres");
+        // A mark with nothing after it yet: a character, as before.
+        buffer.set_mark(0);
+        buffer.set_cursor(0);
+        delete_key(&mut buffer, true);
+        assert_eq!(buffer.text(), "s tres");
+    }
+
+    #[test]
+    fn ctrl_x_cuts_from_the_mark_to_the_cursor() {
+        let mut buffer = Buffer::new();
+        buffer.insert("uno dos");
+        assert_eq!(cut_key(&mut buffer, false), Err(t("nothing-marked")));
+        buffer.set_mark(3);
+        assert_eq!(cut_key(&mut buffer, true), Err(t("read-only-hint")));
+        assert_eq!(buffer.text(), "uno dos");
+        assert_eq!(cut_key(&mut buffer, false), Ok(" dos".to_string()));
+        assert_eq!(buffer.text(), "uno");
+        assert!(buffer.undo());
+        assert_eq!(buffer.text(), "uno dos");
+    }
+
+    #[test]
+    fn ctrl_shift_home_and_end_select_from_the_cursor() {
+        let mut buffer = Buffer::new();
+        buffer.insert("uno\ndos");
+        buffer.set_cursor(5);
+        select_from_cursor(&mut buffer, KeyModifiers::CONTROL);
+        assert_eq!(buffer.mark(), None, "without Shift, only a move");
+        select_from_cursor(&mut buffer, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        buffer.move_document_start();
+        assert_eq!(buffer.selected_text().as_deref(), Some("uno\nd"));
+        // A mark already set stays: the selection runs from it.
+        select_from_cursor(&mut buffer, KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        buffer.move_document_end();
+        assert_eq!(buffer.selected_text().as_deref(), Some("os"));
     }
 
     #[test]
