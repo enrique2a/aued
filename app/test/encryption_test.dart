@@ -349,6 +349,29 @@ void main() {
     await settle(tester);
     await givePassword(tester, 'wrong');
     expect(find.text('Wrong password; try again.'), findsOneWidget);
+    // The one typed is there again, selected: typing replaces it, the
+    // arrows let it be fixed.
+    TextEditingValue field() => tester
+        .widget<TextField>(find.byKey(const Key('password-field')))
+        .controller!
+        .value;
+    expect(field().text, 'wrong');
+    expect(
+      field().selection,
+      const TextSelection(baseOffset: 0, extentOffset: 5),
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(field().selection, const TextSelection.collapsed(offset: 5));
+    expect(
+      find.text('Wrong password; try again.'),
+      findsOneWidget,
+      reason: 'until it is changed',
+    );
+    await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await tester.pump();
+    expect(field().text, 'wron');
+    expect(find.text('Wrong password; try again.'), findsNothing);
     await givePassword(tester, 'pw');
     expect(find.byKey(const Key('password-dialog')), findsNothing);
     expect(status(), 'Opened nota.age');

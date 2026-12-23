@@ -130,6 +130,7 @@ password-again = Type the same password again:
 password-empty = Type a password first.
 password-mismatch = The passwords don't match; start again.
 password-wrong = Wrong password; try again.
+password-wrong-kept = Wrong password. Type to replace it, or Backspace to fix its end.
 saved-with-password = Saved { $file } encrypted with a password
 saved-encrypted-plain-left = Saved encrypted as { $file }; { $plain } is still on disk, unencrypted
 not-opened = Not opened

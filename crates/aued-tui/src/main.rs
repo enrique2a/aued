@@ -2020,8 +2020,8 @@ fn run(
                             }
                             // Ask again.
                             RestoreStep::WrongPassword | RestoreStep::AskPassword => {
-                                status = t("password-wrong");
-                                prompt.clear();
+                                status = t("password-wrong-kept");
+                                prompt.retry(secret);
                             }
                             RestoreStep::AskReplace => {
                                 key_question = Some(KeyQuestion::Replace {
@@ -2047,8 +2047,8 @@ fn run(
                         }
                         // Ask again.
                         Err(e) if CryptError::of(&e) == Some(CryptError::WrongPassword) => {
-                            status = t("password-wrong");
-                            prompt.clear();
+                            status = t("password-wrong-kept");
+                            prompt.retry(secret);
                         }
                         Err(e) => {
                             status = open_error(&path, &e, keys);

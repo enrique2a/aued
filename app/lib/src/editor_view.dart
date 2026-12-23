@@ -1535,6 +1535,7 @@ class EditorViewState extends State<EditorView>
           tr,
           doc.name,
           wrong: wrong || e.status == AuedStatus.wrongPassword,
+          previous: password,
         );
         if (!mounted) return false;
         if (given == null) {
@@ -2054,6 +2055,7 @@ class EditorViewState extends State<EditorView>
               tr,
               file,
               wrong: e.status == AuedStatus.wrongPassword,
+              previous: password ?? '',
             );
             if (password == null) {
               if (mounted) _say(tr('key-not-restored'));
@@ -4246,8 +4248,15 @@ class EditorViewState extends State<EditorView>
     final tr = widget.tr;
     final file = shortName(path);
     var wrong = false;
+    var tried = '';
     while (true) {
-      final password = await askPassword(context, tr, file, wrong: wrong);
+      final password = await askPassword(
+        context,
+        tr,
+        file,
+        wrong: wrong,
+        previous: tried,
+      );
       if (!mounted) return;
       if (password == null) {
         _say(tr('not-opened'));
@@ -4258,6 +4267,7 @@ class EditorViewState extends State<EditorView>
       } on AuedFileException catch (e) {
         if (e.status == AuedStatus.wrongPassword) {
           wrong = true;
+          tried = password;
           continue;
         }
         _say(openErrorMessage(tr, path, e, keyPath: _ws.keyPath));

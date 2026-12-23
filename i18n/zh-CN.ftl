@@ -129,6 +129,7 @@ password-again = 请再输入一次相同的密码：
 password-empty = 请先输入密码。
 password-mismatch = 两次输入的密码不一致，请重新开始。
 password-wrong = 密码错误，请重试。
+password-wrong-kept = 密码错误。直接输入可替换，按退格可修改结尾。
 saved-with-password = 已用密码加密保存 { $file }
 saved-encrypted-plain-left = 已加密保存为 { $file }；{ $plain } 仍在磁盘上，未加密
 not-opened = 未打开

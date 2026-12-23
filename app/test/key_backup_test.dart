@@ -264,6 +264,15 @@ void main() {
     expect(s.browser, isNotNull);
     await browseTo(tester, backup);
     expect(s.browser, isNull);
+    await givePassword(tester, 'not it');
+    expect(
+      tester
+          .widget<TextField>(find.byKey(const Key('password-field')))
+          .controller!
+          .text,
+      'not it',
+      reason: 'kept after a wrong one',
+    );
     await givePassword(tester, strong);
     expect(ws.hasKey, isTrue);
     expect(status(), startsWith('Key restored'));

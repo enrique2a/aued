@@ -86,17 +86,24 @@ String strengthLabel(Translate tr, PasswordRating rating) => switch (rating) {
   _ => tr('password-weak-short'),
 };
 
-/// Asks for the password that opens `file`; `wrong` says the last one
-/// didn't. Null if cancelled.
+/// Asks for the password that opens `file`; `wrong` says the last one,
+/// `previous`, didn't: it is in the field again, selected, so typing
+/// replaces it and the arrows fix it. Null if cancelled.
 Future<String?> askPassword(
   BuildContext context,
   Translate tr,
   String file, {
   bool wrong = false,
+  String previous = '',
 }) => showDialog<String>(
   context: context,
-  builder: (context) =>
-      _PasswordDialog(tr: tr, file: file, isNew: false, wrong: wrong),
+  builder: (context) => _PasswordDialog(
+    tr: tr,
+    file: file,
+    isNew: false,
+    wrong: wrong,
+    previous: previous,
+  ),
 );
 
 class _PasswordDialog extends StatefulWidget {
@@ -105,6 +112,7 @@ class _PasswordDialog extends StatefulWidget {
     required this.file,
     required this.isNew,
     this.wrong = false,
+    this.previous = '',
     this.rate,
   });
 
@@ -114,6 +122,9 @@ class _PasswordDialog extends StatefulWidget {
   /// A new password (typed twice), or one to open the file.
   final bool isNew;
   final bool wrong;
+
+  /// The password tried before, in the field again.
+  final String previous;
 
   /// Rates a new password, for the strength shown under it.
   final PasswordRating Function(String)? rate;
@@ -131,6 +142,11 @@ class _PasswordDialogState extends State<_PasswordDialog> {
   @override
   void initState() {
     super.initState();
+    final previous = widget.previous;
+    _first.value = TextEditingValue(
+      text: previous,
+      selection: TextSelection(baseOffset: 0, extentOffset: previous.length),
+    );
     _first.addListener(_changed);
     _again.addListener(_changed);
   }
@@ -242,7 +258,8 @@ class _PasswordDialogState extends State<_PasswordDialog> {
                   : TextInputAction.done,
               decoration: InputDecoration(
                 labelText: tr('password-label'),
-                errorText: widget.wrong && _first.text.isEmpty
+                // Until the wrong one is changed.
+                errorText: widget.wrong && _first.text == widget.previous
                     ? tr('password-wrong')
                     : null,
                 suffixIcon: show,

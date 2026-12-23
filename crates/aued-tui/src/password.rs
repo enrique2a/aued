@@ -53,6 +53,9 @@ pub struct PasswordPrompt {
     /// To save: a weak first entry, while asking whether to use it.
     weak: Option<String>,
     input: String,
+    /// After a wrong password, still in `input`: the next character
+    /// typed or pasted replaces it; Backspace or an arrow edits it.
+    replace_next: bool,
 }
 
 impl PasswordPrompt {
@@ -62,6 +65,7 @@ impl PasswordPrompt {
             first: None,
             weak: None,
             input: String::new(),
+            replace_next: false,
         }
     }
 
@@ -94,30 +98,47 @@ impl PasswordPrompt {
             KeyCode::Esc => Outcome::Cancel,
             KeyCode::Char(_) if key.modifiers.contains(KeyModifiers::CONTROL) => Outcome::Typing,
             KeyCode::Char(c) => {
+                self.replace();
                 self.input.push(c);
                 Outcome::Typing
             }
             KeyCode::Backspace => {
+                self.replace_next = false;
                 self.input.pop();
                 Outcome::Typing
             }
             KeyCode::Enter => self.enter(),
-            _ => Outcome::Typing,
+            _ => {
+                // An arrow, Home or End: the kept password is edited.
+                self.replace_next = false;
+                Outcome::Typing
+            }
         }
     }
 
     /// Pasted text, as if typed; line breaks are dropped.
     pub fn paste(&mut self, text: &str) {
+        self.replace();
         self.input
             .extend(text.chars().filter(|c| !matches!(c, '\n' | '\r')));
     }
 
-    /// After a wrong password: empty, to type it again.
-    pub fn clear(&mut self) {
-        self.input.clear();
+    /// After a wrong password: `tried` stays, so it can be fixed; the
+    /// next character typed replaces it.
+    pub fn retry(&mut self, tried: String) {
+        self.input = tried;
+        self.replace_next = true;
+    }
+
+    /// Typing starts over, after a wrong password.
+    fn replace(&mut self) {
+        if std::mem::take(&mut self.replace_next) {
+            self.input.clear();
+        }
     }
 
     fn enter(&mut self) -> Outcome {
+        self.replace_next = false;
         if self.input.is_empty() {
             return Outcome::Empty;
         }
@@ -209,9 +230,47 @@ mod tests {
             Outcome::Done("pá55".into())
         );
 
-        prompt.clear();
-        assert!(prompt.line().ends_with(' '), "{}", prompt.line());
         assert_eq!(prompt.handle_key(key(KeyCode::Esc)), Outcome::Cancel);
+    }
+
+    #[test]
+    fn after_a_wrong_password_it_stays_to_fix_or_replace() {
+        let mut prompt = PasswordPrompt::new(Purpose::Open("/tmp/notes.age".into()));
+        // The first character typed replaces it.
+        prompt.retry("wrong".into());
+        assert!(prompt.line().ends_with(" *****"), "kept: {}", prompt.line());
+        type_text(&mut prompt, "pw");
+        assert_eq!(
+            prompt.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("pw".into())
+        );
+        // Backspace fixes its end instead.
+        prompt.retry("pwx".into());
+        prompt.handle_key(key(KeyCode::Backspace));
+        assert_eq!(
+            prompt.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("pw".into())
+        );
+        // So does an arrow, then typing adds to it.
+        prompt.retry("p".into());
+        prompt.handle_key(key(KeyCode::Right));
+        type_text(&mut prompt, "w");
+        assert_eq!(
+            prompt.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("pw".into())
+        );
+        // A paste replaces it, as typing does; Enter tries it again.
+        prompt.retry("wrong".into());
+        prompt.paste("pw");
+        assert_eq!(
+            prompt.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("pw".into())
+        );
+        prompt.retry("pw".into());
+        assert_eq!(
+            prompt.handle_key(key(KeyCode::Enter)),
+            Outcome::Done("pw".into())
+        );
     }
 
     #[test]

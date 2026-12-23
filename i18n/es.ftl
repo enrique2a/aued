@@ -133,6 +133,7 @@ password-again = Escribe la misma contraseña otra vez:
 password-empty = Primero escribe una contraseña.
 password-mismatch = Las contraseñas no coinciden; empieza de nuevo.
 password-wrong = Contraseña incorrecta; inténtalo de nuevo.
+password-wrong-kept = Contraseña incorrecta. Escribe para reemplazarla, o Retroceso para corregir el final.
 saved-with-password = Guardado { $file } cifrado con contraseña
 saved-encrypted-plain-left = Guardado cifrado como { $file }; { $plain } sigue en el disco, sin cifrar
 not-opened = No se abrió
