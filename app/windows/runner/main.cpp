@@ -16,7 +16,7 @@
 // launch then starts on its own.
 static bool HandOverToRunning(const std::vector<std::string>& arguments) {
   // Held until this process ends; released by Windows then.
-  ::CreateMutexW(nullptr, FALSE, L"Local\\com.aurlen.aued");
+  ::CreateMutexW(nullptr, FALSE, L"Local\\net.aurlen.aued");
   if (::GetLastError() != ERROR_ALREADY_EXISTS) return false;
   wchar_t cwd[MAX_PATH * 4] = L"";
   ::GetCurrentDirectoryW(static_cast<DWORD>(std::size(cwd)), cwd);

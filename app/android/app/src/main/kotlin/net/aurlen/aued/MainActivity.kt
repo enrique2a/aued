@@ -1,4 +1,4 @@
-package com.aurlen.aued
+package net.aurlen.aued
 
 import android.Manifest
 import android.content.Intent

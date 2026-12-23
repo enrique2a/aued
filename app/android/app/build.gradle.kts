@@ -7,7 +7,7 @@ plugins {
 }
 
 android {
-    namespace = "com.aurlen.aued"
+    namespace = "net.aurlen.aued"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -17,7 +17,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.aurlen.aued"
+        applicationId = "net.aurlen.aued"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION

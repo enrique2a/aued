@@ -13,7 +13,7 @@
 // carries this property, and a later launch in the same session hands it
 // its command line in a WM_COPYDATA marked kHandOverId: the folder it
 // started in, then each argument, all UTF-8 and NUL-separated.
-constexpr const wchar_t kInstanceProperty[] = L"com.aurlen.aued.instance";
+constexpr const wchar_t kInstanceProperty[] = L"net.aurlen.aued.instance";
 constexpr ULONG_PTR kHandOverId = 0x61756564;  // "aued"
 
 // Posted to the window by aued/window's "quit": it then destroys itself,

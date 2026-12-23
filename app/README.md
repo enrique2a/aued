@@ -560,7 +560,7 @@ The Gradle build runs `cargo ndk` itself for each ABI (only the device's
 one with `flutter run`) and packs `libaued_ffi.so` into the APK. Hot
 reload only applies Dart changes: after a change in Rust, the
 translations or the Kotlin code, quit and run again. The Android code
-is in `android/app/src/main/kotlin/com/aurlen/aued/MainActivity.kt`
+is in `android/app/src/main/kotlin/net/aurlen/aued/MainActivity.kt`
 (`aued/storage`): the picker (`ACTION_OPEN_DOCUMENT`,
 `ACTION_CREATE_DOCUMENT`, keeping access with
 `takePersistableUriPermission`) and reading and writing documents through
