@@ -215,6 +215,14 @@ aued opens and saves files encrypted in the age format
 - The text is in plain form in memory and in the clipboard while you edit.
 - In the app, an encrypted tab (and the file in the list of open files on
   a phone) shows a key icon, for the key and for a password alike.
+- In the app, an image pasted or inserted into an encrypted file is
+  encrypted the same way (to the key, or with the file's password) before
+  it is written, as `notes.txt.images/shot.png.age` beside
+  `notes.txt.age`; each is an age file that `age -d` opens too. It is shown
+  decrypted in memory only. With a password, each image takes about a
+  second to open (read in the background, one at a time). An image keeps
+  the encryption it was saved with: after switching a file from a password
+  to the key, its older images no longer open and show as their text line.
 
 This uses the `age` crate (MIT OR Apache-2.0, by str4d), behind the
 `encryption` Cargo feature, on by default. It brings about 130 crates,

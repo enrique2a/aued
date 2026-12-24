@@ -304,6 +304,62 @@ impl Workspace {
         self.buffers.get(index).is_some_and(Buffer::is_encrypted)
     }
 
+    /// Where the image shown by `line` of the tab at `index` is (see
+    /// [`crate::images`]); `None` if it isn't an image line, or the tab
+    /// isn't a file on this device.
+    pub fn image_path(&self, index: usize, line: &str) -> Option<PathBuf> {
+        let buffer = self.buffers.get(index)?;
+        if buffer.document_name().is_some() {
+            return None;
+        }
+        crate::images::image_path(buffer.path()?, line)
+    }
+
+    /// What reads the image shown by `line` of the tab at `index` (see
+    /// [`Workspace::image_path`]), on any thread: for an encrypted tab,
+    /// with the key and the tab's password to decrypt it.
+    pub fn image_reader(&mut self, index: usize, line: &str) -> Option<crate::images::ImageReader> {
+        let path = self.image_path(index, line)?;
+        let buffer = &self.buffers[index];
+        if !buffer.is_encrypted() {
+            return Some(crate::images::ImageReader::plain(path));
+        }
+        #[cfg(feature = "encryption")]
+        {
+            let encryption = buffer.encryption().cloned();
+            let key = self.keys.key().ok().cloned();
+            Some(crate::images::ImageReader::encrypted(
+                path,
+                key,
+                encryption.as_ref(),
+            ))
+        }
+        #[cfg(not(feature = "encryption"))]
+        Some(crate::images::ImageReader::plain(path))
+    }
+
+    /// Why the tab at `index` can't take images, if it can't.
+    pub fn images_refused(&self, index: usize) -> Option<crate::images::NoImages> {
+        crate::images::refused(self.buffers.get(index)?)
+    }
+
+    /// Saves an image's `bytes` beside the active tab's file, as `name`
+    /// (see [`crate::images::save_image`]), and inserts its line at the
+    /// cursor. An encrypted tab's image is encrypted the same way first
+    /// (see [`crate::images`]). Fails with a [`crate::images::NoImages`]
+    /// (kind `Other`) for a tab that can't take images.
+    pub fn add_image(&mut self, bytes: &[u8], name: &str) -> io::Result<()> {
+        let buffer = &mut self.buffers[self.active];
+        if let Some(no) = crate::images::refused(buffer) {
+            return Err(io::Error::other(no));
+        }
+        let path = buffer.path().unwrap_or(Path::new("")).to_path_buf();
+        let (bytes, name) = crate::images::sealed(bytes, name, buffer.encryption())?;
+        let target = crate::images::save_image(&path, &bytes, &name)?;
+        crate::images::insert_image_line(buffer, &target);
+        Ok(())
+    }
+
     /// Like [`Workspace::open`], but if nothing is at `path` yet, opens an
     /// empty tab for it: the file is created by the first save.
     pub fn open_or_new(&mut self, path: impl AsRef<Path>) -> io::Result<usize> {
@@ -566,6 +622,53 @@ mod tests {
     fn temp_path(name: &str) -> PathBuf {
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         std::env::temp_dir().join(format!("aued_core_test_{}_{n}_{name}", std::process::id()))
+    }
+
+    #[test]
+    fn images_are_saved_beside_a_file_and_shown_from_it() {
+        use crate::images::NoImages;
+        let dir = temp_path("images");
+        fs::create_dir_all(&dir).unwrap();
+        let doc = dir.join("notes.txt");
+        fs::write(&doc, "uno").unwrap();
+        let mut ws = Workspace::new();
+        // Untitled: nowhere to put it yet.
+        let refused = |e: io::Error| {
+            e.get_ref()
+                .and_then(|e| e.downcast_ref::<NoImages>())
+                .copied()
+        };
+        let err = ws.add_image(b"png", "shot.png").unwrap_err();
+        assert_eq!(refused(err), Some(NoImages::NotAFile));
+        assert_eq!(ws.images_refused(0), Some(NoImages::NotAFile));
+        assert_eq!(ws.active().text(), "");
+
+        let index = ws.open(&doc).unwrap();
+        assert_eq!(ws.images_refused(index), None);
+        ws.active_mut().move_document_end();
+        ws.add_image(b"png", "shot.png").unwrap();
+        assert_eq!(ws.active().text(), "uno\n![](notes.images/shot.png)\n");
+        assert_eq!(fs::read(dir.join("notes.images/shot.png")).unwrap(), b"png");
+        assert_eq!(
+            ws.image_path(index, "![](notes.images/shot.png)"),
+            Some(dir.join("notes.images/shot.png"))
+        );
+        assert_eq!(ws.image_path(index, "uno"), None);
+
+        // One to be encrypted, not yet saved: nothing to encrypt it with.
+        ws.open_or_new(dir.join("secret.age")).unwrap();
+        let err = ws.add_image(b"png", "shot.png").unwrap_err();
+        assert_eq!(refused(err), Some(NoImages::NotSaved));
+        assert!(!dir.join("secret.images").exists());
+
+        // One the system handed out has no folder of its own.
+        let doc_index = ws
+            .open_document("content://x/1", "x.txt", b"![](a.png)".to_vec())
+            .unwrap();
+        assert_eq!(ws.image_path(doc_index, "![](a.png)"), None);
+        let err = ws.add_image(b"png", "shot.png").unwrap_err();
+        assert_eq!(refused(err), Some(NoImages::NotAFile));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1035,6 +1138,75 @@ mod tests {
         assert!(!other.is_encrypted(99));
         assert!(!other.has_password(index));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    #[cfg(feature = "encryption")]
+    fn an_encrypted_tab_keeps_its_images_encrypted() {
+        use crate::crypt::{is_age, CryptError};
+        let dir = temp_path("images-age");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut ws = Workspace::new();
+        ws.use_key_file(dir.join("key.txt"));
+        let png = b"\x89PNG not really".as_slice();
+
+        // To the key.
+        ws.save_active_as(dir.join("notes.txt.age")).unwrap();
+        assert_eq!(ws.images_refused(0), None);
+        ws.add_image(png, "shot.png").unwrap();
+        let line = "![](notes.txt.images/shot.png.age)";
+        assert_eq!(ws.active().text(), format!("{line}\n"));
+        let saved = fs::read(dir.join("notes.txt.images/shot.png.age")).unwrap();
+        assert!(is_age(&saved), "never written plain");
+        assert!(!dir.join("notes.txt.images/shot.png").exists());
+        let reader = ws.image_reader(0, line).unwrap();
+        assert_eq!(reader.path(), dir.join("notes.txt.images/shot.png.age"));
+        // It reads on another thread, without the workspace.
+        let read = std::thread::spawn(move || reader.read().unwrap());
+        assert_eq!(read.join().unwrap(), png);
+        // A second one with the same name doesn't replace it.
+        ws.add_image(png, "shot.png").unwrap();
+        assert!(dir.join("notes.txt.images/shot-2.png.age").exists());
+
+        // With a password.
+        let index = ws.new_tab();
+        ws.save_active_with_password(dir.join("pw.age"), "caballo")
+            .unwrap();
+        ws.add_image(png, "shot.png").unwrap();
+        let pw_line = "![](pw.images/shot.png.age)";
+        assert_eq!(
+            ws.image_reader(index, pw_line).unwrap().read().unwrap(),
+            png
+        );
+        assert!(crate::crypt::is_password_file(
+            &fs::read(dir.join("pw.images/shot.png.age")).unwrap()
+        ));
+        // The key's images open from the password tab too, as after a
+        // switch from the key; the password's not from the key's tab.
+        let path_line = "![](notes.txt.images/shot.png.age)";
+        assert_eq!(
+            ws.image_reader(index, path_line).unwrap().read().unwrap(),
+            png
+        );
+        let e = ws
+            .image_reader(0, "![](pw.images/shot.png.age)")
+            .unwrap()
+            .read()
+            .unwrap_err();
+        assert_eq!(CryptError::of(&e), Some(CryptError::NeedsPassword));
+
+        // Another key doesn't open them.
+        let mut other = Workspace::new();
+        other.use_key_file(dir.join("other-key.txt"));
+        other.save_active_as(dir.join("other.age")).unwrap();
+        let e = other
+            .image_reader(0, "![](notes.txt.images/shot.png.age)")
+            .unwrap()
+            .read()
+            .unwrap_err();
+        assert_eq!(CryptError::of(&e), Some(CryptError::WrongKey));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

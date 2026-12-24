@@ -18,6 +18,9 @@ struct _MyApplication {
   // aued/instance: the command lines later launches on this screen hand
   // over (see lib/src/instance.dart).
   FlMethodChannel* instance_channel;
+  // aued/clipboard: an image on the clipboard, which Flutter's own
+  // clipboard can't read (see lib/src/clipboard_image.dart).
+  FlMethodChannel* clipboard_channel;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -130,6 +133,64 @@ static void dialog_response_cb(GtkNativeDialog* dialog, gint response,
   g_object_unref(dialog);
 }
 
+// Answers "image" with the clipboard's image ({"bytes", "type"}), or null
+// for none.
+static void respond_image(FlMethodCall* call, const guint8* bytes,
+                          gsize length, const char* type) {
+  g_autoptr(FlValue) result = nullptr;
+  if (bytes != nullptr && length > 0) {
+    result = fl_value_new_map();
+    fl_value_set_string_take(result, "bytes",
+                             fl_value_new_uint8_list(bytes, length));
+    fl_value_set_string_take(result, "type", fl_value_new_string(type));
+  } else {
+    result = fl_value_new_null();
+  }
+  fl_method_call_respond_success(call, result, nullptr);
+}
+
+// Any other image GTK can read from the clipboard, saved as PNG.
+static void clipboard_pixbuf_cb(GtkClipboard* clipboard, GdkPixbuf* pixbuf,
+                                gpointer user_data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(user_data);
+  gchar* buffer = nullptr;
+  gsize length = 0;
+  if (pixbuf == nullptr ||
+      !gdk_pixbuf_save_to_buffer(pixbuf, &buffer, &length, "png", nullptr,
+                                 nullptr)) {
+    respond_image(call, nullptr, 0, "png");
+    return;
+  }
+  respond_image(call, reinterpret_cast<const guint8*>(buffer), length, "png");
+  g_free(buffer);
+}
+
+// A PNG on the clipboard, as it is (screenshots); else any image.
+static void clipboard_png_cb(GtkClipboard* clipboard,
+                             GtkSelectionData* selection, gpointer user_data) {
+  gint length = selection == nullptr
+                    ? 0
+                    : gtk_selection_data_get_length(selection);
+  if (length > 0) {
+    g_autoptr(FlMethodCall) call = FL_METHOD_CALL(user_data);
+    respond_image(call, gtk_selection_data_get_data(selection), length, "png");
+    return;
+  }
+  gtk_clipboard_request_image(clipboard, clipboard_pixbuf_cb, user_data);
+}
+
+static void clipboard_call_cb(FlMethodChannel* channel, FlMethodCall* call,
+                              gpointer user_data) {
+  if (strcmp(fl_method_call_get_name(call), "image") != 0) {
+    fl_method_call_respond_not_implemented(call, nullptr);
+    return;
+  }
+  GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  gtk_clipboard_request_contents(clipboard,
+                                 gdk_atom_intern_static_string("image/png"),
+                                 clipboard_png_cb, g_object_ref(call));
+}
+
 // "open" and "save": a GtkFileChooserNative, answered when it closes: the
 // desktop's own dialog where main.cc asks for the portal and there is one,
 // else GTK's. The texts come from the app, translated; the dialog names
@@ -228,6 +289,11 @@ static void my_application_activate(GApplication* application) {
   self->instance_channel = fl_method_channel_new(
       fl_engine_get_binary_messenger(fl_view_get_engine(view)),
       "aued/instance", FL_METHOD_CODEC(codec));
+  self->clipboard_channel = fl_method_channel_new(
+      fl_engine_get_binary_messenger(fl_view_get_engine(view)),
+      "aued/clipboard", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(self->clipboard_channel,
+                                            clipboard_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -301,6 +367,7 @@ static void my_application_dispose(GObject* object) {
   g_clear_object(&self->window_channel);
   g_clear_object(&self->dialogs_channel);
   g_clear_object(&self->instance_channel);
+  g_clear_object(&self->clipboard_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 

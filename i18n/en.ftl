@@ -245,6 +245,7 @@ help-text-app =
     Ctrl+B          Column selection (also Alt+Shift+arrows, or Alt+drag with the mouse): arrows grow it; typing, Ctrl+V, Backspace and Delete act on every line; Ctrl+C / Ctrl+X copy or cut it; Esc ends it
     Ctrl+C          Copy from the mark (or the selection) to the cursor; with neither, the cursor's word
     Ctrl+V          Paste
+    Images          Ctrl+V with a screenshot on the clipboard, or Edit ▸ Insert image…: saved in a folder beside the file (notes.images for notes.txt) and shown below its line ![](notes.images/…); in an encrypted file, encrypted the same way (shot.png.age)
     Ctrl+X          Cut the selection (or from the mark to the cursor)
     Ctrl+A          Select all
     Ctrl+Shift+Home / End  Select from the cursor to the start / end of the document (also in the Edit and right-click menus)
@@ -273,6 +274,13 @@ context-select-word = Select word
 context-select-line = Select line
 context-select-to-start = Select to start
 context-select-to-end = Select to end
+menu-insert-image = Insert image…
+dialog-image-title = Insert image
+image-added = Image added
+image-not-a-file = Images need the document saved as a file on this device, to keep them in a folder beside it.
+image-save-first = Save the document first: its images go in a folder beside it.
+image-not-supported = { $file } is not a PNG, JPEG, GIF, WebP or BMP image.
+image-failed = Couldn't add the image: { $error }
 context-column-select = Column select
 context-copy-line-number = Copy line number
 copied-line-number = Copied line number { $number }

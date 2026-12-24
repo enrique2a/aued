@@ -1,6 +1,7 @@
 package net.aurlen.aued
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -139,6 +140,12 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // aued/clipboard: an image on the clipboard, which Flutter's own
+        // clipboard can't read (lib/src/clipboard_image.dart).
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aued/clipboard")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "image") clipboardImage(result) else result.notImplemented()
+            }
         val storage = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aued/storage")
         channel = storage
         storage
@@ -220,6 +227,40 @@ class MainActivity : FlutterActivity() {
                 main.post { result.success(docs) }
             } catch (e: Exception) {
                 main.post { result.error("read", e.message ?: e.toString(), null) }
+            }
+        }.start()
+    }
+
+    /**
+     * The clipboard's image, as {"bytes", "type"} (read off the main
+     * thread), or null: one copied from another app comes as a
+     * content:// address with an image type.
+     */
+    private fun clipboardImage(result: MethodChannel.Result) {
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = clipboard.primaryClip
+        val uri = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+        val type = uri?.let { contentResolver.getType(it) }
+        val extension = when (type) {
+            "image/png" -> "png"
+            "image/jpeg" -> "jpg"
+            "image/gif" -> "gif"
+            "image/webp" -> "webp"
+            "image/bmp" -> "bmp"
+            else -> null
+        }
+        if (uri == null || extension == null) {
+            result.success(null)
+            return
+        }
+        Thread {
+            try {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                main.post {
+                    result.success(bytes?.let { mapOf("bytes" to it, "type" to extension) })
+                }
+            } catch (e: Exception) {
+                main.post { result.success(null) }
             }
         }.start()
     }

@@ -244,6 +244,7 @@ help-text-app =
     Ctrl+B          列选择（也可用 Alt+Shift+方向键，或按住 Alt 用鼠标拖动）：方向键扩大选区；输入、Ctrl+V、退格和 Delete 作用于每一行；Ctrl+C / Ctrl+X 复制或剪切；Esc 结束
     Ctrl+C          复制从标记（或选中内容）到光标的文本；都没有时复制光标处的词
     Ctrl+V          粘贴
+    图片            剪贴板中有截图时按 Ctrl+V，或“编辑 ▸ 插入图片…”：图片保存在文件旁边的文件夹中（notes.txt 对应 notes.images），并显示在它那一行 ![](notes.images/…) 的下方；加密文件中的图片也会以同样方式加密（shot.png.age）
     Ctrl+X          剪切所选内容（或从标记到光标）
     Ctrl+A          全选
     Ctrl+Shift+Home / End  从光标选择到文档开头 / 结尾（也在“编辑”菜单和右键菜单中）
@@ -272,6 +273,13 @@ context-select-word = 选择词
 context-select-line = 选择行
 context-select-to-start = 选择到开头
 context-select-to-end = 选择到末尾
+menu-insert-image = 插入图片…
+dialog-image-title = 插入图片
+image-added = 已添加图片
+image-not-a-file = 图片需要文档以文件形式保存在本设备上，才能放进它旁边的文件夹。
+image-save-first = 请先保存文档：它的图片会放在旁边的文件夹中。
+image-not-supported = { $file } 不是 PNG、JPEG、GIF、WebP 或 BMP 图片。
+image-failed = 无法添加图片：{ $error }
 context-column-select = 列选择
 context-copy-line-number = 复制行号
 copied-line-number = 已复制行号 { $number }

@@ -391,7 +391,7 @@ mod with_age {
         let encryptor =
             age::Encryptor::with_recipients(keys.iter().map(|k| k as &dyn age::Recipient))
                 .map_err(io::Error::other)?;
-        write_encrypted(encryptor, text)
+        write_encrypted(encryptor, text.as_bytes())
     }
 
     /// The scrypt work factor for new password files: in tests, a small
@@ -409,7 +409,7 @@ mod with_age {
         let encryptor =
             age::Encryptor::with_recipients(iter::once(&recipient as &dyn age::Recipient))
                 .map_err(io::Error::other)?;
-        write_encrypted(encryptor, text)
+        write_encrypted(encryptor, text.as_bytes())
     }
 
     /// `text` encrypted the way `encryption` says.
@@ -420,10 +420,40 @@ mod with_age {
         }
     }
 
-    fn write_encrypted(encryptor: age::Encryptor, text: &str) -> io::Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(text.len() + 4096);
+    /// Any `bytes` (such as an image) encrypted the way `encryption`
+    /// says, as [`encrypt_as`] does text.
+    pub fn encrypt_bytes_as(bytes: &[u8], encryption: &Encryption) -> io::Result<Vec<u8>> {
+        let recipients: Vec<Box<dyn age::Recipient>> = match encryption {
+            Encryption::Keys(recipients) => {
+                let keys = recipients
+                    .iter()
+                    .map(|r| r.trim().parse::<pq::Recipient>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| CryptError::BadRecipient)?;
+                if keys.is_empty() {
+                    return Err(CryptError::BadRecipient.into());
+                }
+                keys.into_iter()
+                    .map(|k| Box::new(k) as Box<dyn age::Recipient>)
+                    .collect()
+            }
+            Encryption::Password(password) => {
+                let mut recipient = scrypt::Recipient::new(password.secret.clone());
+                if let Some(log_n) = work_factor() {
+                    recipient.set_work_factor(log_n);
+                }
+                vec![Box::new(recipient)]
+            }
+        };
+        let encryptor = age::Encryptor::with_recipients(recipients.iter().map(|r| r.as_ref()))
+            .map_err(io::Error::other)?;
+        write_encrypted(encryptor, bytes)
+    }
+
+    fn write_encrypted(encryptor: age::Encryptor, bytes: &[u8]) -> io::Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(bytes.len() + 4096);
         let mut writer = encryptor.wrap_output(&mut out)?;
-        writer.write_all(text.as_bytes())?;
+        writer.write_all(bytes)?;
         writer.finish()?;
         Ok(out)
     }
@@ -436,6 +466,12 @@ mod with_age {
 
     /// The text in the age file `bytes`, opened with `key`.
     pub fn decrypt(bytes: &[u8], key: &Key) -> io::Result<String> {
+        utf8(decrypt_bytes(bytes, key)?)
+    }
+
+    /// What the age file `bytes` holds, opened with `key`: any bytes,
+    /// such as an image.
+    pub fn decrypt_bytes(bytes: &[u8], key: &Key) -> io::Result<Vec<u8>> {
         let decryptor = age::Decryptor::new(bytes).map_err(|_| CryptError::Damaged)?;
         if decryptor.is_scrypt() {
             return Err(CryptError::NeedsPassword.into());
@@ -446,11 +482,16 @@ mod with_age {
                 age::DecryptError::NoMatchingKeys => CryptError::WrongKey,
                 _ => CryptError::Damaged,
             })?;
-        read_text(reader, bytes.len())
+        read_plain(reader, bytes.len())
     }
 
     /// The text in the age file `bytes`, opened with `password`.
     pub fn decrypt_with_password(bytes: &[u8], password: &Password) -> io::Result<String> {
+        utf8(decrypt_bytes_with_password(bytes, password)?)
+    }
+
+    /// What the age file `bytes` holds, opened with `password`.
+    pub fn decrypt_bytes_with_password(bytes: &[u8], password: &Password) -> io::Result<Vec<u8>> {
         let decryptor = age::Decryptor::new(bytes).map_err(|_| CryptError::Damaged)?;
         if !decryptor.is_scrypt() {
             return Err(CryptError::WrongPassword.into());
@@ -462,14 +503,18 @@ mod with_age {
                 age::DecryptError::DecryptionFailed => CryptError::WrongPassword,
                 _ => CryptError::Damaged,
             })?;
-        read_text(reader, bytes.len())
+        read_plain(reader, bytes.len())
     }
 
-    fn read_text(mut reader: impl Read, size: usize) -> io::Result<String> {
+    fn read_plain(mut reader: impl Read, size: usize) -> io::Result<Vec<u8>> {
         let mut plain = Vec::with_capacity(size);
         reader
             .read_to_end(&mut plain)
             .map_err(|_| CryptError::Damaged)?;
+        Ok(plain)
+    }
+
+    fn utf8(plain: Vec<u8>) -> io::Result<String> {
         String::from_utf8(plain).map_err(|_| CryptError::NotUtf8.into())
     }
 }

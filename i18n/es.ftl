@@ -248,6 +248,7 @@ help-text-app =
     Ctrl+B          Selección por columnas (también Alt+Mayús+flechas, o Alt+arrastrar con el ratón): las flechas la amplían; escribir, Ctrl+V, Retroceso y Supr actúan en cada línea; Ctrl+C / Ctrl+X la copian o cortan; Esc la termina
     Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor; sin ninguna, la palabra del cursor
     Ctrl+V          Pegar
+    Imágenes        Ctrl+V con una captura de pantalla en el portapapeles, o Editar ▸ Insertar imagen…: se guarda en una carpeta junto al archivo (notas.images para notas.txt) y se muestra bajo su línea ![](notas.images/…); en un archivo cifrado, se cifra igual (captura.png.age)
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
     Ctrl+A          Seleccionar todo
     Ctrl+Mayús+Inicio / Fin  Seleccionar desde el cursor hasta el inicio / fin del documento (también en el menú Editar y en el del clic derecho)
@@ -276,6 +277,13 @@ context-select-word = Seleccionar palabra
 context-select-line = Seleccionar línea
 context-select-to-start = Seleccionar hasta el inicio
 context-select-to-end = Seleccionar hasta el final
+menu-insert-image = Insertar imagen…
+dialog-image-title = Insertar imagen
+image-added = Imagen agregada
+image-not-a-file = Las imágenes necesitan el documento guardado como archivo en este dispositivo, para guardarlas en una carpeta junto a él.
+image-save-first = Guarda primero el documento: sus imágenes van en una carpeta junto a él.
+image-not-supported = { $file } no es una imagen PNG, JPEG, GIF, WebP ni BMP.
+image-failed = No se pudo agregar la imagen: { $error }
 context-column-select = Selección por columnas
 context-copy-line-number = Copiar número de línea
 copied-line-number = Número de línea copiado: { $number }

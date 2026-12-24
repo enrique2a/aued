@@ -6,10 +6,11 @@
 import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 16;
+const int apiVersion = 17;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -28,6 +29,9 @@ final class _Ranges extends Struct {
   @Size()
   external int count;
 }
+
+/// What reads an image line's image, in the library: opaque on this side.
+final class _ImageReader extends Opaque {}
 
 /// An open file browser in the library: opaque on this side.
 final class _Browser extends Opaque {}
@@ -75,7 +79,15 @@ enum AuedStatus {
   needsPassword,
 
   /// The password does not open the file.
-  wrongPassword;
+  wrongPassword,
+
+  /// The tab isn't a file on this device yet (untitled, or handed out by
+  /// the system), so it has no folder for images.
+  notAFile,
+
+  /// A tab to be encrypted when first saved (an `.age` name), not saved
+  /// yet: its images can't be encrypted until it is.
+  notSaved;
 
   static AuedStatus fromCode(int code) =>
       code >= 0 && code < values.length ? values[code] : other;
@@ -128,7 +140,7 @@ String libraryFileName() {
 
 /// The loaded library and its functions.
 class AuedLib {
-  AuedLib._(this._lib) {
+  AuedLib._(this._lib, this._path) {
     final version = _lib.lookupFunction<Uint32 Function(), int Function()>(
       'aued_api_version',
     )();
@@ -156,10 +168,13 @@ class AuedLib {
     } on ArgumentError catch (e) {
       throw AuedLibraryException("can't load the aued library: ${e.message}");
     }
-    return AuedLib._(lib);
+    return AuedLib._(lib, path);
   }
 
   final DynamicLibrary _lib;
+
+  /// The `path` it was loaded with, to load it again in another isolate.
+  final String? _path;
 
   // ------------------------------------------------------------ general
 
@@ -464,6 +479,58 @@ class AuedLib {
         _Str Function(Pointer<_Workspace>, int, int)
       >('aued_tab_line_text');
   late final _tabLineStart = _sizeAt2('aued_tab_line_start');
+  late final _tabImagePath = _lib
+      .lookupFunction<
+        _Str Function(Pointer<_Workspace>, Size, Pointer<Uint8>, Size),
+        _Str Function(Pointer<_Workspace>, int, Pointer<Uint8>, int)
+      >('aued_tab_image_path');
+  late final _tabImageReader = _lib
+      .lookupFunction<
+        Pointer<_ImageReader> Function(
+          Pointer<_Workspace>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        Pointer<_ImageReader> Function(
+          Pointer<_Workspace>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_tab_image_reader');
+  late final _imageReaderRead = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_ImageReader>, Pointer<_Str>),
+        int Function(Pointer<_ImageReader>, Pointer<_Str>)
+      >('aued_image_reader_read');
+  late final _imageReaderFree = _lib
+      .lookupFunction<
+        Void Function(Pointer<_ImageReader>),
+        void Function(Pointer<_ImageReader>)
+      >('aued_image_reader_free');
+  late final _tabImagesRefused = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Workspace>, Size),
+        int Function(Pointer<_Workspace>, int)
+      >('aued_tab_images_refused');
+  late final _docAddImage = _lib
+      .lookupFunction<
+        Int32 Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        int Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_doc_add_image');
   late final _tabLineOf = _sizeAt2('aued_tab_line_of');
 
   // ------------------------------------------------------------ files
@@ -1125,6 +1192,18 @@ class AuedLib {
     }
   }
 
+  /// Reads the image of the reader at `address`, as
+  /// [Workspace.tabImageBytes] does, in this isolate.
+  Uint8List _readImageAt(int address) => _withOut(sizeOf<_Str>(), (out) {
+    final str = out.cast<_Str>();
+    final status = _imageReaderRead(Pointer.fromAddress(address), str);
+    final bytes = _takeBytes(str.ref);
+    if (status != 0) {
+      throw AuedFileException(AuedStatus.fromCode(status), _take(_lastError()));
+    }
+    return bytes;
+  });
+
   /// Takes returned bytes, freeing the library's copy.
   Uint8List _takeBytes(_Str s) {
     if (s.ptr == nullptr) return Uint8List(0);
@@ -1655,6 +1734,57 @@ class Workspace {
   String tabLineText(int index, int line) =>
       _l._take(_l._tabLineText(_ws, index, line));
   int tabLineStart(int index, int line) => _l._tabLineStart(_ws, index, line);
+
+  /// Where the image that `line` of the tab at `index` shows is, as a
+  /// line of its own `![…](path)`; null if it isn't one, or the tab isn't
+  /// a file on this device.
+  String? tabImagePath(int index, String line) {
+    final path = _l._take(
+      _l._withText(line, (t, n) => _l._tabImagePath(_ws, index, t, n)),
+    );
+    return path.isEmpty ? null : path;
+  }
+
+  /// The bytes of the image that `line` of the tab at `index` shows,
+  /// decrypted if the tab is encrypted; null if it isn't an image line.
+  /// Read in another isolate, so a slow one (a password's, about a second)
+  /// doesn't hold up the app. Throws [AuedFileException] if it can't be
+  /// read or opened.
+  Future<Uint8List?> tabImageBytes(int index, String line) async {
+    final reader = _l._withText(
+      line,
+      (t, n) => _l._tabImageReader(_ws, index, t, n),
+    );
+    if (reader == nullptr) return null;
+    try {
+      return await _readImage(_l._path, reader.address);
+    } finally {
+      _l._imageReaderFree(reader);
+    }
+  }
+
+  static Future<Uint8List> _readImage(String? path, int reader) =>
+      Isolate.run(() => AuedLib.load(path: path)._readImageAt(reader));
+
+  /// Why the tab at `index` can't take images ([AuedStatus.notAFile] or
+  /// [AuedStatus.notSaved]); null if it can.
+  AuedStatus? tabImagesRefused(int index) {
+    final status = AuedStatus.fromCode(_l._tabImagesRefused(_ws, index));
+    return status == AuedStatus.ok ? null : status;
+  }
+
+  /// Saves an image's `bytes` beside the active tab's file as `name` (such
+  /// as `screenshot.png`; `-2`… added if taken) and inserts the line that
+  /// shows it at the cursor, as one undo step. Throws [AuedFileException]
+  /// (`notAFile`, `notSaved`, or why it couldn't be written). An encrypted
+  /// tab's image is encrypted the same way, with `.age` added to `name`.
+  void addImage(Uint8List bytes, String name) => _check(
+    _l._withBytes(
+      bytes,
+      (b, bn) =>
+          _l._withText(name, (n, nn) => _l._docAddImage(_ws, b, bn, n, nn)),
+    ),
+  );
 
   /// The line position `pos` is on in the tab at `index`.
   int tabLineOf(int index, int pos) => _l._tabLineOf(_ws, index, pos);

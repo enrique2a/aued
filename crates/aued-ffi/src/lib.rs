@@ -51,6 +51,7 @@ use aued_core::browser::{self, Browser, BrowserError, Row};
 use aued_core::crypt::{self, CryptError, Restored};
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
+use aued_core::images::{ImageReader, NoImages};
 use aued_core::recent;
 use aued_core::settings::{self, Settings};
 use aued_core::strength::{self, Strength, Weakness};
@@ -60,7 +61,7 @@ use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 16;
+pub const API_VERSION: u32 = 17;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -112,6 +113,12 @@ pub enum AuedStatus {
     NeedsPassword = 14,
     /// The password does not open the file.
     WrongPassword = 15,
+    /// The tab isn't a file on this device yet (untitled, or handed out
+    /// by the system), so it has no folder for its images.
+    NotAFile = 16,
+    /// A tab to be encrypted when first saved (an `.age` name), not saved
+    /// yet: its images can't be encrypted until it is.
+    NotSaved = 17,
 }
 
 /// A cursor movement for [`aued_doc_move`].
@@ -1705,6 +1712,127 @@ pub unsafe extern "C" fn aued_doc_select_to_end(ws: *mut Workspace) -> bool {
     with_doc(ws, false, |doc| doc.select_to_end())
 }
 
+// ---------------------------------------------------------------- images
+
+/// Where the image that `line` (UTF-8) of the tab at `index` shows is
+/// (see `aued_core::images`): empty if it isn't an image line, or the
+/// tab isn't a file on this device. Freed with `aued_str_free`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_image_path(
+    ws: *mut Workspace,
+    index: usize,
+    line: *const u8,
+    line_len: usize,
+) -> AuedStr {
+    let Some(line) = in_str(line, line_len) else {
+        return out_str(String::new());
+    };
+    with_ws(ws, out_str(String::new()), |ws| {
+        let path = ws.image_path(index, line);
+        out_str(path.map(|p| p.display().to_string()).unwrap_or_default())
+    })
+}
+
+/// Saves an image (`bytes`) beside the active tab's file as `name` (UTF-8,
+/// such as `screenshot.png`; `-2`, `-3`… added if taken), and inserts
+/// the line that shows it at the cursor, as one undo step. `NotAFile`
+/// for a tab not saved as a file, `NotSaved` for one with an `.age`
+/// name not saved encrypted yet. An encrypted tab's image is encrypted
+/// the same way, and `.age` added to its name.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_add_image(
+    ws: *mut Workspace,
+    bytes: *const u8,
+    bytes_len: usize,
+    name: *const u8,
+    name_len: usize,
+) -> AuedStatus {
+    let Some(name) = in_str(name, name_len) else {
+        return invalid("the name is not UTF-8");
+    };
+    let bytes = in_bytes(bytes, bytes_len);
+    file_op(ws, |ws| match ws.add_image(&bytes, name) {
+        Ok(()) => AuedStatus::Ok,
+        Err(e) => match e.get_ref().and_then(|e| e.downcast_ref::<NoImages>()) {
+            Some(&no) => {
+                set_error(no.to_string());
+                no_images_status(no)
+            }
+            None => status_of(&e),
+        },
+    })
+}
+
+fn no_images_status(no: NoImages) -> AuedStatus {
+    match no {
+        NoImages::NotAFile => AuedStatus::NotAFile,
+        NoImages::NotSaved => AuedStatus::NotSaved,
+    }
+}
+
+/// Whether the tab at `index` can take images: `Ok`, or `NotAFile` or
+/// `NotSaved` as for `aued_doc_add_image`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_images_refused(ws: *mut Workspace, index: usize) -> AuedStatus {
+    with_ws(ws, AuedStatus::InvalidArgument, |ws| {
+        ws.images_refused(index)
+            .map_or(AuedStatus::Ok, no_images_status)
+    })
+}
+
+/// What reads the image that `line` (UTF-8) of the tab at `index` shows,
+/// decrypting it if needed (with the key, or the tab's password): null
+/// if it isn't an image line, or the tab isn't a file on this device.
+/// It holds what it needs, so `aued_image_reader_read` may run on any
+/// thread, the workspace in use or freed meanwhile. Freed with
+/// `aued_image_reader_free`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_image_reader(
+    ws: *mut Workspace,
+    index: usize,
+    line: *const u8,
+    line_len: usize,
+) -> *mut ImageReader {
+    let Some(line) = in_str(line, line_len) else {
+        return ptr::null_mut();
+    };
+    with_ws(ws, ptr::null_mut(), |ws| {
+        ws.image_reader(index, line)
+            .map_or(ptr::null_mut(), |r| Box::into_raw(Box::new(r)))
+    })
+}
+
+/// Reads the image of `reader` into `out_bytes` (freed with
+/// `aued_str_free`; empty on failure). An encrypted one that doesn't
+/// open gives `NoKey`, `WrongKey`, `NeedsPassword`, `WrongPassword` or
+/// `Damaged`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_image_reader_read(
+    reader: *const ImageReader,
+    out_bytes: *mut AuedStr,
+) -> AuedStatus {
+    write(out_bytes, out_str(String::new()));
+    let Some(reader) = reader.as_ref() else {
+        return invalid("no image reader");
+    };
+    match reader.read() {
+        Ok(bytes) => {
+            write(out_bytes, self::out_bytes(bytes));
+            AuedStatus::Ok
+        }
+        Err(e) => status_of(&e),
+    }
+}
+
+/// Frees a reader from `aued_tab_image_reader`, wiping the password it
+/// held. Null is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn aued_image_reader_free(reader: *mut ImageReader) {
+    if !reader.is_null() {
+        drop(Box::from_raw(reader));
+    }
+}
+
 /// Selects the word at the cursor. False on spaces or punctuation.
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_select_word(ws: *mut Workspace) -> bool {
@@ -2632,6 +2760,17 @@ mod tests {
         text
     }
 
+    /// Takes an [`AuedStr`] back as bytes, freeing it.
+    unsafe fn take_bytes(s: AuedStr) -> Vec<u8> {
+        let bytes = if s.ptr.is_null() {
+            Vec::new()
+        } else {
+            std::slice::from_raw_parts(s.ptr, s.len).to_vec()
+        };
+        aued_str_free(s);
+        bytes
+    }
+
     unsafe fn insert(ws: *mut Workspace, text: &str) -> bool {
         aued_doc_insert(ws, text.as_ptr(), text.len())
     }
@@ -2755,6 +2894,103 @@ mod tests {
             assert!(!aued_doc_delete_lines(ptr::null_mut()));
             aued_workspace_free(ws);
         }
+    }
+
+    #[test]
+    fn images_are_saved_beside_the_file_and_found_from_their_line() {
+        let dir = temp_dir("images");
+        let doc = dir.join("notes.txt");
+        fs::write(&doc, "").unwrap();
+        let doc = doc.display().to_string();
+        let name = "shot.png";
+        unsafe {
+            let ws = aued_workspace_new();
+            assert_eq!(aued_tab_images_refused(ws, 0), AuedStatus::NotAFile);
+            let png = b"png";
+            assert_eq!(
+                aued_doc_add_image(ws, png.as_ptr(), 3, name.as_ptr(), name.len()),
+                AuedStatus::NotAFile
+            );
+            let mut index = 0;
+            assert_eq!(
+                aued_tab_open(ws, doc.as_ptr(), doc.len(), &mut index),
+                AuedStatus::Ok
+            );
+            assert_eq!(aued_tab_images_refused(ws, index), AuedStatus::Ok);
+            assert_eq!(
+                aued_doc_add_image(ws, png.as_ptr(), 3, name.as_ptr(), name.len()),
+                AuedStatus::Ok
+            );
+            let line = "![](notes.images/shot.png)";
+            assert_eq!(aued_doc_line_count(ws), 2);
+            let found = take(aued_tab_image_path(ws, index, line.as_ptr(), line.len()));
+            assert_eq!(
+                found,
+                dir.join("notes.images/shot.png").display().to_string()
+            );
+            assert_eq!(fs::read(&found).unwrap(), png);
+            let plain = "notes";
+            assert_eq!(
+                take(aued_tab_image_path(ws, index, plain.as_ptr(), plain.len())),
+                ""
+            );
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_encrypted_tab_s_image_is_read_on_another_thread() {
+        let dir = temp_dir("images-age");
+        let settings = dir.join("settings").display().to_string();
+        let doc = dir.join("notes.age").display().to_string();
+        let name = "shot.png";
+        let png = b"png bytes";
+        unsafe {
+            let ws = aued_workspace_new();
+            assert!(aued_workspace_use_key(
+                ws,
+                settings.as_ptr(),
+                settings.len()
+            ));
+            let blank = "![](notes.images/shot.png.age)";
+            assert!(aued_tab_image_reader(ws, 0, blank.as_ptr(), blank.len()).is_null());
+            let mut made = false;
+            assert_eq!(
+                aued_doc_save_as_with_key(ws, doc.as_ptr(), doc.len(), &mut made),
+                AuedStatus::Ok
+            );
+            assert_eq!(aued_tab_images_refused(ws, 0), AuedStatus::Ok);
+            assert_eq!(
+                aued_doc_add_image(ws, png.as_ptr(), png.len(), name.as_ptr(), name.len()),
+                AuedStatus::Ok
+            );
+            assert_eq!(take(aued_doc_text(ws)), format!("{blank}\n"));
+            let saved = fs::read(dir.join("notes.images/shot.png.age")).unwrap();
+            assert!(crypt::is_age(&saved));
+            let reader = aued_tab_image_reader(ws, 0, blank.as_ptr(), blank.len());
+            assert!(!reader.is_null());
+            let text = "notes";
+            assert!(aued_tab_image_reader(ws, 0, text.as_ptr(), text.len()).is_null());
+            // The workspace may go first: the reader holds what it needs.
+            aued_workspace_free(ws);
+            let address = reader as usize;
+            let read = std::thread::spawn(move || {
+                let mut out = out_str(String::new());
+                let status = aued_image_reader_read(address as *const ImageReader, &mut out);
+                (status, take_bytes(out))
+            });
+            assert_eq!(read.join().unwrap(), (AuedStatus::Ok, png.to_vec()));
+            aued_image_reader_free(reader);
+            aued_image_reader_free(ptr::null_mut());
+            let mut out = out_str(String::new());
+            assert_eq!(
+                aued_image_reader_read(ptr::null(), &mut out),
+                AuedStatus::InvalidArgument
+            );
+            aued_str_free(out);
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 
+#include "clipboard_image.h"
 #include "file_dialogs.h"
 #include "flutter/generated_plugin_registrant.h"
 
@@ -46,6 +47,15 @@ bool FlutterWindow::OnCreate() {
   dialogs_channel_->SetMethodCallHandler(
       [this](const auto& call, auto result) {
         HandleDialogsCall(call, std::move(result));
+      });
+
+  clipboard_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "aued/clipboard",
+          &flutter::StandardMethodCodec::GetInstance());
+  clipboard_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        HandleClipboardCall(call, std::move(result));
       });
 
   instance_channel_ =
@@ -127,6 +137,26 @@ void FlutterWindow::HandleDialogsCall(
   flutter::EncodableList list;
   for (const auto& path : *paths) list.emplace_back(path);
   result->Success(flutter::EncodableValue(list));
+}
+
+// "image": the clipboard's image as {"bytes", "type"}, or null for none.
+void FlutterWindow::HandleClipboardCall(
+    const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  if (call.method_name() != "image") {
+    result->NotImplemented();
+    return;
+  }
+  auto image = ReadClipboardImage(GetHandle());
+  if (!image) {
+    result->Success();
+    return;
+  }
+  flutter::EncodableMap map = {
+      {Key("bytes"), flutter::EncodableValue(std::move(image->bytes))},
+      {Key("type"), flutter::EncodableValue(image->type)},
+  };
+  result->Success(flutter::EncodableValue(map));
 }
 
 void FlutterWindow::HandleWindowCall(
@@ -261,6 +291,7 @@ void FlutterWindow::OnDestroy() {
   instance_channel_ = nullptr;
   window_channel_ = nullptr;
   dialogs_channel_ = nullptr;
+  clipboard_channel_ = nullptr;
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

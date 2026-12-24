@@ -59,6 +59,14 @@ class FlutterWindow : public Win32Window {
       const flutter::MethodCall<flutter::EncodableValue>& call,
       std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
 
+  // aued/clipboard: an image on the clipboard, which Flutter's own
+  // clipboard can't read (lib/src/clipboard_image.dart).
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      clipboard_channel_;
+  void HandleClipboardCall(
+      const flutter::MethodCall<flutter::EncodableValue>& call,
+      std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result);
+
   // aued/instance: the command lines later launches hand over.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       instance_channel_;

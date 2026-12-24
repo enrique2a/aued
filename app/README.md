@@ -462,7 +462,10 @@ translations are built into both programs, so there is no `i18n` folder
 to copy. The window code is in `windows/runner/flutter_window.cpp`
 (`aued/window`), and in `linux/runner/my_application.cc` for Linux; the
 system file dialogs (`aued/dialogs`) are in
-`windows/runner/file_dialogs.cpp` and that same Linux file.
+`windows/runner/file_dialogs.cpp` and that same Linux file, and reading
+an image from the clipboard (`aued/clipboard`, for Ctrl+V with a
+screenshot) is in `windows/runner/clipboard_image.cpp`, that Linux file
+and Android's `MainActivity.kt`.
 
 ### What to copy
 

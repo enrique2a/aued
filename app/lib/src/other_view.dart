@@ -36,6 +36,7 @@ class _OtherView extends StatefulWidget {
     required this.numberGap,
     this.selectionMatches = const [],
     required this.onActivate,
+    required this.imageOf,
   });
 
   final Workspace ws;
@@ -61,6 +62,9 @@ class _OtherView extends StatefulWidget {
 
   /// Edits in this view, with the cursor at this document position.
   final ValueChanged<int> onActivate;
+
+  /// The image an image line of this view's tab shows, once ready.
+  final ui.Image? Function(String text) imageOf;
 
   @override
   State<_OtherView> createState() => _OtherViewState();
@@ -103,14 +107,28 @@ class _OtherViewState extends State<_OtherView> {
     }
     _painters.clear();
     _texts.clear();
+    _images.clear();
   }
 
   String _text(int line) => _texts[line] ??= widget.ws.tabLineText(_tab, line);
 
-  TextPainter _painter(int line) => _painters[line] ??= TextPainter(
-    text: TextSpan(text: _text(line), style: widget.style),
-    textDirection: TextDirection.ltr,
-  )..layout(maxWidth: widget.wrap ? _width : double.infinity);
+  /// The image each laid-out line shows, by line.
+  final Map<int, ui.Image> _images = {};
+  double _pixelRatio = 1;
+
+  TextPainter _painter(int line) => _painters[line] ??= () {
+    final text = _text(line);
+    final image = widget.imageOf(text);
+    if (image != null) _images[line] = image;
+    return layoutLine(
+      TextSpan(text: text, style: widget.style),
+      maxWidth: widget.wrap ? _width : double.infinity,
+      image: image,
+      size: image == null
+          ? Size.zero
+          : imageSize(image, _width - 4, _pixelRatio),
+    );
+  }();
 
   /// Moves the top by `dy` pixels, as the editor scrolls: not past the
   /// start, and not so far that the last line leaves the bottom.
@@ -153,7 +171,16 @@ class _OtherViewState extends State<_OtherView> {
     var y = -_s.topOffset;
     for (var l = _s.topLine; l < count && y < _height; l++) {
       final p = _painter(l);
-      lines.add(_Visible(l, y, p, _text(l), widget.ws.tabLineStart(_tab, l)));
+      lines.add(
+        _Visible(
+          l,
+          y,
+          p,
+          _text(l),
+          widget.ws.tabLineStart(_tab, l),
+          image: _images[l],
+        ),
+      );
       y += p.height;
     }
     return lines;
@@ -212,6 +239,7 @@ class _OtherViewState extends State<_OtherView> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       _forget();
+      _pixelRatio = MediaQuery.devicePixelRatioOf(context);
       final ws = widget.ws;
       final tab = _tab;
       final count = _count;

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io' show File, FileSystemException;
 import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
+import 'dart:ui' as ui show Image;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
@@ -12,8 +14,10 @@ import 'rename.dart';
 import 'ask.dart';
 import 'file_dialogs.dart';
 import 'layout.dart';
+import 'line_images.dart';
 import 'aued_ffi.dart';
 import 'browser_panel.dart';
+import 'clipboard_image.dart';
 import 'editor_app.dart'
     show
         openFiles,
@@ -143,12 +147,22 @@ class EditorView extends StatefulWidget {
 
 /// One line on screen: where it is and how it was laid out.
 class _Visible {
-  _Visible(this.line, this.y, this.painter, this.text, this.start);
+  _Visible(
+    this.line,
+    this.y,
+    this.painter,
+    this.text,
+    this.start, {
+    this.image,
+  });
 
   final int line;
   final double y;
   final TextPainter painter;
   final String text;
+
+  /// The image an image line shows, below its text.
+  final ui.Image? image;
 
   /// The char index where the line starts in the document.
   final int start;
@@ -859,6 +873,7 @@ class EditorViewState extends State<EditorView>
     _finishSaveAs();
     WidgetsBinding.instance.removeObserver(this);
     _lifecycle.dispose();
+    _lineImages.dispose();
     _trackpad.dispose();
     _focus.removeListener(_focusChanged);
     _queryFocus.removeListener(_typingChanged);
@@ -935,11 +950,35 @@ class EditorViewState extends State<EditorView>
     }
     _painters.clear();
     _texts.clear();
+    _shownImages.clear();
     _preeditPainter?.dispose();
     _preeditPainter = null;
   }
 
-  TextPainter _layout(String text, {String preedit = '', int at = 0}) {
+  /// The images that image lines show, for both views.
+  late final _lineImages = LineImages(() {
+    if (!mounted) return;
+    _clearLayout();
+    setState(() {});
+  });
+
+  /// The image each laid-out line shows, by line.
+  final Map<int, ui.Image> _shownImages = {};
+
+  /// The image an image line of the tab at `tab` shows, once it is ready.
+  ui.Image? _imageIn(int tab, String text) {
+    if (!text.contains('![')) return null;
+    final path = _ws.tabImagePath(tab, text);
+    if (path == null) return null;
+    return _lineImages.image(path, () => _ws.tabImageBytes(tab, text));
+  }
+
+  TextPainter _layout(
+    String text, {
+    String preedit = '',
+    int at = 0,
+    ui.Image? image,
+  }) {
     final TextSpan span;
     if (preedit.isEmpty) {
       span = TextSpan(text: text, style: _style);
@@ -957,8 +996,15 @@ class EditorViewState extends State<EditorView>
         ],
       );
     }
-    return TextPainter(text: span, textDirection: TextDirection.ltr)
-      ..layout(maxWidth: _wrap ? math.max(_textWidth, 1) : double.infinity);
+    final width = math.max(_textWidth, 1.0);
+    return layoutLine(
+      span,
+      maxWidth: _wrap ? width : double.infinity,
+      image: image,
+      size: image == null
+          ? Size.zero
+          : imageSize(image, width - 4, MediaQuery.devicePixelRatioOf(context)),
+    );
   }
 
   /// How many laid-out lines to keep before trimming, and how far above
@@ -978,12 +1024,17 @@ class EditorViewState extends State<EditorView>
       p.dispose();
       return true;
     });
+    _shownImages.removeWhere((line, _) => far(line));
     _texts.removeWhere((line, _) => far(line));
   }
 
   /// How many lines are laid out now; for tests.
   @visibleForTesting
   int get layoutCount => _painters.length;
+
+  /// How tall `line` is laid out, an image below it included; for tests.
+  @visibleForTesting
+  double lineHeight(int line) => _painter(line).height;
 
   /// The line's text as in the document.
   String _text(int line) => _texts[line] ??= _ws.lineText(line);
@@ -997,7 +1048,12 @@ class EditorViewState extends State<EditorView>
         at: _ws.cursorLineCol.$2,
       );
     }
-    return _painters[line] ??= _layout(_text(line));
+    return _painters[line] ??= () {
+      final text = _text(line);
+      final image = _imageIn(_ws.activeTab, text);
+      if (image != null) _shownImages[line] = image;
+      return _layout(text, image: image);
+    }();
   }
 
   double _rowHeight(int line) => _painter(line).preferredLineHeight;
@@ -1181,7 +1237,9 @@ class EditorViewState extends State<EditorView>
     var y = -_topOffset;
     for (var l = _topLine; l < count && y < _height; l++) {
       final p = _painter(l);
-      lines.add(_Visible(l, y, p, _text(l), _ws.lineStart(l)));
+      lines.add(
+        _Visible(l, y, p, _text(l), _ws.lineStart(l), image: _shownImages[l]),
+      );
       y += p.height;
     }
     return lines;
@@ -1234,10 +1292,11 @@ class EditorViewState extends State<EditorView>
         }
         line--;
         p = _painter(line);
-        y = p.height - rowH / 2;
-      } else if (y >= p.height) {
+        // An image below the text is passed in one step.
+        y = textHeightOf(p) - rowH / 2;
+      } else if (y >= textHeightOf(p)) {
         if (line == count - 1) {
-          y = p.height - rowH / 2;
+          y = textHeightOf(p) - rowH / 2;
           break;
         }
         line++;
@@ -1382,8 +1441,8 @@ class EditorViewState extends State<EditorView>
   /// Whether the browser open now is Save encrypted's.
   bool _encrypting = false;
 
-  /// What the browser open now is for, if it is for the key.
-  _KeyTask? _keyTask;
+  /// What the browser open now is for, if it is for the key or an image.
+  _BrowseTask? _browseTask;
 
   /// The name Save as offers: an untitled tab's name, else the file's;
   /// with `.age` added for Save encrypted.
@@ -1732,7 +1791,7 @@ class EditorViewState extends State<EditorView>
   Future<void> _browseFrom(
     BrowserMode mode, {
     bool encrypt = false,
-    _KeyTask? key,
+    _BrowseTask? key,
   }) async {
     final (dir, note) = await _startFolder();
     _showBrowser(mode, dir, encrypt: encrypt, key: key);
@@ -1767,7 +1826,7 @@ class EditorViewState extends State<EditorView>
     BrowserMode mode,
     String dir, {
     bool encrypt = false,
-    _KeyTask? key,
+    _BrowseTask? key,
   }) {
     if (!mounted) return;
     final (browser, error) = _ws.lib.openBrowser(mode, dir);
@@ -1777,7 +1836,7 @@ class EditorViewState extends State<EditorView>
     }
     // An untitled tab with a name offers it as the file's; Save encrypted
     // offers the file's name too, with `.age`.
-    final given = key == _KeyTask.backUp
+    final given = key == _BrowseTask.backUp
         ? keyBackupName
         : encrypt
         ? _offeredName(encrypt: true)
@@ -1788,7 +1847,7 @@ class EditorViewState extends State<EditorView>
     _finishSaveAs();
     setState(() {
       _encrypting = encrypt && mode == BrowserMode.save;
-      _keyTask = key;
+      _browseTask = key;
       _browser = browser;
       _message = null;
     });
@@ -1799,7 +1858,7 @@ class EditorViewState extends State<EditorView>
     setState(() {
       _browser = null;
       _encrypting = false;
-      _keyTask = null;
+      _browseTask = null;
     });
     _finishSaveAs();
     // The editor's focus node is back in the tree after this frame.
@@ -1809,7 +1868,7 @@ class EditorViewState extends State<EditorView>
   void _onBrowserAction(BrowserAction action) {
     final tr = widget.tr;
     switch (action) {
-      case BrowserSave(:final path) when _keyTask == _KeyTask.backUp:
+      case BrowserSave(:final path) when _browseTask == _BrowseTask.backUp:
         final to = withAge(path);
         if (_ws.lib.pathKind(to) == PathKind.folder) {
           _say(tr('is-folder', {'name': shortName(to)}));
@@ -1817,9 +1876,12 @@ class EditorViewState extends State<EditorView>
           _closeBrowser();
           unawaited(_backUpKeyTo(to));
         }
-      case BrowserOpen(:final path) when _keyTask == _KeyTask.restore:
+      case BrowserOpen(:final path) when _browseTask == _BrowseTask.restore:
         _closeBrowser();
         unawaited(_restoreKeyFrom(path));
+      case BrowserOpen(:final path) when _browseTask == _BrowseTask.image:
+        _closeBrowser();
+        unawaited(_addImageFrom(path));
       case BrowserSave(:final path):
         final encrypt = _encrypting;
         final to = encrypt ? withAge(path) : path;
@@ -1971,7 +2033,7 @@ class EditorViewState extends State<EditorView>
         return;
       }
     }
-    await _browseFrom(BrowserMode.save, key: _KeyTask.backUp);
+    await _browseFrom(BrowserMode.save, key: _BrowseTask.backUp);
   }
 
   /// Backs the key up to `to`, asking before replacing a file there
@@ -2006,6 +2068,92 @@ class EditorViewState extends State<EditorView>
     _focusEditor();
   }
 
+  // ------------------------------------------------------------ images
+
+  /// The kinds of image that can be shown, by file extension.
+  static const _imageKinds = {'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'};
+
+  /// Whether the active tab can take an image now; if not, says why (an
+  /// untitled one is to be saved first, and Save as opens for it; one to
+  /// be encrypted is to be saved, which asks how).
+  bool _readyForImages() {
+    if (_blocked()) return false;
+    final tr = widget.tr;
+    switch (_ws.tabImagesRefused(_ws.activeTab)) {
+      case null:
+        return true;
+      case AuedStatus.notSaved:
+        _say(tr('image-save-first'));
+        unawaited(_save());
+      case _ when _ws.tabIsDocument(_ws.activeTab):
+        _say(tr('image-not-a-file'));
+      case _:
+        _say(tr('image-save-first'));
+        unawaited(_openSaveAs());
+    }
+    return false;
+  }
+
+  /// Edit ▸ Insert image…: picks an image file, copied beside the
+  /// document, its line at the cursor.
+  Future<void> _insertImage() async {
+    if (!_readyForImages()) return;
+    final tr = widget.tr;
+    final dialogs = _dialogs;
+    if (dialogs != null) {
+      final paths = await dialogs.open(
+        folder: folderOf(_ws.tabPath(_ws.activeTab)),
+        title: tr('dialog-image-title'),
+        allFiles: tr('dialog-all-files'),
+      );
+      if (paths != null) {
+        if (!mounted) return;
+        if (_browser != null) _closeBrowser();
+        if (paths.isNotEmpty) await _addImageFrom(paths.first);
+        return;
+      }
+    }
+    await _browseFrom(BrowserMode.open, key: _BrowseTask.image);
+  }
+
+  /// Adds the image file at `path` to the document (see [_addImage]).
+  Future<void> _addImageFrom(String path) async {
+    final tr = widget.tr;
+    final name = shortName(path);
+    final dot = name.lastIndexOf('.');
+    final kind = dot < 0 ? '' : name.substring(dot + 1).toLowerCase();
+    if (!_imageKinds.contains(kind)) {
+      _say(tr('image-not-supported', {'file': name}));
+      _focusEditor();
+      return;
+    }
+    final Uint8List bytes;
+    try {
+      bytes = await File(path).readAsBytes();
+    } on FileSystemException catch (e) {
+      if (mounted) _say(tr('image-failed', {'error': e.message}));
+      return;
+    }
+    if (!mounted) return;
+    _addImage(bytes, name);
+    _focusEditor();
+  }
+
+  /// Saves an image's `bytes` beside the document as `name` and puts its
+  /// line at the cursor.
+  void _addImage(Uint8List bytes, String name) {
+    if (!_readyForImages()) return;
+    final tr = widget.tr;
+    try {
+      _ws.addImage(bytes, name);
+    } on AuedFileException catch (e) {
+      _say(tr('image-failed', {'error': _fileError(e)}));
+      return;
+    }
+    _edited();
+    _say(tr('image-added'));
+  }
+
   /// File ▸ Encryption key ▸ Restore key…: picks the backup (or a key
   /// file) and makes it the key.
   Future<void> _restoreKey() async {
@@ -2024,7 +2172,7 @@ class EditorViewState extends State<EditorView>
         return;
       }
     }
-    await _browseFrom(BrowserMode.open, key: _KeyTask.restore);
+    await _browseFrom(BrowserMode.open, key: _BrowseTask.restore);
   }
 
   /// Restores the key in `path`: asks its password (again when wrong),
@@ -2665,6 +2813,7 @@ class EditorViewState extends State<EditorView>
         // The same tab shows what the editor highlights.
         selectionMatches: shown == _ws.activeTab ? _selectionMatches : const [],
         onActivate: (at) => _focusView(view, at: at),
+        imageOf: (text) => _imageIn(shown, text),
       );
     } else if (browser != null) {
       area = BrowserPanel(
@@ -3066,6 +3215,11 @@ class EditorViewState extends State<EditorView>
             'context-paste',
             Icons.content_paste,
             editable ? _paste : null,
+          ),
+          PanelAction(
+            'menu-insert-image',
+            Icons.image_outlined,
+            editable ? _insertImage : null,
           ),
           PanelAction(
             'panel-delete',
@@ -3607,7 +3761,14 @@ class EditorViewState extends State<EditorView>
     if (_blocked()) return;
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text;
-    if (!mounted || text == null || text.isEmpty || _blocked()) return;
+    if (!mounted || _blocked()) return;
+    // No text: an image, such as a screenshot, if there is one.
+    if (text == null || text.isEmpty) {
+      final image = await clipboardImage();
+      if (!mounted || image == null) return;
+      _addImage(image.bytes, pastedImageName(DateTime.now(), image.type));
+      return;
+    }
     // Line breaks as the document keeps them.
     final lines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
     if (!_replaceSelection(lines)) _ws.insert(lines);
@@ -3944,6 +4105,13 @@ class EditorViewState extends State<EditorView>
           tr('context-paste'),
           'Ctrl+V',
           _paste,
+          enabled: editable,
+        ),
+        _menuItem(
+          'menu-insert-image',
+          tr('menu-insert-image'),
+          '',
+          () => unawaited(_insertImage()),
           enabled: editable,
         ),
         _menuItem(
@@ -6167,6 +6335,7 @@ class EditorViewState extends State<EditorView>
           editable ? _paste : null,
           keys: ctrl(LogicalKeyboardKey.keyV, control: true),
         ),
+        item('menu-insert-image', editable ? _insertImage : null),
         const MenuLine(),
         item(
           'context-select-all',
@@ -6804,6 +6973,22 @@ class _EditorPainter extends CustomPainter {
         }
       }
       v.painter.paint(canvas, origin);
+      final image = v.image;
+      if (image != null) {
+        // Tinted while its whole line is selected.
+        final whole =
+            sel != null &&
+            length > 0 &&
+            sel.$1 <= v.start &&
+            sel.$2 >= v.start + length;
+        paintLineImage(
+          canvas,
+          v.painter,
+          origin,
+          image,
+          tint: whole ? colors.selection.withValues(alpha: 0.4) : null,
+        );
+      }
       canvas.restore();
       if (!numbers) continue;
       final number = TextPainter(
@@ -7005,5 +7190,5 @@ class _NumberDialogState extends State<_NumberDialog> {
   }
 }
 
-/// What the browser is open for, when it is for the key.
-enum _KeyTask { backUp, restore }
+/// What the browser is open for, when it is for the key or an image.
+enum _BrowseTask { backUp, restore, image }
