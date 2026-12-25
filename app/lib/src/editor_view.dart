@@ -1838,6 +1838,8 @@ class EditorViewState extends State<EditorView>
     // offers the file's name too, with `.age`.
     final given = key == _BrowseTask.backUp
         ? keyBackupName
+        : key == _BrowseTask.export
+        ? _exportName()
         : encrypt
         ? _offeredName(encrypt: true)
         : _ws.tabName(_ws.activeTab);
@@ -1875,6 +1877,13 @@ class EditorViewState extends State<EditorView>
         } else {
           _closeBrowser();
           unawaited(_backUpKeyTo(to));
+        }
+      case BrowserSave(:final path) when _browseTask == _BrowseTask.export:
+        if (_ws.lib.pathKind(path) == PathKind.folder) {
+          _say(tr('is-folder', {'name': shortName(path)}));
+        } else {
+          _closeBrowser();
+          unawaited(_exportTo(path));
         }
       case BrowserOpen(:final path) when _browseTask == _BrowseTask.restore:
         _closeBrowser();
@@ -2065,6 +2074,120 @@ class EditorViewState extends State<EditorView>
     } on AuedFileException catch (e) {
       _say(tr('save-failed', {'error': _fileError(e)}));
     }
+    _focusEditor();
+  }
+
+  // ------------------------------------------------------------ export
+
+  /// The name the active tab is exported as: its own with `.html`.
+  String _exportName() {
+    final name = _ws.tabDisplayName(_ws.activeTab);
+    return htmlName(name.isEmpty ? widget.tr('picker-new-name') : name);
+  }
+
+  /// File ▸ Export as HTML…: the text and its images in one page (see
+  /// [Workspace.tabHtml]), saved where picked: the system's picker on
+  /// Android, else the platform's dialog, else the browser. An encrypted
+  /// tab asks first, as the page is not encrypted.
+  Future<void> _exportHtml() async {
+    final tr = widget.tr;
+    final name = _exportName();
+    if (_ws.tabIsEncrypted(_ws.activeTab) &&
+        !await askYesNo(
+          context,
+          tr,
+          tr('export-not-encrypted', {'file': name}),
+        )) {
+      if (mounted) _say(tr('not-exported'));
+      return;
+    }
+    if (!mounted) return;
+    final storage = widget.storage;
+    if (storage != null) {
+      final NewDocument? made;
+      try {
+        made = await storage.createDocument(name);
+      } on MissingPluginException {
+        return;
+      } on PlatformException catch (e) {
+        if (mounted) _say(tr('export-failed', {'error': e.message ?? e.code}));
+        return;
+      }
+      if (!mounted) return;
+      if (made == null) {
+        _say(tr('not-exported'));
+        return;
+      }
+      await _exportWith(
+        made.name,
+        (bytes) => storage.writeDocument(made!.address, bytes),
+      );
+      return;
+    }
+    final dialogs = _dialogs;
+    if (dialogs != null) {
+      final paths = await dialogs.save(
+        folder: folderOf(_ws.tabPath(_ws.activeTab)),
+        name: name,
+        title: tr('dialog-export-title'),
+        allFiles: tr('dialog-all-files'),
+      );
+      if (paths != null) {
+        if (!mounted) return;
+        if (_browser != null) _closeBrowser();
+        if (paths.isEmpty) {
+          _say(tr('not-exported'));
+        } else {
+          // The dialog asked before replacing a file.
+          await _exportTo(paths.first, asked: true);
+        }
+        return;
+      }
+    }
+    await _browseFrom(BrowserMode.save, key: _BrowseTask.export);
+  }
+
+  /// Exports the active tab to the file `path`, asking before replacing
+  /// one there (unless `asked`).
+  Future<void> _exportTo(String path, {bool asked = false}) async {
+    final tr = widget.tr;
+    final file = shortName(path);
+    if (!asked &&
+        _ws.lib.pathKind(path) == PathKind.file &&
+        !await askYesNo(context, tr, tr('confirm-overwrite', {'file': file}))) {
+      if (mounted) _say(tr('not-exported'));
+      return;
+    }
+    if (!mounted) return;
+    await _exportWith(file, (bytes) => File(path).writeAsBytes(bytes));
+  }
+
+  /// Renders the active tab's page and hands it to `write`; says how it
+  /// went, `file` naming the result.
+  Future<void> _exportWith(
+    String file,
+    Future<void> Function(Uint8List bytes) write,
+  ) async {
+    final tr = widget.tr;
+    final tab = _ws.activeTab;
+    final title = _ws.tabDisplayName(tab);
+    _say(tr('exporting', {'file': file}));
+    try {
+      final bytes = await _ws.tabHtml(
+        tab,
+        title.isEmpty ? tr('picker-new-name') : title,
+      );
+      if (bytes == null) return;
+      await write(bytes);
+    } on FileSystemException catch (e) {
+      if (mounted) _say(tr('export-failed', {'error': e.message}));
+      return;
+    } on PlatformException catch (e) {
+      if (mounted) _say(tr('export-failed', {'error': e.message ?? e.code}));
+      return;
+    }
+    if (!mounted) return;
+    _say(tr('exported', {'file': file}));
     _focusEditor();
   }
 
@@ -6282,6 +6405,7 @@ class EditorViewState extends State<EditorView>
             keys: ctrl(LogicalKeyboardKey.keyS, control: true, shift: true),
           ),
           item('menu-save-encrypted', _openSaveEncrypted),
+          item('menu-export-html', _exportHtml),
           if (_ws.keyPath != null)
             MenuGroup('menu-key', tr('menu-key'), [
               item('menu-key-back-up', _backUpKey),
@@ -7191,4 +7315,4 @@ class _NumberDialogState extends State<_NumberDialog> {
 }
 
 /// What the browser is open for, when it is for the key or an image.
-enum _BrowseTask { backUp, restore, image }
+enum _BrowseTask { backUp, restore, image, export }

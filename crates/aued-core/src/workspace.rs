@@ -338,6 +338,21 @@ impl Workspace {
         Some(crate::images::ImageReader::plain(path))
     }
 
+    /// The tab at `index` as an HTML page titled `title`, with the images
+    /// of its image lines inside (see [`crate::export`]); rendered later,
+    /// on any thread. `None` for no such tab.
+    pub fn html_export(&mut self, index: usize, title: &str) -> Option<crate::export::HtmlExport> {
+        let text = self.buffers.get(index)?.text();
+        let lines = text
+            .split('\n')
+            .map(|line| {
+                let reader = self.image_reader(index, line);
+                (line.to_string(), reader)
+            })
+            .collect();
+        Some(crate::export::HtmlExport::new(title.to_string(), lines))
+    }
+
     /// Why the tab at `index` can't take images, if it can't.
     pub fn images_refused(&self, index: usize) -> Option<crate::images::NoImages> {
         crate::images::refused(self.buffers.get(index)?)
@@ -1206,6 +1221,38 @@ mod tests {
             .read()
             .unwrap_err();
         assert_eq!(CryptError::of(&e), Some(CryptError::WrongKey));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[cfg(feature = "encryption")]
+    fn an_export_holds_the_text_and_its_images_decrypted() {
+        let dir = temp_path("export");
+        fs::create_dir_all(&dir).unwrap();
+        let mut ws = Workspace::new();
+        ws.use_key_file(dir.join("key.txt"));
+        let png = b"\x89PNG\r\n\x1a\nfake".as_slice();
+        ws.active_mut().insert("uno <b>\n");
+        ws.save_active_as(dir.join("notes.age")).unwrap();
+        ws.active_mut().move_document_end();
+        ws.add_image(png, "shot.png").unwrap();
+        ws.active_mut()
+            .insert("![](missing.png)\n![](https://example.com/a.png)\ndos");
+        let html = String::from_utf8(ws.html_export(0, "notes.age").unwrap().render()).unwrap();
+        assert!(html.contains("<title>notes.age</title>"));
+        assert!(html.contains("<pre>uno &lt;b&gt;\n</pre>"), "{html}");
+        let embedded = format!(
+            "src=\"data:image/png;base64,{}\"",
+            crate::export::base64(png)
+        );
+        assert!(html.contains(&embedded), "decrypted, inside");
+        assert!(!html.contains("shot.png.age"), "the image, not its line");
+        assert!(html.contains("<pre>![](missing.png)\n![](https://example.com/a.png)\ndos\n</pre>"));
+        assert!(ws.html_export(9, "x").is_none());
+        // Made here, rendered on another thread.
+        let export = ws.html_export(0, "notes.age").unwrap();
+        let page = std::thread::spawn(move || export.render()).join().unwrap();
+        assert_eq!(String::from_utf8(page).unwrap(), html);
         let _ = fs::remove_dir_all(&dir);
     }
 

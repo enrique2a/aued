@@ -246,6 +246,7 @@ help-text-app =
     Ctrl+C          Copy from the mark (or the selection) to the cursor; with neither, the cursor's word
     Ctrl+V          Paste
     Images          Ctrl+V with a screenshot on the clipboard, or Edit ▸ Insert image…: saved in a folder beside the file (notes.images for notes.txt) and shown below its line ![](notes.images/…); in an encrypted file, encrypted the same way (shot.png.age)
+    Export          File ▸ Export as HTML…: one file with the text and its images inside, to share or keep; open it in a browser, and Print ▸ Save as PDF makes a PDF
     Ctrl+X          Cut the selection (or from the mark to the cursor)
     Ctrl+A          Select all
     Ctrl+Shift+Home / End  Select from the cursor to the start / end of the document (also in the Edit and right-click menus)
@@ -281,6 +282,12 @@ image-not-a-file = Images need the document saved as a file on this device, to k
 image-save-first = Save the document first: its images go in a folder beside it.
 image-not-supported = { $file } is not a PNG, JPEG, GIF, WebP or BMP image.
 image-failed = Couldn't add the image: { $error }
+dialog-export-title = Export as HTML
+export-not-encrypted = The export is not encrypted: anyone who gets { $file } can read it and see its images. Export anyway?
+exporting = Exporting { $file }…
+exported = Exported to { $file }. Open it in a browser; Print ▸ Save as PDF makes a PDF.
+not-exported = Not exported
+export-failed = Couldn't export: { $error }
 context-column-select = Column select
 context-copy-line-number = Copy line number
 copied-line-number = Copied line number { $number }
@@ -304,6 +311,7 @@ menu-open-files = Open files…
 menu-save = Save
 menu-save-as = Save as…
 menu-save-encrypted = Save encrypted…
+menu-export-html = Export as HTML…
 menu-key = Encryption key
 menu-key-back-up = Back up key…
 menu-key-restore = Restore key…

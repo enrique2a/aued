@@ -245,6 +245,7 @@ help-text-app =
     Ctrl+C          复制从标记（或选中内容）到光标的文本；都没有时复制光标处的词
     Ctrl+V          粘贴
     图片            剪贴板中有截图时按 Ctrl+V，或“编辑 ▸ 插入图片…”：图片保存在文件旁边的文件夹中（notes.txt 对应 notes.images），并显示在它那一行 ![](notes.images/…) 的下方；加密文件中的图片也会以同样方式加密（shot.png.age）
+    导出            “文件 ▸ 导出为 HTML…”：一个包含文字及其图片的文件，便于分享或保存；用浏览器打开，再“打印 ▸ 另存为 PDF”即可得到 PDF
     Ctrl+X          剪切所选内容（或从标记到光标）
     Ctrl+A          全选
     Ctrl+Shift+Home / End  从光标选择到文档开头 / 结尾（也在“编辑”菜单和右键菜单中）
@@ -280,6 +281,12 @@ image-not-a-file = 图片需要文档以文件形式保存在本设备上，才�
 image-save-first = 请先保存文档：它的图片会放在旁边的文件夹中。
 image-not-supported = { $file } 不是 PNG、JPEG、GIF、WebP 或 BMP 图片。
 image-failed = 无法添加图片：{ $error }
+dialog-export-title = 导出为 HTML
+export-not-encrypted = 导出的文件未加密：任何拿到 { $file } 的人都能阅读它并看到其中的图片。仍要导出吗？
+exporting = 正在导出 { $file }…
+exported = 已导出到 { $file }。用浏览器打开它；“打印 ▸ 另存为 PDF”即可得到 PDF。
+not-exported = 未导出
+export-failed = 无法导出：{ $error }
 context-column-select = 列选择
 context-copy-line-number = 复制行号
 copied-line-number = 已复制行号 { $number }
@@ -303,6 +310,7 @@ menu-open-files = 打开的文件…
 menu-save = 保存
 menu-save-as = 另存为…
 menu-save-encrypted = 加密保存…
+menu-export-html = 导出为 HTML…
 menu-key = 加密密钥
 menu-key-back-up = 备份密钥…
 menu-key-restore = 恢复密钥…

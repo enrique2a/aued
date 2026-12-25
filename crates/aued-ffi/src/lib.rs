@@ -49,6 +49,7 @@ use std::ptr;
 
 use aued_core::browser::{self, Browser, BrowserError, Row};
 use aued_core::crypt::{self, CryptError, Restored};
+use aued_core::export::HtmlExport;
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
 use aued_core::images::{ImageReader, NoImages};
@@ -61,7 +62,7 @@ use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 17;
+pub const API_VERSION: u32 = 18;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -1833,6 +1834,46 @@ pub unsafe extern "C" fn aued_image_reader_free(reader: *mut ImageReader) {
     }
 }
 
+// ---------------------------------------------------------------- export
+
+/// The tab at `index` as an HTML page titled `title` (UTF-8), its images
+/// inside and decrypted (see `aued_core::export`), to render with
+/// `aued_html_export_render` on any thread, as `aued_image_reader_read`.
+/// Null for no such tab. Freed with `aued_html_export_free`.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_html_export(
+    ws: *mut Workspace,
+    index: usize,
+    title: *const u8,
+    title_len: usize,
+) -> *mut HtmlExport {
+    let Some(title) = in_str(title, title_len) else {
+        return ptr::null_mut();
+    };
+    with_ws(ws, ptr::null_mut(), |ws| {
+        ws.html_export(index, title)
+            .map_or(ptr::null_mut(), |e| Box::into_raw(Box::new(e)))
+    })
+}
+
+/// The page of `export`, as UTF-8 bytes (freed with `aued_str_free`):
+/// empty for a null one.
+#[no_mangle]
+pub unsafe extern "C" fn aued_html_export_render(export: *const HtmlExport) -> AuedStr {
+    match export.as_ref() {
+        Some(export) => out_bytes(export.render()),
+        None => out_str(String::new()),
+    }
+}
+
+/// Frees an export from `aued_tab_html_export`. Null is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn aued_html_export_free(export: *mut HtmlExport) {
+    if !export.is_null() {
+        drop(Box::from_raw(export));
+    }
+}
+
 /// Selects the word at the cursor. False on spaces or punctuation.
 #[no_mangle]
 pub unsafe extern "C" fn aued_doc_select_word(ws: *mut Workspace) -> bool {
@@ -2991,6 +3032,30 @@ mod tests {
             aued_str_free(out);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tab_exports_as_a_page_rendered_on_another_thread() {
+        let title = "notes & co";
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "a < b");
+            assert!(aued_tab_html_export(ws, 7, title.as_ptr(), title.len()).is_null());
+            let export = aued_tab_html_export(ws, 0, title.as_ptr(), title.len());
+            assert!(!export.is_null());
+            aued_workspace_free(ws);
+            let address = export as usize;
+            let page = std::thread::spawn(move || {
+                take(aued_html_export_render(address as *const HtmlExport))
+            })
+            .join()
+            .unwrap();
+            assert!(page.contains("<title>notes &amp; co</title>"));
+            assert!(page.contains("<pre>a &lt; b\n</pre>"));
+            aued_html_export_free(export);
+            aued_html_export_free(ptr::null_mut());
+            assert_eq!(take(aued_html_export_render(ptr::null())), "");
+        }
     }
 
     #[test]

@@ -162,6 +162,21 @@ To paste where a file is (in a chat, a terminal or another program):
   folder: the file manager with the file selected on Windows and macOS,
   its folder on Linux. They are greyed for a tab never saved.
 
+## Images and Export as HTML
+
+In the app, Ctrl+V with a screenshot on the clipboard (and no text), or
+**Edit ▸ Insert image…**, saves the image in a folder beside the file
+(`notes.images/` for `notes.txt`) and adds a line of its own,
+`![](notes.images/screenshot-….png)`, as Markdown writes it. The file stays
+plain text; the app shows the image below that line, and the console
+shows the line as text. An untitled tab is saved first.
+
+**File ▸ Export as HTML…** writes one `.html` file with the text (its
+lines and spaces as written) and its images inside, to share or keep.
+Open it in a browser; **Print ▸ Save as PDF** there makes a PDF, with no
+image split across pages. The export of an encrypted file is not
+encrypted, so the app asks first.
+
 ## Encrypted files
 
 aued opens and saves files encrypted in the age format

@@ -249,6 +249,7 @@ help-text-app =
     Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor; sin ninguna, la palabra del cursor
     Ctrl+V          Pegar
     Imágenes        Ctrl+V con una captura de pantalla en el portapapeles, o Editar ▸ Insertar imagen…: se guarda en una carpeta junto al archivo (notas.images para notas.txt) y se muestra bajo su línea ![](notas.images/…); en un archivo cifrado, se cifra igual (captura.png.age)
+    Exportar        Archivo ▸ Exportar como HTML…: un solo archivo con el texto y sus imágenes dentro, para compartir o guardar; ábrelo en un navegador, e Imprimir ▸ Guardar como PDF hace un PDF
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
     Ctrl+A          Seleccionar todo
     Ctrl+Mayús+Inicio / Fin  Seleccionar desde el cursor hasta el inicio / fin del documento (también en el menú Editar y en el del clic derecho)
@@ -284,6 +285,12 @@ image-not-a-file = Las imágenes necesitan el documento guardado como archivo en
 image-save-first = Guarda primero el documento: sus imágenes van en una carpeta junto a él.
 image-not-supported = { $file } no es una imagen PNG, JPEG, GIF, WebP ni BMP.
 image-failed = No se pudo agregar la imagen: { $error }
+dialog-export-title = Exportar como HTML
+export-not-encrypted = La exportación no está cifrada: quien obtenga { $file } puede leerlo y ver sus imágenes. ¿Exportar de todos modos?
+exporting = Exportando { $file }…
+exported = Exportado a { $file }. Ábrelo en un navegador; Imprimir ▸ Guardar como PDF hace un PDF.
+not-exported = No exportado
+export-failed = No se pudo exportar: { $error }
 context-column-select = Selección por columnas
 context-copy-line-number = Copiar número de línea
 copied-line-number = Número de línea copiado: { $number }
@@ -307,6 +314,7 @@ menu-open-files = Archivos abiertos…
 menu-save = Guardar
 menu-save-as = Guardar como…
 menu-save-encrypted = Guardar cifrado…
+menu-export-html = Exportar como HTML…
 menu-key = Clave de cifrado
 menu-key-back-up = Respaldar clave…
 menu-key-restore = Restaurar clave…

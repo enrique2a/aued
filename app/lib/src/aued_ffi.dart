@@ -10,7 +10,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 17;
+const int apiVersion = 18;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -32,6 +32,9 @@ final class _Ranges extends Struct {
 
 /// What reads an image line's image, in the library: opaque on this side.
 final class _ImageReader extends Opaque {}
+
+/// A tab as an HTML page, to render, in the library: opaque on this side.
+final class _HtmlExport extends Opaque {}
 
 /// An open file browser in the library: opaque on this side.
 final class _Browser extends Opaque {}
@@ -509,6 +512,31 @@ class AuedLib {
         Void Function(Pointer<_ImageReader>),
         void Function(Pointer<_ImageReader>)
       >('aued_image_reader_free');
+  late final _tabHtmlExport = _lib
+      .lookupFunction<
+        Pointer<_HtmlExport> Function(
+          Pointer<_Workspace>,
+          Size,
+          Pointer<Uint8>,
+          Size,
+        ),
+        Pointer<_HtmlExport> Function(
+          Pointer<_Workspace>,
+          int,
+          Pointer<Uint8>,
+          int,
+        )
+      >('aued_tab_html_export');
+  late final _htmlExportRender = _lib
+      .lookupFunction<
+        _Str Function(Pointer<_HtmlExport>),
+        _Str Function(Pointer<_HtmlExport>)
+      >('aued_html_export_render');
+  late final _htmlExportFree = _lib
+      .lookupFunction<
+        Void Function(Pointer<_HtmlExport>),
+        void Function(Pointer<_HtmlExport>)
+      >('aued_html_export_free');
   late final _tabImagesRefused = _lib
       .lookupFunction<
         Int32 Function(Pointer<_Workspace>, Size),
@@ -1762,6 +1790,30 @@ class Workspace {
       _l._imageReaderFree(reader);
     }
   }
+
+  /// The tab at `index` as one HTML page titled `title`, with its images
+  /// inside, decrypted if the tab is encrypted (File ▸ Export as HTML…);
+  /// null for no such tab. Rendered in another isolate, as
+  /// [tabImageBytes] reads.
+  Future<Uint8List?> tabHtml(int index, String title) async {
+    final export = _l._withText(
+      title,
+      (t, n) => _l._tabHtmlExport(_ws, index, t, n),
+    );
+    if (export == nullptr) return null;
+    try {
+      return await _renderHtml(_l._path, export.address);
+    } finally {
+      _l._htmlExportFree(export);
+    }
+  }
+
+  static Future<Uint8List> _renderHtml(String? path, int export) => Isolate.run(
+    () {
+      final lib = AuedLib.load(path: path);
+      return lib._takeBytes(lib._htmlExportRender(Pointer.fromAddress(export)));
+    },
+  );
 
   static Future<Uint8List> _readImage(String? path, int reader) =>
       Isolate.run(() => AuedLib.load(path: path)._readImageAt(reader));

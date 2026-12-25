@@ -198,10 +198,10 @@ class MainActivity : FlutterActivity() {
         pendingCreate = result
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (name.endsWith(".age", ignoreCase = true)) {
-                "application/octet-stream"
-            } else {
-                "text/plain"
+            type = when {
+                name.endsWith(".age", ignoreCase = true) -> "application/octet-stream"
+                name.endsWith(".html", ignoreCase = true) -> "text/html"
+                else -> "text/plain"
             }
             putExtra(Intent.EXTRA_TITLE, name)
         }

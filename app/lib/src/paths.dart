@@ -15,3 +15,15 @@ String withAge(String path) =>
     path.toLowerCase().endsWith('.age') && shortName(path).length > 4
     ? path
     : '$path.age';
+
+/// The name to export the file `name` as HTML under: `.age` and then its
+/// own extension dropped, `.html` added (`notes.txt.age` → `notes.html`).
+String htmlName(String name) {
+  var stem = shortName(name);
+  if (stem.toLowerCase().endsWith('.age') && stem.length > 4) {
+    stem = stem.substring(0, stem.length - 4);
+  }
+  final dot = stem.lastIndexOf('.');
+  if (dot > 0) stem = stem.substring(0, dot);
+  return '$stem.html';
+}
