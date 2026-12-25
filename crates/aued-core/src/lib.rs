@@ -6,6 +6,7 @@
 pub mod browser;
 mod buffer;
 pub mod crypt;
+pub mod encoding;
 pub mod export;
 pub mod files;
 pub mod i18n;

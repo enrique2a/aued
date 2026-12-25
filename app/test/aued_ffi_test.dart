@@ -443,8 +443,8 @@ void main() {
   });
 
   test('file errors carry a status and a message', () {
-    final latin1 = File('${dir.path}/latin1.txt')
-      ..writeAsBytesSync([0x63, 0x61, 0x66, 0xe9]);
+    final binary = File('${dir.path}/data.bin')
+      ..writeAsBytesSync([0x89, 0x00, 0xe9]);
     Matcher fails(AuedStatus status) => throwsA(
       isA<AuedFileException>()
           .having((e) => e.status, 'status', status)
@@ -454,7 +454,7 @@ void main() {
       () => ws.open('${dir.path}/missing.txt'),
       fails(AuedStatus.notFound),
     );
-    expect(() => ws.open(latin1.path), fails(AuedStatus.notUtf8));
+    expect(() => ws.open(binary.path), fails(AuedStatus.notUtf8));
     expect(() => ws.open(dir.path), fails(AuedStatus.isFolder));
     expect(() => ws.save(), fails(AuedStatus.invalidArgument));
     expect(ws.tabCount, 1);

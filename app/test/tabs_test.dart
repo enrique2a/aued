@@ -184,7 +184,10 @@ void main() {
       '${dir.path}/foto.jpg',
     );
     await press(tester, LogicalKeyboardKey.enter);
-    expect(status(), "Can't open foto.jpg: not a UTF-8 text file");
+    expect(
+      status(),
+      "Can't open foto.jpg: it isn't a text file (it holds binary data)",
+    );
     expect(s.browser, isNotNull);
     expect(ws.tabCount, 1);
   });

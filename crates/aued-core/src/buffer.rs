@@ -6,6 +6,7 @@ use ropey::Rope;
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
 
 use crate::crypt::{self, Encryption, Keys, Password};
+use crate::encoding::{self, Encoding};
 
 mod block;
 mod document;
@@ -110,6 +111,12 @@ pub struct Buffer {
     document: Option<String>,
     /// The document's fingerprint when it was opened or last saved.
     document_digest: Option<u64>,
+    /// How a plain file's text is saved (see [`crate::encoding`]); always
+    /// UTF-8 once encrypted.
+    encoding: Encoding,
+    /// `encoding` when the file was last opened or saved: a change to it
+    /// is unsaved, as one to the text.
+    saved_encoding: Encoding,
 }
 
 /// Where a view of a document has its cursor, mark and column selection.
@@ -138,10 +145,13 @@ impl Buffer {
             revision: 0,
             document: None,
             document_digest: None,
+            encoding: Encoding::Utf8,
+            saved_encoding: Encoding::Utf8,
         }
     }
 
-    /// Reads a UTF-8 file from disk into a new buffer. An encrypted
+    /// Reads a text file from disk into a new buffer, in whatever
+    /// encoding it is (see [`crate::encoding`]). An encrypted
     /// (age) file fails with [`crypt::CryptError::NoKey`]: use
     /// [`Buffer::open_with`] to open those.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
@@ -150,7 +160,7 @@ impl Buffer {
 
     /// Reads a UTF-8 file, or an age file decrypted with `keys`, into a
     /// new buffer. A decrypted file is saved encrypted again, to the same
-    /// key. Text that isn't UTF-8 fails with `InvalidData`; problems with
+    /// key. Binary data fails with `InvalidData`; problems with
     /// the encryption carry a [`crypt::CryptError`]. A file encrypted
     /// with a password fails with [`crypt::CryptError::NeedsPassword`]:
     /// ask for it and use [`Buffer::open_with_password`].
@@ -182,8 +192,8 @@ impl Buffer {
         Ok(buffer)
     }
 
-    /// A buffer of `bytes`, UTF-8 text or an age file opened with
-    /// `decrypt`; it has no path yet.
+    /// A buffer of `bytes`, text (see [`crate::encoding`]) or an age file
+    /// opened with `decrypt`; it has no path yet.
     fn decode(
         bytes: Vec<u8>,
         decrypt: impl FnOnce(&[u8]) -> io::Result<(String, Encryption)>,
@@ -194,7 +204,10 @@ impl Buffer {
             buffer.encryption = Some(encryption);
             text
         } else {
-            String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+            let (text, encoding) = encoding::decode(bytes)?;
+            buffer.encoding = encoding;
+            buffer.saved_encoding = encoding;
+            text
         };
         buffer.rope = Rope::from_str(&text);
         Ok(buffer)
@@ -311,16 +324,23 @@ impl Buffer {
 
     /// Writes the buffer to `path` and adopts it as the buffer's path. An
     /// encrypted buffer is written to a temporary file next to `path` and
-    /// then moved over it, so a failure never leaves half a file.
+    /// then moved over it, so a failure never leaves half a file. A plain
+    /// one is saved in its encoding: text it can't hold fails with
+    /// [`encoding::Unencodable`], and nothing is written.
     pub fn save_as(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
         let path = path.as_ref();
         match &self.encryption {
-            None => fs::write(path, self.rope.to_string())?,
+            None => {
+                let bytes = encoding::encode(&self.rope.to_string(), self.encoding)?;
+                fs::write(path, bytes)?;
+            }
             Some(encryption) => {
                 let bytes = encrypt_text(&self.rope.to_string(), encryption)?;
                 write_replacing(path, &bytes)?;
+                self.encoding = Encoding::Utf8;
             }
         }
+        self.saved_encoding = self.encoding;
         self.path = Some(path.to_path_buf());
         self.document = None;
         self.document_digest = None;
@@ -342,7 +362,33 @@ impl Buffer {
     /// Whether the text differs from the last save (or from the file as
     /// opened). Undoing back to that point makes the buffer clean again.
     pub fn is_dirty(&self) -> bool {
-        self.saved_at != Some(self.undo_stack.len())
+        self.saved_at != Some(self.undo_stack.len()) || self.encoding != self.saved_encoding
+    }
+
+    /// How the text is saved (see [`crate::encoding`]).
+    pub fn encoding(&self) -> Encoding {
+        self.encoding
+    }
+
+    /// The first character of the text that its encoding can't hold, so
+    /// a plain save would fail (see [`encoding::Unencodable`]): ask to
+    /// save as UTF-8 before. `None` for an encrypted buffer.
+    pub fn unencodable(&self) -> Option<char> {
+        if self.encryption.is_some() || self.encoding == Encoding::Utf8 {
+            return None;
+        }
+        encoding::encode(&self.rope.to_string(), self.encoding)
+            .err()
+            .map(|u| u.ch)
+    }
+
+    /// Saves the text as `encoding` from now on, as File ▸ Save as UTF-8
+    /// does before saving; until then the buffer is unsaved. An encrypted
+    /// buffer stays UTF-8.
+    pub fn set_encoding(&mut self, encoding: Encoding) {
+        if self.encryption.is_none() {
+            self.encoding = encoding;
+        }
     }
 
     /// Cursor position as a char index into the buffer.
@@ -1307,6 +1353,64 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_1252_file_saves_back_in_it_or_asks_to_change() {
+        use crate::encoding::Unencodable;
+        let path = temp_path("log.txt");
+        let banner = b"\xa6 \x95 MobaXterm Personal Edition v25.3 \x95 \xa6\r\n";
+        fs::write(&path, banner).unwrap();
+        let mut buf = Buffer::open(&path).unwrap();
+        assert_eq!(buf.encoding(), Encoding::Windows1252);
+        assert_eq!(buf.text(), "¦ • MobaXterm Personal Edition v25.3 • ¦\r\n");
+        assert!(!buf.is_dirty());
+        buf.move_document_end();
+        buf.insert("año €");
+        buf.save().unwrap();
+        let mut expected = banner.to_vec();
+        expected.extend_from_slice(b"a\xf1o \x80");
+        assert_eq!(fs::read(&path).unwrap(), expected, "still Windows-1252");
+
+        // What it can't hold: refused, and the file is as it was.
+        assert_eq!(buf.unencodable(), None);
+        buf.insert(" 中文");
+        assert_eq!(buf.unencodable(), Some('中'));
+        let e = buf.save().unwrap_err();
+        assert_eq!(Unencodable::of(&e).map(|u| u.ch), Some('中'));
+        assert!(buf.is_dirty());
+        assert_eq!(fs::read(&path).unwrap(), expected);
+
+        // Changing to UTF-8 is unsaved until saved, then it is UTF-8.
+        buf.undo();
+        assert!(!buf.is_dirty());
+        buf.set_encoding(Encoding::Utf8);
+        assert!(buf.is_dirty(), "the file would change");
+        buf.redo();
+        buf.save().unwrap();
+        assert!(!buf.is_dirty());
+        let text = "¦ • MobaXterm Personal Edition v25.3 • ¦\r\naño € 中文";
+        assert_eq!(fs::read_to_string(&path).unwrap(), text);
+        assert_eq!(Buffer::open(&path).unwrap().encoding(), Encoding::Utf8);
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_utf_16_file_saves_back_in_it() {
+        let path = temp_path("notepad.txt");
+        let bytes = crate::encoding::encode("año\r\n", Encoding::Utf16Le).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut buf = Buffer::open(&path).unwrap();
+        assert_eq!(buf.encoding(), Encoding::Utf16Le);
+        assert_eq!(buf.text(), "año\r\n");
+        buf.move_document_end();
+        buf.insert("中文");
+        buf.save().unwrap();
+        assert_eq!(
+            fs::read(&path).unwrap(),
+            crate::encoding::encode("año\r\n中文", Encoding::Utf16Le).unwrap()
+        );
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
     fn save_and_reopen_round_trip() {
         let path = temp_path("roundtrip.txt");
         let mut buf = Buffer::new();
@@ -2207,6 +2311,26 @@ d"
         }
 
         #[test]
+        fn a_windows_1252_file_saved_encrypted_is_utf_8_inside() {
+            let dir = folder("enc_1252");
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            fs::write(dir.join("log.txt"), b"a\xf1o").unwrap();
+            let mut buffer = Buffer::open(dir.join("log.txt")).unwrap();
+            assert_eq!(buffer.encoding(), Encoding::Windows1252);
+            buffer.insert("中 ");
+            let path = dir.join("log.txt.age");
+            buffer.save_as_with(&path, &mut keys).unwrap();
+            assert_eq!(buffer.encoding(), Encoding::Utf8);
+            assert!(!buffer.is_dirty());
+            let mut keys = Keys::new(Some(dir.join("key.txt")));
+            assert_eq!(
+                Buffer::open_with(&path, &mut keys).unwrap().text(),
+                "中 año"
+            );
+            fs::remove_dir_all(&dir).unwrap();
+        }
+
+        #[test]
         fn a_name_ending_in_age_saves_encrypted_and_makes_the_key_once() {
             let dir = folder("enc_new");
             let mut keys = Keys::new(Some(dir.join("key.txt")));
@@ -2300,9 +2424,9 @@ d"
                 Some(CryptError::WrongKey)
             );
 
-            // Plain text that isn't UTF-8 is not an encryption problem.
-            fs::write(dir.join("latin1.txt"), [0xe9]).unwrap();
-            let e = Buffer::open_with(dir.join("latin1.txt"), &mut keys)
+            // Binary data is not an encryption problem.
+            fs::write(dir.join("data.bin"), [0xe9, 0x00]).unwrap();
+            let e = Buffer::open_with(dir.join("data.bin"), &mut keys)
                 .err()
                 .unwrap();
             assert_eq!(e.kind(), io::ErrorKind::InvalidData);

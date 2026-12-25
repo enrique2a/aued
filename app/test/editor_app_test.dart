@@ -22,10 +22,10 @@ void main() {
   ) async {
     final error = AuedFileException(
       AuedStatus.notUtf8,
-      'stream did not contain valid UTF-8',
+      'not a text file: it holds binary data',
     );
     final message = openErrorMessage(trIn('zh-CN'), '/tmp/foto.jpg', error);
-    expect(message, '无法打开 foto.jpg：不是 UTF-8 文本文件');
+    expect(message, '无法打开 foto.jpg：它不是文本文件（含有二进制数据）');
     await tester.pumpWidget(
       EditorApp(workspace: ws, tr: trIn('zh-CN'), message: message),
     );

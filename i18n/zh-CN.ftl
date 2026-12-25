@@ -31,6 +31,7 @@ help-text =
                     Esc 结束
     Ctrl+C          复制从标记到光标的内容（无标记：当前词）
     Ctrl+V          粘贴
+    编码            Windows-1252 或 UTF-16 的文件按原编码打开和保存（显示在状态栏中）；若有字符无法保存，保存时会询问是否改为以 UTF-8 保存
     Ctrl+X          剪切从标记到光标的内容
     退格 / Delete   删除所选内容（无选择时：一个字符）
     Alt+W           复制当前或下一个词
@@ -60,6 +61,7 @@ settings-no-folder = 没有设置文件夹（未设置 HOME）
 status-untitled = [未命名]
 status-read-only-tag = [只读]
 status-encrypted-tag = [已加密]
+status-encoding-tag = [{ $encoding }]
 status-help-hint = F10/Ctrl+H 帮助
 status-mark = -- 标记 --  Ctrl+C 复制  F8/Ctrl+K 取消
 status-block = -- 列选择 --  在每一行输入  Ctrl+C 复制  Esc 取消
@@ -75,6 +77,8 @@ tab-undo = 撤销 (Ctrl+Z)
 tab-redo = 重做 (Ctrl+Y)
 tab-close = 关闭标签页 (Ctrl+W)
 confirm-overwrite = { $file } 已存在。要覆盖吗？(y/n)
+save-utf8-question = 此文件以 { $encoding } 保存，无法容纳“{ $char }”。改为以 UTF-8 保存吗？之后其他程序会按 UTF-8 读取它。
+save-utf8-question-console = { $encoding } 无法容纳“{ $char }”。改为以 UTF-8 保存文件吗？(y/n)
 button-yes = 是
 button-no = 否
 button-cancel = 取消
@@ -111,7 +115,7 @@ opened = 已打开 { $file }
 new-file = 新文件 { $file }
 kept-current-file = 保留当前文件
 is-folder = { $name } 是一个文件夹
-open-not-utf8 = 无法打开 { $file }：不是 UTF-8 文本文件
+open-not-text = 无法打开 { $file }：它不是文本文件（含有二进制数据）
 crypt-no-key = { $path } 没有密钥
 crypt-no-key-place = 没有可存放密钥的设置文件夹
 crypt-wrong-key = 它是用另一个密钥加密的
@@ -244,6 +248,7 @@ help-text-app =
     Ctrl+B          列选择（也可用 Alt+Shift+方向键，或按住 Alt 用鼠标拖动）：方向键扩大选区；输入、Ctrl+V、退格和 Delete 作用于每一行；Ctrl+C / Ctrl+X 复制或剪切；Esc 结束
     Ctrl+C          复制从标记（或选中内容）到光标的文本；都没有时复制光标处的词
     Ctrl+V          粘贴
+    编码            Windows-1252 或 UTF-16 的文件按原编码打开和保存（显示在状态栏中）；“文件 ▸ 以 UTF-8 保存”可以改为 UTF-8，若有字符无法保存，保存前会先询问
     图片            剪贴板中有截图时按 Ctrl+V，或“编辑 ▸ 插入图片…”：图片保存在文件旁边的文件夹中（notes.txt 对应 notes.images），并显示在它那一行 ![](notes.images/…) 的下方；加密文件中的图片也会以同样方式加密（shot.png.age）
     导出            “文件 ▸ 导出为 HTML…”：一个包含文字及其图片的文件，便于分享或保存；用浏览器打开，再“打印 ▸ 另存为 PDF”即可得到 PDF
     Ctrl+X          剪切所选内容（或从标记到光标）
@@ -310,6 +315,8 @@ menu-open-files = 打开的文件…
 menu-save = 保存
 menu-save-as = 另存为…
 menu-save-encrypted = 加密保存…
+menu-save-utf8 = 以 UTF-8 保存
+encoding-now-utf8 = { $file } 现在以 UTF-8 保存
 menu-export-html = 导出为 HTML…
 menu-key = 加密密钥
 menu-key-back-up = 备份密钥…

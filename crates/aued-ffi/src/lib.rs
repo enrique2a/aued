@@ -49,6 +49,7 @@ use std::ptr;
 
 use aued_core::browser::{self, Browser, BrowserError, Row};
 use aued_core::crypt::{self, CryptError, Restored};
+use aued_core::encoding::{Encoding, Unencodable};
 use aued_core::export::HtmlExport;
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang, Translations};
@@ -62,7 +63,7 @@ use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 18;
+pub const API_VERSION: u32 = 19;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -90,7 +91,7 @@ pub enum AuedStatus {
     Ok = 0,
     NotFound = 1,
     PermissionDenied = 2,
-    /// The file isn't UTF-8 text.
+    /// The file isn't text: it holds binary data.
     NotUtf8 = 3,
     IsFolder = 4,
     /// A null handle, invalid UTF-8, or saving an untitled tab.
@@ -120,6 +121,31 @@ pub enum AuedStatus {
     /// A tab to be encrypted when first saved (an `.age` name), not saved
     /// yet: its images can't be encrypted until it is.
     NotSaved = 17,
+    /// The text holds a character the file's encoding can't (such as
+    /// Chinese in a Windows-1252 file): nothing was written. The last
+    /// error is that character.
+    Unencodable = 18,
+}
+
+/// How a file's text is stored, for [`aued_tab_encoding`].
+#[repr(i32)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuedEncoding {
+    Utf8 = 0,
+    Windows1252 = 1,
+    Utf16Le = 2,
+    Utf16Be = 3,
+}
+
+impl From<Encoding> for AuedEncoding {
+    fn from(encoding: Encoding) -> Self {
+        match encoding {
+            Encoding::Utf8 => Self::Utf8,
+            Encoding::Windows1252 => Self::Windows1252,
+            Encoding::Utf16Le => Self::Utf16Le,
+            Encoding::Utf16Be => Self::Utf16Be,
+        }
+    }
 }
 
 /// A cursor movement for [`aued_doc_move`].
@@ -171,6 +197,10 @@ fn set_error(message: impl Into<String>) {
 }
 
 fn status_of(error: &io::Error) -> AuedStatus {
+    if let Some(unencodable) = Unencodable::of(error) {
+        set_error(unencodable.ch.to_string());
+        return AuedStatus::Unencodable;
+    }
     set_error(error.to_string());
     if let Some(reason) = CryptError::of(error) {
         return match reason {
@@ -821,6 +851,23 @@ pub unsafe extern "C" fn aued_tab_rename(
 #[no_mangle]
 pub unsafe extern "C" fn aued_tab_is_encrypted(ws: *mut Workspace, index: usize) -> bool {
     with_ws(ws, false, |ws| ws.is_encrypted(index))
+}
+
+/// How the tab at `index` is saved (see `aued_core::encoding`): an
+/// `AuedEncoding`; UTF-8 for an encrypted one, or no such tab.
+#[no_mangle]
+pub unsafe extern "C" fn aued_tab_encoding(ws: *mut Workspace, index: usize) -> i32 {
+    with_ws(ws, AuedEncoding::Utf8 as i32, |ws| {
+        ws.get(index)
+            .map_or(AuedEncoding::Utf8, |b| AuedEncoding::from(b.encoding())) as i32
+    })
+}
+
+/// Saves the active tab as UTF-8 from its next save on (File ▸ Save as
+/// UTF-8); until then it is unsaved, if it was another encoding.
+#[no_mangle]
+pub unsafe extern "C" fn aued_doc_use_utf8(ws: *mut Workspace) {
+    with_doc(ws, (), |doc| doc.set_encoding(Encoding::Utf8));
 }
 
 /// Whether the tab at `index` is saved encrypted with a password.
@@ -3059,6 +3106,39 @@ mod tests {
     }
 
     #[test]
+    fn a_windows_1252_file_saves_in_it_until_it_can_t() {
+        let dir = temp_dir("encoding");
+        let file = dir.join("log.txt");
+        fs::write(&file, b"\xa6 \x95 MobaXterm").unwrap();
+        let path = file.display().to_string();
+        unsafe {
+            let ws = aued_workspace_new();
+            let mut index = 0;
+            assert_eq!(
+                aued_tab_open(ws, path.as_ptr(), path.len(), &mut index),
+                AuedStatus::Ok
+            );
+            assert_eq!(
+                aued_tab_encoding(ws, index),
+                AuedEncoding::Windows1252 as i32
+            );
+            assert_eq!(take(aued_doc_text(ws)), "¦ • MobaXterm");
+            aued_doc_move(ws, AuedMotion::DocumentEnd as i32);
+            insert(ws, " 中");
+            assert_eq!(aued_doc_save(ws), AuedStatus::Unencodable);
+            assert_eq!(take(aued_last_error()), "中");
+            assert_eq!(fs::read(&file).unwrap(), b"\xa6 \x95 MobaXterm");
+            aued_doc_use_utf8(ws);
+            assert_eq!(aued_tab_encoding(ws, index), AuedEncoding::Utf8 as i32);
+            assert_eq!(aued_doc_save(ws), AuedStatus::Ok);
+            assert_eq!(fs::read_to_string(&file).unwrap(), "¦ • MobaXterm 中");
+            assert_eq!(aued_tab_encoding(ws, 9), AuedEncoding::Utf8 as i32);
+            aued_workspace_free(ws);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn select_all_cut_and_what_can_be_undone() {
         unsafe {
             let ws = aued_workspace_new();
@@ -3519,11 +3599,16 @@ mod tests {
         let dir = temp_dir("errors");
         let latin1 = dir.join("latin1.txt");
         fs::write(&latin1, [0x63, 0x61, 0x66, 0xe9]).unwrap();
+        let binary = dir.join("data.bin");
+        fs::write(&binary, [0x89, 0x00, 0xe9]).unwrap();
         unsafe {
             let ws = aued_workspace_new();
             assert_eq!(open(ws, &dir.join("missing.txt")).0, AuedStatus::NotFound);
             assert!(!take(aued_last_error()).is_empty());
-            assert_eq!(open(ws, &latin1).0, AuedStatus::NotUtf8);
+            assert_eq!(open(ws, &binary).0, AuedStatus::NotUtf8);
+            let other = aued_workspace_new();
+            assert_eq!(open(other, &latin1).0, AuedStatus::Ok, "as Windows-1252");
+            aued_workspace_free(other);
             assert_eq!(open(ws, &dir).0, AuedStatus::IsFolder);
             assert!(take(aued_last_error()).contains("is a folder"));
             assert_eq!(

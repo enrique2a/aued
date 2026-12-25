@@ -162,6 +162,26 @@ To paste where a file is (in a chat, a terminal or another program):
   folder: the file manager with the file selected on Windows and macOS,
   its folder on Linux. They are greyed for a tab never saved.
 
+## Text encodings
+
+Most files are UTF-8, and every new one is. A file in another encoding
+opens in it and is saved back in it, so the programs that made it still
+read it:
+
+- **UTF-16** (little- or big-endian), when it starts with its byte order
+  mark, as Windows Notepad's old "Unicode" and PowerShell write it.
+- **Windows-1252** for any other file that isn't UTF-8, such as logs and
+  CSV files from Windows programs (`é ñ € • “ ”`). Every byte is a
+  character there, so such a file always opens and is saved back byte for
+  byte.
+
+The status bar shows the encoding, as `[Windows-1252]`. If the text gets a
+character the encoding can't hold (such as Chinese or an emoji in a
+Windows-1252 file), saving asks first to save it as UTF-8 instead; no
+means nothing is written. In the app, **File ▸ Save as UTF-8** changes it
+on purpose. A file with NUL bytes that isn't UTF-16 is binary data, not
+text, and isn't opened. Encrypted files are always UTF-8 inside.
+
 ## Images and Export as HTML
 
 In the app, Ctrl+V with a screenshot on the clipboard (and no text), or

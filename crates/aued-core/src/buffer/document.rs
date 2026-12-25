@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use super::{decrypt_file, decrypt_password_file, encrypt_text, own_public_key, Buffer};
 use crate::crypt::{self, Encryption, Keys, Password};
+use crate::encoding::{self, Encoding};
 
 /// A fingerprint of a document's bytes (64-bit FNV-1a), to tell later
 /// whether it changed elsewhere.
@@ -42,6 +43,7 @@ pub struct PreparedSave {
     revision: u64,
     digest: u64,
     encryption: Option<Encryption>,
+    encoding: Encoding,
     /// The new address and name, for Save as.
     target: Option<(PathBuf, String)>,
 }
@@ -134,9 +136,9 @@ impl Buffer {
             SaveHow::Auto => self.encryption.clone(),
         };
         let text = self.rope.to_string();
-        let bytes = match &encryption {
-            None => text.into_bytes(),
-            Some(encryption) => encrypt_text(&text, encryption)?,
+        let (bytes, encoding) = match &encryption {
+            None => (encoding::encode(&text, self.encoding)?, self.encoding),
+            Some(encryption) => (encrypt_text(&text, encryption)?, Encoding::Utf8),
         };
         Ok(PreparedSave {
             digest: digest(&bytes),
@@ -144,6 +146,7 @@ impl Buffer {
             key_created,
             revision: self.revision,
             encryption,
+            encoding,
             target: to.map(|(address, name)| (PathBuf::from(address), name.to_string())),
         })
     }
@@ -157,6 +160,8 @@ impl Buffer {
             self.document = Some(name);
         }
         self.encryption = prepared.encryption;
+        self.encoding = prepared.encoding;
+        self.saved_encoding = prepared.encoding;
         self.document_digest = Some(prepared.digest);
         self.saved_at = (prepared.revision == self.revision).then_some(self.undo_stack.len());
         self.group_open = false;
@@ -175,6 +180,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn a_windows_1252_document_saves_back_in_it() {
+        let mut keys = Keys::new(None);
+        let mut b =
+            Buffer::open_document(ADDRESS, "log.txt", b"a\xf1o \x95".to_vec(), &mut keys).unwrap();
+        assert_eq!(b.text(), "año •");
+        assert_eq!(b.encoding(), Encoding::Windows1252);
+        let prepared = b
+            .prepare_document_save(None, SaveHow::Auto, &mut keys)
+            .unwrap();
+        assert_eq!(prepared.bytes, b"a\xf1o \x95");
+        b.insert(" 中");
+        let e = b
+            .prepare_document_save(None, SaveHow::Auto, &mut keys)
+            .unwrap_err();
+        assert!(encoding::Unencodable::of(&e).is_some());
+        b.set_encoding(Encoding::Utf8);
+        let prepared = b
+            .prepare_document_save(None, SaveHow::Auto, &mut keys)
+            .unwrap();
+        assert_eq!(
+            prepared.bytes,
+            " 中año •".as_bytes(),
+            "at the cursor, in UTF-8"
+        );
+        b.finish_document_save(prepared);
+        assert!(!b.is_dirty());
+        assert_eq!(b.encoding(), Encoding::Utf8);
     }
 
     #[test]
@@ -210,7 +245,7 @@ mod tests {
         assert!(b.is_dirty());
 
         assert_eq!(
-            Buffer::open_document(ADDRESS, "x.bin", vec![0xff, 0xfe], &mut keys)
+            Buffer::open_document(ADDRESS, "x.bin", vec![0xff, 0x00, 0xfe], &mut keys)
                 .err()
                 .unwrap()
                 .kind(),

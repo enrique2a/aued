@@ -11,6 +11,7 @@ mod password;
 mod tr;
 
 use aued_core::crypt::{self, CryptError, Keys, Password, Restored};
+use aued_core::encoding::Encoding;
 use aued_core::files::{self, PathKind};
 use aued_core::i18n::{self, Lang};
 use aued_core::settings::{self, Settings};
@@ -169,6 +170,40 @@ fn short_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// A save that would lose `ch`, which the file's encoding can't hold
+/// (such as Chinese in a Windows-1252 file): save as UTF-8 instead? To
+/// `path`, or the buffer's own file if `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Utf8Question {
+    path: Option<PathBuf>,
+    ch: char,
+}
+
+/// The question to ask before saving `buffer` plainly to `path` (its own
+/// file if `None`), if it holds what its encoding can't. None when the
+/// save encrypts it, as that is UTF-8 inside.
+fn utf8_needed(buffer: &Buffer, path: Option<&Path>) -> Option<Utf8Question> {
+    let target = path.or(buffer.path())?;
+    if buffer.is_encrypted() || buffer.asks_how_to_encrypt(target, path.is_none()) {
+        return None;
+    }
+    buffer.unencodable().map(|ch| Utf8Question {
+        path: path.map(Path::to_path_buf),
+        ch,
+    })
+}
+
+/// The status line asking `question`.
+fn utf8_question_line(question: &Utf8Question, buffer: &Buffer) -> String {
+    tf(
+        "save-utf8-question-console",
+        &[
+            ("char", &question.ch.to_string()),
+            ("encoding", buffer.encoding().name()),
+        ],
     )
 }
 
@@ -454,7 +489,7 @@ fn open_error(path: &Path, e: &io::Error, keys: &Keys) -> String {
             "open-failed",
             &[("file", &file), ("error", &error_text(e, keys))],
         ),
-        io::ErrorKind::InvalidData => tf("open-not-utf8", &[("file", &file)]),
+        io::ErrorKind::InvalidData => tf("open-not-text", &[("file", &file)]),
         _ => tf("open-failed", &[("file", &file), ("error", &e.to_string())]),
     }
 }
@@ -1359,6 +1394,7 @@ fn run(
     let mut after_save: Option<Unsaved> = None;
     let mut goto_input: Option<String> = None;
     let mut confirm_overwrite: Option<PathBuf> = None;
+    let mut utf8_question: Option<Utf8Question> = None;
     let mut key_question: Option<KeyQuestion> = None;
     // Alt+P asked which path to copy.
     let mut path_choice = false;
@@ -1392,7 +1428,8 @@ fn run(
                 || key_question.is_some()
                 || encrypt_choice.is_some()
                 || password.is_some()
-                || confirm_overwrite.is_some();
+                || confirm_overwrite.is_some()
+                || utf8_question.is_some();
             match resume_after_save(busy, buffer.is_dirty()) {
                 None => {}
                 Some(false) => after_save = None,
@@ -1535,6 +1572,12 @@ fn run(
                 };
                 if buffer.is_encrypted() {
                     readonly_tag = format!(" {}{readonly_tag}", t("status-encrypted-tag"));
+                } else if buffer.encoding() != Encoding::Utf8 {
+                    let tag = tf(
+                        "status-encoding-tag",
+                        &[("encoding", buffer.encoding().name())],
+                    );
+                    readonly_tag = format!(" {tag}{readonly_tag}");
                 }
                 // The read-only hint wins over other status lines, so a blocked
                 // key always explains itself.
@@ -1547,6 +1590,8 @@ fn run(
                     }
                 } else if let Some(path) = &confirm_overwrite {
                     tf("confirm-overwrite", &[("file", &short_name(path))])
+                } else if let Some(question) = &utf8_question {
+                    utf8_question_line(question, buffer)
                 } else if let Some(path) = &encrypt_choice {
                     tf("encrypt-choice", &[("file", &short_name(path))])
                 } else if let Some(question) = &key_question {
@@ -1668,6 +1713,7 @@ fn run(
             Event::Mouse(_)
                 if confirm_unsaved.is_some()
                     || confirm_overwrite.is_some()
+                    || utf8_question.is_some()
                     || key_question.is_some()
                     || path_choice
                     || encrypt_choice.is_some()
@@ -1807,6 +1853,10 @@ fn run(
                             browser = None;
                             encrypt_choice = Some(path);
                         }
+                        PathKind::Missing if utf8_needed(buffer, Some(&path)).is_some() => {
+                            browser = None;
+                            utf8_question = utf8_needed(buffer, Some(&path));
+                        }
                         PathKind::Missing => {
                             let had_key = keys.exists();
                             status = save_to(buffer, &path, keys);
@@ -1884,7 +1934,12 @@ fn run(
         if let Some(next) = confirm_unsaved.take() {
             match unsaved_answer(key.code) {
                 Answer::Save => {
-                    status = start_save(buffer, keys, &mut browser, &mut encrypt_choice);
+                    utf8_question = utf8_needed(buffer, None);
+                    if utf8_question.is_some() {
+                        status.clear();
+                    } else {
+                        status = start_save(buffer, keys, &mut browser, &mut encrypt_choice);
+                    }
                     after_save = Some(next);
                 }
                 Answer::Discard => match next {
@@ -1910,11 +1965,29 @@ fn run(
                     encrypt_choice = Some(path);
                     String::new()
                 }
+                KeyCode::Char(c) if tr::is_yes(c) && utf8_needed(buffer, Some(&path)).is_some() => {
+                    utf8_question = utf8_needed(buffer, Some(&path));
+                    String::new()
+                }
                 KeyCode::Char(c) if tr::is_yes(c) => {
                     let had_key = keys.exists();
                     let message = save_to(buffer, &path, keys);
                     key_question = offer_backup(had_key, keys, &message);
                     message
+                }
+                _ => t("not-saved"),
+            };
+            continue;
+        }
+
+        if let Some(question) = utf8_question.take() {
+            status = match key.code {
+                KeyCode::Char(c) if tr::is_yes(c) => {
+                    buffer.set_encoding(Encoding::Utf8);
+                    match &question.path {
+                        Some(path) => save_to(buffer, path, keys),
+                        None => start_save(buffer, keys, &mut browser, &mut encrypt_choice),
+                    }
                 }
                 _ => t("not-saved"),
             };
@@ -2168,7 +2241,12 @@ fn run(
             KeyCode::F(8) => buffer.toggle_mark(),
             KeyCode::Char(c) if key.modifiers.contains(KeyModifiers::CONTROL) => match c {
                 's' | 'S' => {
-                    status = start_save(buffer, keys, &mut browser, &mut encrypt_choice);
+                    utf8_question = utf8_needed(buffer, None);
+                    if utf8_question.is_some() {
+                        status.clear();
+                    } else {
+                        status = start_save(buffer, keys, &mut browser, &mut encrypt_choice);
+                    }
                 }
                 'z' | 'Z' | 'y' | 'Y' if read_only => {
                     status = t("read-only-hint");
@@ -3180,12 +3258,58 @@ mod tests {
         assert!(err.ends_with("is a folder"), "{err}");
 
         let binary = dir.join("image.bin");
-        std::fs::write(&binary, [0xff, 0xfe, 0x00, 0x80]).unwrap();
+        std::fs::write(&binary, [0x89, 0x00, 0xff]).unwrap();
         let err = load_file(&binary, &mut Keys::new(None))
             .err()
             .expect("binary should fail")
             .to_string();
-        assert!(err.ends_with("not a UTF-8 text file"), "{err}");
+        assert!(err.ends_with("(it holds binary data)"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_windows_1252_file_opens_and_asks_before_losing_a_character() {
+        let dir = temp_dir("encoding");
+        let log = dir.join("log.txt");
+        std::fs::write(
+            &log,
+            b"\xa6 \x95 MobaXterm Personal Edition v25.3 \x95 \xa6\r\n",
+        )
+        .unwrap();
+        let mut keys = Keys::new(Some(dir.join("key.txt")));
+        let mut buffer = load_file(&log, &mut keys).unwrap();
+        assert_eq!(buffer.encoding(), Encoding::Windows1252);
+        assert!(buffer.text().starts_with("¦ • MobaXterm"));
+        assert_eq!(utf8_needed(&buffer, None), None, "it all fits");
+        buffer.move_document_end();
+        buffer.insert("中");
+        let question = utf8_needed(&buffer, None).unwrap();
+        assert_eq!(
+            question,
+            Utf8Question {
+                path: None,
+                ch: '中'
+            }
+        );
+        assert_eq!(
+            utf8_question_line(&question, &buffer),
+            "Windows-1252 can't hold “中”. Save the file as UTF-8 instead? (y/n)"
+        );
+        let other = dir.join("copy.txt");
+        assert_eq!(
+            utf8_needed(&buffer, Some(&other)).map(|q| q.path),
+            Some(Some(other))
+        );
+        assert_eq!(
+            utf8_needed(&buffer, Some(&dir.join("copy.age"))),
+            None,
+            "encrypted, it is UTF-8 inside"
+        );
+        // A plain save would fail and leave the file as it was.
+        assert!(save_to(&mut buffer, &log, &mut keys).starts_with("Save failed"));
+        buffer.set_encoding(Encoding::Utf8);
+        assert!(save_to(&mut buffer, &log, &mut keys).starts_with("Saved as"));
+        assert!(std::fs::read_to_string(&log).unwrap().ends_with("\r\n中"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

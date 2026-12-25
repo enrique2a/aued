@@ -34,6 +34,7 @@ help-text =
                     termina
     Ctrl+C          Copiar de la marca al cursor (sin marca: la palabra)
     Ctrl+V          Pegar
+    Codificaciones  Un archivo en Windows-1252 o UTF-16 se abre y se guarda de nuevo así (se ve en la barra de estado); si no puede contener un carácter, al guardar pregunta si guardarlo como UTF-8
     Ctrl+X          Cortar de la marca al cursor
     Retroceso/Supr  Borrar la selección (sin ella: un carácter)
     Alt+W           Copiar la palabra actual o la siguiente
@@ -64,6 +65,7 @@ settings-no-folder = no hay carpeta de ajustes (HOME no está definido)
 status-untitled = [Sin nombre]
 status-read-only-tag = [SOLO LECTURA]
 status-encrypted-tag = [CIFRADO]
+status-encoding-tag = [{ $encoding }]
 status-help-hint = F10/Ctrl+H ayuda
 status-mark = -- MARCA --  Ctrl+C copiar  F8/Ctrl+K quitar
 status-block = -- COLUMNAS --  escribe en cada línea  Ctrl+C copiar  Esc quitar
@@ -79,6 +81,8 @@ tab-undo = Deshacer (Ctrl+Z)
 tab-redo = Rehacer (Ctrl+Y)
 tab-close = Cerrar pestaña (Ctrl+W)
 confirm-overwrite = { $file } ya existe. ¿Reemplazarlo? (s/n)
+save-utf8-question = Este archivo se guarda como { $encoding }, que no puede contener “{ $char }”. ¿Guardarlo como UTF-8? Los demás programas lo leerán entonces como UTF-8.
+save-utf8-question-console = { $encoding } no puede contener “{ $char }”. ¿Guardar el archivo como UTF-8? (s/n)
 button-yes = Sí
 button-no = No
 button-cancel = Cancelar
@@ -115,7 +119,7 @@ opened = Abierto { $file }
 new-file = Archivo nuevo { $file }
 kept-current-file = Se mantiene el archivo actual
 is-folder = { $name } es una carpeta
-open-not-utf8 = No se puede abrir { $file }: no es un archivo de texto UTF-8
+open-not-text = No se puede abrir { $file }: no es un archivo de texto (tiene datos binarios)
 crypt-no-key = no hay una clave en { $path }
 crypt-no-key-place = no hay carpeta de configuración donde guardar una clave
 crypt-wrong-key = se cifró con otra clave
@@ -248,6 +252,7 @@ help-text-app =
     Ctrl+B          Selección por columnas (también Alt+Mayús+flechas, o Alt+arrastrar con el ratón): las flechas la amplían; escribir, Ctrl+V, Retroceso y Supr actúan en cada línea; Ctrl+C / Ctrl+X la copian o cortan; Esc la termina
     Ctrl+C          Copiar desde la marca (o la selección) hasta el cursor; sin ninguna, la palabra del cursor
     Ctrl+V          Pegar
+    Codificaciones  Un archivo en Windows-1252 o UTF-16 se abre y se guarda de nuevo así (se ve en la barra de estado); Archivo ▸ Guardar como UTF-8 lo cambia, y al guardar pregunta antes si no puede contener un carácter
     Imágenes        Ctrl+V con una captura de pantalla en el portapapeles, o Editar ▸ Insertar imagen…: se guarda en una carpeta junto al archivo (notas.images para notas.txt) y se muestra bajo su línea ![](notas.images/…); en un archivo cifrado, se cifra igual (captura.png.age)
     Exportar        Archivo ▸ Exportar como HTML…: un solo archivo con el texto y sus imágenes dentro, para compartir o guardar; ábrelo en un navegador, e Imprimir ▸ Guardar como PDF hace un PDF
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
@@ -314,6 +319,8 @@ menu-open-files = Archivos abiertos…
 menu-save = Guardar
 menu-save-as = Guardar como…
 menu-save-encrypted = Guardar cifrado…
+menu-save-utf8 = Guardar como UTF-8
+encoding-now-utf8 = { $file } se guarda ahora como UTF-8
 menu-export-html = Exportar como HTML…
 menu-key = Clave de cifrado
 menu-key-back-up = Respaldar clave…

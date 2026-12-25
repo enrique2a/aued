@@ -10,7 +10,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 18;
+const int apiVersion = 19;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -90,10 +90,29 @@ enum AuedStatus {
 
   /// A tab to be encrypted when first saved (an `.age` name), not saved
   /// yet: its images can't be encrypted until it is.
-  notSaved;
+  notSaved,
+
+  /// The text holds a character the file's encoding can't (such as
+  /// Chinese in a Windows-1252 file): nothing was written. The message is
+  /// that character.
+  unencodable;
 
   static AuedStatus fromCode(int code) =>
       code >= 0 && code < values.length ? values[code] : other;
+}
+
+/// How a file's text is stored, as `AuedEncoding` in the library (same
+/// order); see aued-core's `encoding`.
+enum TextEncoding {
+  utf8('UTF-8'),
+  windows1252('Windows-1252'),
+  utf16le('UTF-16 LE'),
+  utf16be('UTF-16 BE');
+
+  const TextEncoding(this.label);
+
+  /// Its usual name, as shown.
+  final String label;
 }
 
 /// A cursor movement, as `AuedMotion` in the library (same order).
@@ -537,6 +556,16 @@ class AuedLib {
         Void Function(Pointer<_HtmlExport>),
         void Function(Pointer<_HtmlExport>)
       >('aued_html_export_free');
+  late final _tabEncoding = _lib
+      .lookupFunction<
+        Int32 Function(Pointer<_Workspace>, Size),
+        int Function(Pointer<_Workspace>, int)
+      >('aued_tab_encoding');
+  late final _docUseUtf8 = _lib
+      .lookupFunction<
+        Void Function(Pointer<_Workspace>),
+        void Function(Pointer<_Workspace>)
+      >('aued_doc_use_utf8');
   late final _tabImagesRefused = _lib
       .lookupFunction<
         Int32 Function(Pointer<_Workspace>, Size),
@@ -1949,6 +1978,18 @@ class Workspace {
     final path = _l._take(_l._workspaceKeyPath(_ws));
     return path.isEmpty ? null : path;
   }
+
+  /// How the tab at `index` is saved: UTF-8 for an encrypted one.
+  TextEncoding tabEncoding(int index) {
+    final code = _l._tabEncoding(_ws, index);
+    return code >= 0 && code < TextEncoding.values.length
+        ? TextEncoding.values[code]
+        : TextEncoding.utf8;
+  }
+
+  /// Saves the active tab as UTF-8 from its next save on; until then it
+  /// is unsaved, if it was another encoding.
+  void useUtf8() => _l._docUseUtf8(_ws);
 
   /// Whether the tab is saved encrypted (a .age file).
   bool tabIsEncrypted(int index) => _l._tabIsEncrypted(_ws, index);

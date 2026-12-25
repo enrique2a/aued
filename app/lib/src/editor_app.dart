@@ -24,7 +24,7 @@ String openErrorMessage(
       .split(RegExp(r'[/\\]'))
       .lastWhere((part) => part.isNotEmpty, orElse: () => path);
   return switch (e.status) {
-    AuedStatus.notUtf8 => tr('open-not-utf8', {'file': name}),
+    AuedStatus.notUtf8 => tr('open-not-text', {'file': name}),
     AuedStatus.isFolder => tr('is-folder', {'name': name}),
     _ => tr('open-failed', {
       'file': name,

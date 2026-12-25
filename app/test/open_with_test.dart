@@ -169,7 +169,7 @@ void main() {
     expect(ws.text, 'secreto');
 
     await send(tester, [
-      sent('content://d/b', 'foto.jpg', [0xff, 0xd8, 0xff, 0xe0]),
+      sent('content://d/b', 'foto.jpg', [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]),
     ]);
     expect(status(), contains('foto.jpg'));
     expect(ws.tabDisplayName(ws.activeTab), 's.age', reason: 'not opened');

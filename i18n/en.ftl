@@ -32,6 +32,7 @@ help-text =
                     on every line; Ctrl+C copies, Esc ends it
     Ctrl+C          Copy from mark to cursor (no mark: the word)
     Ctrl+V          Paste
+    Encodings       A file in Windows-1252 or UTF-16 opens and is saved back in it (shown in the status bar); if it can't hold a character, saving asks to save as UTF-8 instead
     Ctrl+X          Cut from mark to cursor
     Backspace / Del Delete the selection (none: a character)
     Alt+W           Copy current/next word
@@ -61,6 +62,7 @@ settings-no-folder = no settings folder (HOME is not set)
 status-untitled = [Untitled]
 status-read-only-tag = [READ-ONLY]
 status-encrypted-tag = [ENCRYPTED]
+status-encoding-tag = [{ $encoding }]
 status-help-hint = F10/Ctrl+H help
 status-mark = -- MARK --  Ctrl+C copy  F8/Ctrl+K cancel
 status-block = -- COLUMNS --  type on every line  Ctrl+C copy  Esc cancel
@@ -76,6 +78,8 @@ tab-undo = Undo (Ctrl+Z)
 tab-redo = Redo (Ctrl+Y)
 tab-close = Close tab (Ctrl+W)
 confirm-overwrite = { $file } exists. Overwrite? (y/n)
+save-utf8-question = This file is saved as { $encoding }, which can't hold “{ $char }”. Save it as UTF-8 instead? Other programs then read it as UTF-8.
+save-utf8-question-console = { $encoding } can't hold “{ $char }”. Save the file as UTF-8 instead? (y/n)
 button-yes = Yes
 button-no = No
 button-cancel = Cancel
@@ -112,7 +116,7 @@ opened = Opened { $file }
 new-file = New file { $file }
 kept-current-file = Kept the current file
 is-folder = { $name } is a folder
-open-not-utf8 = Can't open { $file }: not a UTF-8 text file
+open-not-text = Can't open { $file }: it isn't a text file (it holds binary data)
 crypt-no-key = there is no key at { $path }
 crypt-no-key-place = there is no settings folder to keep a key in
 crypt-wrong-key = it was encrypted to another key
@@ -245,6 +249,7 @@ help-text-app =
     Ctrl+B          Column selection (also Alt+Shift+arrows, or Alt+drag with the mouse): arrows grow it; typing, Ctrl+V, Backspace and Delete act on every line; Ctrl+C / Ctrl+X copy or cut it; Esc ends it
     Ctrl+C          Copy from the mark (or the selection) to the cursor; with neither, the cursor's word
     Ctrl+V          Paste
+    Encodings       A file in Windows-1252 or UTF-16 opens and is saved back in it (shown in the status bar); File ▸ Save as UTF-8 changes it, and saving asks first if it can't hold a character
     Images          Ctrl+V with a screenshot on the clipboard, or Edit ▸ Insert image…: saved in a folder beside the file (notes.images for notes.txt) and shown below its line ![](notes.images/…); in an encrypted file, encrypted the same way (shot.png.age)
     Export          File ▸ Export as HTML…: one file with the text and its images inside, to share or keep; open it in a browser, and Print ▸ Save as PDF makes a PDF
     Ctrl+X          Cut the selection (or from the mark to the cursor)
@@ -311,6 +316,8 @@ menu-open-files = Open files…
 menu-save = Save
 menu-save-as = Save as…
 menu-save-encrypted = Save encrypted…
+menu-save-utf8 = Save as UTF-8
+encoding-now-utf8 = { $file } is saved as UTF-8 now
 menu-export-html = Export as HTML…
 menu-key = Encryption key
 menu-key-back-up = Back up key…

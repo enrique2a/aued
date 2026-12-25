@@ -1408,7 +1408,44 @@ class EditorViewState extends State<EditorView>
       _remember(_ws.tabPath(_ws.activeTab));
       _say(widget.tr('saved'));
     } on AuedFileException catch (e) {
+      if (e.status == AuedStatus.unencodable) {
+        if (await _askUtf8(e)) await _save();
+        return;
+      }
       _say(widget.tr('save-failed', {'error': _fileError(e)}));
+    }
+  }
+
+  /// A save refused by `e` because the file's encoding can't hold a
+  /// character: asks to save as UTF-8 instead, and switches the tab if
+  /// so. True to save again.
+  Future<bool> _askUtf8(AuedFileException e) async {
+    final tr = widget.tr;
+    final encoding = _ws.tabEncoding(_ws.activeTab);
+    final yes = await askYesNo(
+      context,
+      tr,
+      tr('save-utf8-question', {'char': e.message, 'encoding': encoding.label}),
+    );
+    if (!mounted) return false;
+    if (!yes) {
+      _say(tr('not-saved'));
+      return false;
+    }
+    _ws.useUtf8();
+    return true;
+  }
+
+  /// File ▸ Save as UTF-8: the tab is saved as UTF-8 from now on, and
+  /// saved now.
+  Future<void> _saveAsUtf8() async {
+    final tab = _ws.activeTab;
+    if (_ws.tabEncoding(tab) == TextEncoding.utf8) return;
+    _ws.useUtf8();
+    setState(() {});
+    await _save();
+    if (mounted && !_ws.isDirty && _ws.activeTab == tab) {
+      _say(widget.tr('encoding-now-utf8', {'file': _ws.tabDisplayName(tab)}));
     }
   }
 
@@ -1761,6 +1798,10 @@ class EditorViewState extends State<EditorView>
         password: password,
       );
     } on AuedFileException catch (e) {
+      if (e.status == AuedStatus.unencodable) {
+        if (!await _askUtf8(e)) return false;
+        return _writeDocument(to: to, how: how, password: password);
+      }
       _say(tr('save-failed', {'error': _fileError(e)}));
       return false;
     }
@@ -1938,6 +1979,14 @@ class EditorViewState extends State<EditorView>
       );
       if (keyMade) unawaited(_offerKeyBackup());
     } on AuedFileException catch (e) {
+      if (e.status == AuedStatus.unencodable) {
+        if (await _askUtf8(e)) {
+          await _saveTo(path);
+        } else if (mounted && _browser != null) {
+          _fieldFocus.requestFocus();
+        }
+        return;
+      }
       // Stay in the browser (if any) to pick another place.
       if (_browser != null) _fieldFocus.requestFocus();
       _say(widget.tr('save-failed', {'error': _fileError(e)}));
@@ -6224,7 +6273,12 @@ class EditorViewState extends State<EditorView>
           .tr(search.replace ? 'replace-hint' : 'find-hint')
           .replaceAll(RegExp(r'^\[|\]$'), '');
     }
-    final tag = _readOnly ? '${widget.tr('status-read-only-tag')} ' : '';
+    final encoding = _ws.tabEncoding(_ws.activeTab);
+    final tag = [
+      if (_readOnly) widget.tr('status-read-only-tag'),
+      if (encoding != TextEncoding.utf8)
+        widget.tr('status-encoding-tag', {'encoding': encoding.label}),
+    ].map((t) => '$t ').join();
     if (_ws.hasBlock) {
       return '$tag$name${_ws.isDirty ? '*' : ''}  ${widget.tr('status-block')}';
     }
@@ -6405,6 +6459,12 @@ class EditorViewState extends State<EditorView>
             keys: ctrl(LogicalKeyboardKey.keyS, control: true, shift: true),
           ),
           item('menu-save-encrypted', _openSaveEncrypted),
+          item(
+            'menu-save-utf8',
+            _ws.tabEncoding(_ws.activeTab) == TextEncoding.utf8
+                ? null
+                : _saveAsUtf8,
+          ),
           item('menu-export-html', _exportHtml),
           if (_ws.keyPath != null)
             MenuGroup('menu-key', tr('menu-key'), [
