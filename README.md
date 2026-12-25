@@ -191,6 +191,12 @@ In the app, Ctrl+V with a screenshot on the clipboard (and no text), or
 plain text; the app shows the image below that line, and the console
 shows the line as text. An untitled tab is saved first.
 
+To use an image somewhere else, right-click it (or its line), or use the
+Edit menu: **Copy image** puts the image itself on the clipboard, to paste
+in a chat, an email or a document, and **Save image as…** writes it to a
+file of its own. From an encrypted file the image comes out decrypted;
+saving it asks first.
+
 **File ▸ Export as HTML…** writes one `.html` file with the text (its
 lines and spaces as written) and its images inside, to share or keep.
 Open it in a browser; **Print ▸ Save as PDF** there makes a PDF, with no

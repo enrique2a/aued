@@ -254,6 +254,7 @@ help-text-app =
     Ctrl+V          Pegar
     Codificaciones  Un archivo en Windows-1252 o UTF-16 se abre y se guarda de nuevo así (se ve en la barra de estado); Archivo ▸ Guardar como UTF-8 lo cambia, y al guardar pregunta antes si no puede contener un carácter
     Imágenes        Ctrl+V con una captura de pantalla en el portapapeles, o Editar ▸ Insertar imagen…: se guarda en una carpeta junto al archivo (notas.images para notas.txt) y se muestra bajo su línea ![](notas.images/…); en un archivo cifrado, se cifra igual (captura.png.age)
+    Copiar imagen   Clic derecho en una imagen (o su línea), o Editar ▸ Copiar imagen: la imagen misma en el portapapeles, para pegarla en otros programas; Guardar imagen como… la escribe en un archivo propio; de un archivo cifrado, descifrada
     Exportar        Archivo ▸ Exportar como HTML…: un solo archivo con el texto y sus imágenes dentro, para compartir o guardar; ábrelo en un navegador, e Imprimir ▸ Guardar como PDF hace un PDF
     Ctrl+X          Cortar la selección (o desde la marca hasta el cursor)
     Ctrl+A          Seleccionar todo
@@ -290,6 +291,17 @@ image-not-a-file = Las imágenes necesitan el documento guardado como archivo en
 image-save-first = Guarda primero el documento: sus imágenes van en una carpeta junto a él.
 image-not-supported = { $file } no es una imagen PNG, JPEG, GIF, WebP ni BMP.
 image-failed = No se pudo agregar la imagen: { $error }
+context-copy-image = Copiar imagen
+context-save-image = Guardar imagen como…
+dialog-save-image-title = Guardar imagen como
+image-copied = Imagen copiada
+image-not-copied = El portapapeles no aceptó la imagen
+image-copy-failed = No se pudo copiar la imagen: { $error }
+image-not-encrypted = La imagen guardada no está cifrada: quien obtenga { $file } puede verla. ¿Guardarla de todos modos?
+image-saving = Guardando { $file }…
+image-saved = Imagen guardada en { $file }
+image-not-saved = Imagen no guardada
+image-save-failed = No se pudo guardar la imagen: { $error }
 dialog-export-title = Exportar como HTML
 export-not-encrypted = La exportación no está cifrada: quien obtenga { $file } puede leerlo y ver sus imágenes. ¿Exportar de todos modos?
 exporting = Exportando { $file }…

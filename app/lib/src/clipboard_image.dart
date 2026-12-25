@@ -25,6 +25,36 @@ Future<ClipboardImage?> clipboardImage() async {
   }
 }
 
+/// Puts an image's `bytes` on the system clipboard, `type` saying their
+/// kind as a file extension (`png`, `jpg`…), for other programs to paste:
+/// through the same channel. False if the clipboard didn't take it, or
+/// there is no such channel here.
+Future<bool> copyClipboardImage(Uint8List bytes, String type) async {
+  try {
+    final copied = await _channel.invokeMethod<bool>('copyImage', {
+      'bytes': bytes,
+      'type': type,
+    });
+    return copied ?? false;
+  } on MissingPluginException {
+    return false;
+  } on PlatformException {
+    return false;
+  }
+}
+
+/// The kind of the image at `path` as a file extension, lower case and
+/// without a final `.age`: `png` for `a.PNG.age`; `jpeg` is `jpg`.
+String imageType(String path) {
+  final name = path.toLowerCase();
+  final plain = name.endsWith('.age')
+      ? name.substring(0, name.length - 4)
+      : name;
+  final dot = plain.lastIndexOf('.');
+  final type = dot < 0 ? '' : plain.substring(dot + 1);
+  return type == 'jpeg' ? 'jpg' : type;
+}
+
 /// The name a pasted image is saved as: `screenshot-` and when, such as
 /// `screenshot-2026-12-23-10-15-00.png`.
 String pastedImageName(DateTime when, String type) {

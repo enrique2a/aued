@@ -140,9 +140,27 @@ void FlutterWindow::HandleDialogsCall(
 }
 
 // "image": the clipboard's image as {"bytes", "type"}, or null for none.
+// "copyImage": the image file in "bytes", of the kind "type", put on the
+// clipboard; answers whether it is there.
 void FlutterWindow::HandleClipboardCall(
     const flutter::MethodCall<flutter::EncodableValue>& call,
     std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  if (call.method_name() == "copyImage") {
+    const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+    const std::vector<uint8_t>* bytes = nullptr;
+    std::string type;
+    if (args != nullptr) {
+      auto it = args->find(Key("bytes"));
+      if (it != args->end()) {
+        bytes = std::get_if<std::vector<uint8_t>>(&it->second);
+      }
+      type = GetString(*args, "type");
+    }
+    const bool copied =
+        bytes != nullptr && WriteClipboardImage(GetHandle(), *bytes, type);
+    result->Success(flutter::EncodableValue(copied));
+    return;
+  }
   if (call.method_name() != "image") {
     result->NotImplemented();
     return;

@@ -19,11 +19,15 @@ String withAge(String path) =>
 /// The name to export the file `name` as HTML under: `.age` and then its
 /// own extension dropped, `.html` added (`notes.txt.age` → `notes.html`).
 String htmlName(String name) {
-  var stem = shortName(name);
-  if (stem.toLowerCase().endsWith('.age') && stem.length > 4) {
-    stem = stem.substring(0, stem.length - 4);
-  }
+  var stem = withoutAge(shortName(name));
   final dot = stem.lastIndexOf('.');
   if (dot > 0) stem = stem.substring(0, dot);
   return '$stem.html';
 }
+
+/// `name` without a final `.age` (any case), as an encrypted image's
+/// name is saved decrypted: `shot.png.age` is `shot.png`.
+String withoutAge(String name) =>
+    name.length > 4 && name.toLowerCase().endsWith('.age')
+    ? name.substring(0, name.length - 4)
+    : name;

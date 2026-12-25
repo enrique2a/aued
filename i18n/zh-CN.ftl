@@ -250,6 +250,7 @@ help-text-app =
     Ctrl+V          粘贴
     编码            Windows-1252 或 UTF-16 的文件按原编码打开和保存（显示在状态栏中）；“文件 ▸ 以 UTF-8 保存”可以改为 UTF-8，若有字符无法保存，保存前会先询问
     图片            剪贴板中有截图时按 Ctrl+V，或“编辑 ▸ 插入图片…”：图片保存在文件旁边的文件夹中（notes.txt 对应 notes.images），并显示在它那一行 ![](notes.images/…) 的下方；加密文件中的图片也会以同样方式加密（shot.png.age）
+    复制图片        右键点击图片（或它那一行），或“编辑 ▸ 复制图片”：把图片本身放到剪贴板，可粘贴到其他程序；“图片另存为…”把它写入单独的文件；加密文件中的图片会先解密
     导出            “文件 ▸ 导出为 HTML…”：一个包含文字及其图片的文件，便于分享或保存；用浏览器打开，再“打印 ▸ 另存为 PDF”即可得到 PDF
     Ctrl+X          剪切所选内容（或从标记到光标）
     Ctrl+A          全选
@@ -286,6 +287,17 @@ image-not-a-file = 图片需要文档以文件形式保存在本设备上，才�
 image-save-first = 请先保存文档：它的图片会放在旁边的文件夹中。
 image-not-supported = { $file } 不是 PNG、JPEG、GIF、WebP 或 BMP 图片。
 image-failed = 无法添加图片：{ $error }
+context-copy-image = 复制图片
+context-save-image = 图片另存为…
+dialog-save-image-title = 图片另存为
+image-copied = 已复制图片
+image-not-copied = 剪贴板未能接收图片
+image-copy-failed = 无法复制图片：{ $error }
+image-not-encrypted = 保存的图片未加密：任何拿到 { $file } 的人都能看到它。仍要保存吗？
+image-saving = 正在保存 { $file }…
+image-saved = 图片已保存到 { $file }
+image-not-saved = 未保存图片
+image-save-failed = 无法保存图片：{ $error }
 dialog-export-title = 导出为 HTML
 export-not-encrypted = 导出的文件未加密：任何拿到 { $file } 的人都能阅读它并看到其中的图片。仍要导出吗？
 exporting = 正在导出 { $file }…

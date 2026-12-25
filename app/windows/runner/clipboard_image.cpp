@@ -1,5 +1,8 @@
 #include "clipboard_image.h"
 
+#include <wincodec.h>
+#include <wrl/client.h>
+
 #include <cstring>
 
 namespace {
@@ -38,7 +41,100 @@ std::vector<uint8_t> BmpFile(const std::vector<uint8_t>& dib) {
   return bytes;
 }
 
+// The image file `bytes` (PNG, JPEG, GIF, BMP…, as Windows reads them)
+// as a CF_DIB bitmap: a header and its 32-bit pixels, bottom-up. Empty if
+// it can't be read.
+std::vector<uint8_t> DibOf(const std::vector<uint8_t>& bytes) {
+  using Microsoft::WRL::ComPtr;
+  if (bytes.empty() || bytes.size() > MAXDWORD) return {};
+  ComPtr<IWICImagingFactory> factory;
+  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                              CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory)))) {
+    return {};
+  }
+  ComPtr<IWICStream> stream;
+  if (FAILED(factory->CreateStream(&stream)) ||
+      FAILED(stream->InitializeFromMemory(const_cast<BYTE*>(bytes.data()),
+                                          static_cast<DWORD>(bytes.size())))) {
+    return {};
+  }
+  ComPtr<IWICBitmapDecoder> decoder;
+  ComPtr<IWICBitmapFrameDecode> frame;
+  ComPtr<IWICFormatConverter> converter;
+  if (FAILED(factory->CreateDecoderFromStream(
+          stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand, &decoder)) ||
+      FAILED(decoder->GetFrame(0, &frame)) ||
+      FAILED(factory->CreateFormatConverter(&converter)) ||
+      FAILED(converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppBGRA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeCustom))) {
+    return {};
+  }
+  UINT width = 0;
+  UINT height = 0;
+  // At most 2^28 pixels (a gigabyte of bitmap).
+  if (FAILED(converter->GetSize(&width, &height)) || width == 0 ||
+      height == 0 || static_cast<uint64_t>(width) * height > (1u << 28)) {
+    return {};
+  }
+  const UINT stride = width * 4;
+  const size_t size = static_cast<size_t>(stride) * height;
+  std::vector<uint8_t> dib(sizeof(BITMAPINFOHEADER) + size);
+  BITMAPINFOHEADER info = {};
+  info.biSize = sizeof(info);
+  info.biWidth = static_cast<LONG>(width);
+  info.biHeight = static_cast<LONG>(height);  // bottom-up
+  info.biPlanes = 1;
+  info.biBitCount = 32;
+  info.biCompression = BI_RGB;
+  info.biSizeImage = static_cast<DWORD>(size);
+  memcpy(dib.data(), &info, sizeof(info));
+  uint8_t* pixels = dib.data() + sizeof(info);
+  // The image's rows come top-down; the bitmap keeps them bottom-up.
+  for (UINT y = 0; y < height; y++) {
+    const WICRect row = {0, static_cast<INT>(y), static_cast<INT>(width), 1};
+    if (FAILED(converter->CopyPixels(
+            &row, stride, stride,
+            pixels + static_cast<size_t>(height - 1 - y) * stride))) {
+      return {};
+    }
+  }
+  return dib;
+}
+
+// `bytes` on the open clipboard as `format`. False if they couldn't be.
+bool SetData(UINT format, const std::vector<uint8_t>& bytes) {
+  HGLOBAL handle = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+  if (handle == nullptr) return false;
+  void* data = GlobalLock(handle);
+  if (data == nullptr) {
+    GlobalFree(handle);
+    return false;
+  }
+  memcpy(data, bytes.data(), bytes.size());
+  GlobalUnlock(handle);
+  // The clipboard owns it from here, unless it refuses it.
+  if (SetClipboardData(format, handle) == nullptr) {
+    GlobalFree(handle);
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
+
+bool WriteClipboardImage(HWND owner, const std::vector<uint8_t>& bytes,
+                         const std::string& type) {
+  const std::vector<uint8_t> dib = DibOf(bytes);
+  if (dib.empty()) return false;
+  if (!OpenClipboard(owner)) return false;
+  EmptyClipboard();
+  bool copied = SetData(CF_DIB, dib);
+  const UINT png = RegisterClipboardFormatW(L"PNG");
+  if (type == "png" && png != 0 && SetData(png, bytes)) copied = true;
+  CloseClipboard();
+  return copied;
+}
 
 std::optional<ClipboardImage> ReadClipboardImage(HWND owner) {
   const UINT png = RegisterClipboardFormatW(L"PNG");

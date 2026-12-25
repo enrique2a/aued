@@ -251,6 +251,7 @@ help-text-app =
     Ctrl+V          Paste
     Encodings       A file in Windows-1252 or UTF-16 opens and is saved back in it (shown in the status bar); File ▸ Save as UTF-8 changes it, and saving asks first if it can't hold a character
     Images          Ctrl+V with a screenshot on the clipboard, or Edit ▸ Insert image…: saved in a folder beside the file (notes.images for notes.txt) and shown below its line ![](notes.images/…); in an encrypted file, encrypted the same way (shot.png.age)
+    Copy image      Right-click an image (or its line), or Edit ▸ Copy image: the image itself on the clipboard, to paste in other programs; Save image as… writes it to a file of its own; from an encrypted file, decrypted
     Export          File ▸ Export as HTML…: one file with the text and its images inside, to share or keep; open it in a browser, and Print ▸ Save as PDF makes a PDF
     Ctrl+X          Cut the selection (or from the mark to the cursor)
     Ctrl+A          Select all
@@ -287,6 +288,17 @@ image-not-a-file = Images need the document saved as a file on this device, to k
 image-save-first = Save the document first: its images go in a folder beside it.
 image-not-supported = { $file } is not a PNG, JPEG, GIF, WebP or BMP image.
 image-failed = Couldn't add the image: { $error }
+context-copy-image = Copy image
+context-save-image = Save image as…
+dialog-save-image-title = Save image as
+image-copied = Copied the image
+image-not-copied = The clipboard didn't take the image
+image-copy-failed = Couldn't copy the image: { $error }
+image-not-encrypted = The saved image is not encrypted: anyone who gets { $file } can see it. Save it anyway?
+image-saving = Saving { $file }…
+image-saved = Saved the image to { $file }
+image-not-saved = Image not saved
+image-save-failed = Couldn't save the image: { $error }
 dialog-export-title = Export as HTML
 export-not-encrypted = The export is not encrypted: anyone who gets { $file } can read it and see its images. Export anyway?
 exporting = Exporting { $file }…

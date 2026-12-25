@@ -18,8 +18,8 @@ struct _MyApplication {
   // aued/instance: the command lines later launches on this screen hand
   // over (see lib/src/instance.dart).
   FlMethodChannel* instance_channel;
-  // aued/clipboard: an image on the clipboard, which Flutter's own
-  // clipboard can't read (see lib/src/clipboard_image.dart).
+  // aued/clipboard: an image on and to the clipboard, which Flutter's own
+  // clipboard can't handle (see lib/src/clipboard_image.dart).
   FlMethodChannel* clipboard_channel;
 };
 
@@ -179,9 +179,43 @@ static void clipboard_png_cb(GtkClipboard* clipboard,
   gtk_clipboard_request_image(clipboard, clipboard_pixbuf_cb, user_data);
 }
 
+// "copyImage": the image file in "bytes" on the clipboard, which GTK
+// offers in every image type programs ask for (PNG, JPEG, BMP…) and
+// leaves with the clipboard manager when the app quits. Answers whether
+// it could read the image.
+static void copy_image(FlMethodCall* call) {
+  FlValue* args = fl_method_call_get_args(call);
+  FlValue* bytes = fl_value_get_type(args) == FL_VALUE_TYPE_MAP
+                       ? fl_value_lookup_string(args, "bytes")
+                       : nullptr;
+  gboolean copied = FALSE;
+  if (bytes != nullptr &&
+      fl_value_get_type(bytes) == FL_VALUE_TYPE_UINT8_LIST) {
+    g_autoptr(GdkPixbufLoader) loader = gdk_pixbuf_loader_new();
+    const gboolean written = gdk_pixbuf_loader_write(
+        loader, fl_value_get_uint8_list(bytes), fl_value_get_length(bytes),
+        nullptr);
+    // Closed either way, as a loader must be.
+    const gboolean read = gdk_pixbuf_loader_close(loader, nullptr) && written;
+    GdkPixbuf* pixbuf = read ? gdk_pixbuf_loader_get_pixbuf(loader) : nullptr;
+    if (pixbuf != nullptr) {
+      gtk_clipboard_set_image(gtk_clipboard_get(GDK_SELECTION_CLIPBOARD),
+                              pixbuf);
+      copied = TRUE;
+    }
+  }
+  g_autoptr(FlValue) result = fl_value_new_bool(copied);
+  fl_method_call_respond_success(call, result, nullptr);
+}
+
 static void clipboard_call_cb(FlMethodChannel* channel, FlMethodCall* call,
                               gpointer user_data) {
-  if (strcmp(fl_method_call_get_name(call), "image") != 0) {
+  const gchar* method = fl_method_call_get_name(call);
+  if (strcmp(method, "copyImage") == 0) {
+    copy_image(call);
+    return;
+  }
+  if (strcmp(method, "image") != 0) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;
   }

@@ -1879,8 +1879,8 @@ class EditorViewState extends State<EditorView>
     // offers the file's name too, with `.age`.
     final given = key == _BrowseTask.backUp
         ? keyBackupName
-        : key == _BrowseTask.export
-        ? _exportName()
+        : key == _BrowseTask.output
+        ? _output?.name
         : encrypt
         ? _offeredName(encrypt: true)
         : _ws.tabName(_ws.activeTab);
@@ -1919,12 +1919,13 @@ class EditorViewState extends State<EditorView>
           _closeBrowser();
           unawaited(_backUpKeyTo(to));
         }
-      case BrowserSave(:final path) when _browseTask == _BrowseTask.export:
+      case BrowserSave(:final path) when _browseTask == _BrowseTask.output:
+        final output = _output;
         if (_ws.lib.pathKind(path) == PathKind.folder) {
           _say(tr('is-folder', {'name': shortName(path)}));
-        } else {
+        } else if (output != null) {
           _closeBrowser();
-          unawaited(_exportTo(path));
+          unawaited(_writeOutTo(output, path));
         }
       case BrowserOpen(:final path) when _browseTask == _BrowseTask.restore:
         _closeBrowser();
@@ -2135,13 +2136,13 @@ class EditorViewState extends State<EditorView>
   }
 
   /// File ▸ Export as HTML…: the text and its images in one page (see
-  /// [Workspace.tabHtml]), saved where picked: the system's picker on
-  /// Android, else the platform's dialog, else the browser. An encrypted
+  /// [Workspace.tabHtml]), written out as [_writeOut] does. An encrypted
   /// tab asks first, as the page is not encrypted.
   Future<void> _exportHtml() async {
     final tr = widget.tr;
+    final tab = _ws.activeTab;
     final name = _exportName();
-    if (_ws.tabIsEncrypted(_ws.activeTab) &&
+    if (_ws.tabIsEncrypted(tab) &&
         !await askYesNo(
           context,
           tr,
@@ -2151,23 +2152,45 @@ class EditorViewState extends State<EditorView>
       return;
     }
     if (!mounted) return;
+    final title = _ws.tabDisplayName(tab);
+    await _writeOut(
+      _Output(
+        name: name,
+        dialogTitle: 'dialog-export-title',
+        bytes: () =>
+            _ws.tabHtml(tab, title.isEmpty ? tr('picker-new-name') : title),
+        doing: 'exporting',
+        done: 'exported',
+        notDone: 'not-exported',
+        failed: 'export-failed',
+      ),
+    );
+  }
+
+  /// The file `output` is for, written where picked: the system's picker
+  /// on Android, else the platform's dialog, else the browser.
+  Future<void> _writeOut(_Output output) async {
+    final tr = widget.tr;
     final storage = widget.storage;
     if (storage != null) {
       final NewDocument? made;
       try {
-        made = await storage.createDocument(name);
+        made = await storage.createDocument(output.name);
       } on MissingPluginException {
         return;
       } on PlatformException catch (e) {
-        if (mounted) _say(tr('export-failed', {'error': e.message ?? e.code}));
+        if (mounted) {
+          _say(tr(output.failed, {'error': e.message ?? e.code}));
+        }
         return;
       }
       if (!mounted) return;
       if (made == null) {
-        _say(tr('not-exported'));
+        _say(tr(output.notDone));
         return;
       }
-      await _exportWith(
+      await _writeOutWith(
+        output,
         made.name,
         (bytes) => storage.writeDocument(made!.address, bytes),
       );
@@ -2177,68 +2200,79 @@ class EditorViewState extends State<EditorView>
     if (dialogs != null) {
       final paths = await dialogs.save(
         folder: folderOf(_ws.tabPath(_ws.activeTab)),
-        name: name,
-        title: tr('dialog-export-title'),
+        name: output.name,
+        title: tr(output.dialogTitle),
         allFiles: tr('dialog-all-files'),
       );
       if (paths != null) {
         if (!mounted) return;
         if (_browser != null) _closeBrowser();
         if (paths.isEmpty) {
-          _say(tr('not-exported'));
+          _say(tr(output.notDone));
         } else {
           // The dialog asked before replacing a file.
-          await _exportTo(paths.first, asked: true);
+          await _writeOutTo(output, paths.first, asked: true);
         }
         return;
       }
     }
-    await _browseFrom(BrowserMode.save, key: _BrowseTask.export);
+    _output = output;
+    await _browseFrom(BrowserMode.save, key: _BrowseTask.output);
   }
 
-  /// Exports the active tab to the file `path`, asking before replacing
-  /// one there (unless `asked`).
-  Future<void> _exportTo(String path, {bool asked = false}) async {
+  /// Writes `output` to the file `path`, asking before replacing one
+  /// there (unless `asked`).
+  Future<void> _writeOutTo(
+    _Output output,
+    String path, {
+    bool asked = false,
+  }) async {
     final tr = widget.tr;
     final file = shortName(path);
     if (!asked &&
         _ws.lib.pathKind(path) == PathKind.file &&
         !await askYesNo(context, tr, tr('confirm-overwrite', {'file': file}))) {
-      if (mounted) _say(tr('not-exported'));
+      if (mounted) _say(tr(output.notDone));
       return;
     }
     if (!mounted) return;
-    await _exportWith(file, (bytes) => File(path).writeAsBytes(bytes));
+    await _writeOutWith(
+      output,
+      file,
+      (bytes) => File(path).writeAsBytes(bytes),
+    );
   }
 
-  /// Renders the active tab's page and hands it to `write`; says how it
-  /// went, `file` naming the result.
-  Future<void> _exportWith(
+  /// Makes `output`'s bytes and hands them to `write`; says how it went,
+  /// `file` naming the result.
+  Future<void> _writeOutWith(
+    _Output output,
     String file,
     Future<void> Function(Uint8List bytes) write,
   ) async {
     final tr = widget.tr;
-    final tab = _ws.activeTab;
-    final title = _ws.tabDisplayName(tab);
-    _say(tr('exporting', {'file': file}));
+    _say(tr(output.doing, {'file': file}));
     try {
-      final bytes = await _ws.tabHtml(
-        tab,
-        title.isEmpty ? tr('picker-new-name') : title,
-      );
+      final bytes = await output.bytes();
       if (bytes == null) return;
       await write(bytes);
+    } on AuedFileException catch (e) {
+      if (mounted) _say(tr(output.failed, {'error': _fileError(e)}));
+      return;
     } on FileSystemException catch (e) {
-      if (mounted) _say(tr('export-failed', {'error': e.message}));
+      if (mounted) _say(tr(output.failed, {'error': e.message}));
       return;
     } on PlatformException catch (e) {
-      if (mounted) _say(tr('export-failed', {'error': e.message ?? e.code}));
+      if (mounted) _say(tr(output.failed, {'error': e.message ?? e.code}));
       return;
     }
     if (!mounted) return;
-    _say(tr('exported', {'file': file}));
+    _say(tr(output.done, {'file': file}));
     _focusEditor();
   }
+
+  /// What the browser writes out, when it is open for [_writeOut].
+  _Output? _output;
 
   // ------------------------------------------------------------ images
 
@@ -2324,6 +2358,69 @@ class EditorViewState extends State<EditorView>
     }
     _edited();
     _say(tr('image-added'));
+  }
+
+  /// The text of the line at document position `pos`, if it is an image
+  /// line of a file on this device (whose image Copy image and Save image
+  /// as… take); else null.
+  String? _imageLineAt(int pos) {
+    final text = _ws.lineText(_lineOf(pos));
+    if (!text.contains('![')) return null;
+    return _ws.tabImagePath(_ws.activeTab, text) == null ? null : text;
+  }
+
+  /// Copy image: the image of image line `line` on the system clipboard,
+  /// decrypted if the tab is encrypted, to paste in other programs.
+  Future<void> _copyImage(String line) async {
+    final tr = widget.tr;
+    final tab = _ws.activeTab;
+    final path = _ws.tabImagePath(tab, line);
+    if (path == null) return;
+    final Uint8List? bytes;
+    try {
+      bytes = await _ws.tabImageBytes(tab, line);
+    } on AuedFileException catch (e) {
+      if (mounted) _say(tr('image-copy-failed', {'error': _fileError(e)}));
+      return;
+    }
+    if (!mounted || bytes == null) return;
+    final copied = await copyClipboardImage(bytes, imageType(path));
+    if (!mounted) return;
+    _say(tr(copied ? 'image-copied' : 'image-not-copied'));
+    _focusEditor();
+  }
+
+  /// Save image as…: the image of image line `line` in a file of its own,
+  /// named as it is beside the document (without `.age`), written out as
+  /// [_writeOut] does. An encrypted tab asks first, as the copy is not
+  /// encrypted.
+  Future<void> _saveImage(String line) async {
+    final tr = widget.tr;
+    final tab = _ws.activeTab;
+    final path = _ws.tabImagePath(tab, line);
+    if (path == null) return;
+    final name = withoutAge(shortName(path));
+    if (_ws.tabIsEncrypted(tab) &&
+        !await askYesNo(
+          context,
+          tr,
+          tr('image-not-encrypted', {'file': name}),
+        )) {
+      if (mounted) _say(tr('image-not-saved'));
+      return;
+    }
+    if (!mounted) return;
+    await _writeOut(
+      _Output(
+        name: name,
+        dialogTitle: 'dialog-save-image-title',
+        bytes: () => _ws.tabImageBytes(tab, line),
+        doing: 'image-saving',
+        done: 'image-saved',
+        notDone: 'image-not-saved',
+        failed: 'image-save-failed',
+      ),
+    );
   }
 
   /// File ▸ Encryption key ▸ Restore key…: picks the backup (or a key
@@ -3220,6 +3317,7 @@ class EditorViewState extends State<EditorView>
     final editable = !_readOnly;
     final selected = _canCopy;
     final hasText = _ws.lengthChars > 0;
+    final imageLine = _imageLineAt(_ws.cursor);
     return [
       (
         'panel-move',
@@ -3392,6 +3490,16 @@ class EditorViewState extends State<EditorView>
             'menu-insert-image',
             Icons.image_outlined,
             editable ? _insertImage : null,
+          ),
+          PanelAction(
+            'context-copy-image',
+            Icons.photo_library_outlined,
+            imageLine == null ? null : () => _copyImage(imageLine),
+          ),
+          PanelAction(
+            'context-save-image',
+            Icons.save_alt,
+            imageLine == null ? null : () => _saveImage(imageLine),
           ),
           PanelAction(
             'panel-delete',
@@ -4183,6 +4291,7 @@ class EditorViewState extends State<EditorView>
   Future<void> _showContextMenu(Offset at, {int? word}) async {
     final tr = widget.tr;
     final wordAt = word ?? _ws.cursor;
+    final imageLine = _imageLineAt(wordAt);
     final editable = !_readOnly;
     final selected = _canCopy;
     final overlay =
@@ -4285,6 +4394,20 @@ class EditorViewState extends State<EditorView>
           '',
           () => unawaited(_insertImage()),
           enabled: editable,
+        ),
+        _menuItem(
+          'context-copy-image',
+          tr('context-copy-image'),
+          '',
+          () => unawaited(_copyImage(imageLine!)),
+          enabled: imageLine != null,
+        ),
+        _menuItem(
+          'context-save-image',
+          tr('context-save-image'),
+          '',
+          () => unawaited(_saveImage(imageLine!)),
+          enabled: imageLine != null,
         ),
         _menuItem(
           'context-duplicate-line',
@@ -6398,6 +6521,7 @@ class EditorViewState extends State<EditorView>
     final editable = !_readOnly;
     final selected = _canCopy;
     final hasText = _ws.lengthChars > 0;
+    final imageLine = _imageLineAt(_ws.cursor);
     const ctrl = SingleActivator.new;
 
     /// A text command: over the file browser, close it first.
@@ -6520,6 +6644,14 @@ class EditorViewState extends State<EditorView>
           keys: ctrl(LogicalKeyboardKey.keyV, control: true),
         ),
         item('menu-insert-image', editable ? _insertImage : null),
+        item(
+          'context-copy-image',
+          imageLine == null ? null : () => _copyImage(imageLine),
+        ),
+        item(
+          'context-save-image',
+          imageLine == null ? null : () => _saveImage(imageLine),
+        ),
         const MenuLine(),
         item(
           'context-select-all',
@@ -7375,4 +7507,28 @@ class _NumberDialogState extends State<_NumberDialog> {
 }
 
 /// What the browser is open for, when it is for the key or an image.
-enum _BrowseTask { backUp, restore, image, export }
+enum _BrowseTask { backUp, restore, image, output }
+
+/// A file made from the active tab (Export as HTML…, Save image as…):
+/// the name offered, its bytes when written, and the keys of the dialog's
+/// title and of the messages that say how it went (`doing` and `done`
+/// take `file`, `failed` takes `error`).
+class _Output {
+  const _Output({
+    required this.name,
+    required this.dialogTitle,
+    required this.bytes,
+    required this.doing,
+    required this.done,
+    required this.notDone,
+    required this.failed,
+  });
+
+  final String name;
+  final String dialogTitle;
+  final Future<Uint8List?> Function() bytes;
+  final String doing;
+  final String done;
+  final String notDone;
+  final String failed;
+}

@@ -21,4 +21,11 @@ struct ClipboardImage {
 // can't be opened.
 std::optional<ClipboardImage> ReadClipboardImage(HWND owner);
 
+// Copy image: the image file `bytes`, of the kind `type` ("png", "jpg"…),
+// on the clipboard as a bitmap (CF_DIB) that every program reads, and a
+// PNG one as it is in the "PNG" format too, keeping its transparency.
+// False if Windows can't read the image or the clipboard can't be opened.
+bool WriteClipboardImage(HWND owner, const std::vector<uint8_t>& bytes,
+                         const std::string& type);
+
 #endif  // RUNNER_CLIPBOARD_IMAGE_H_

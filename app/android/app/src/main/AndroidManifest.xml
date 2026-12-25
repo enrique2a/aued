@@ -66,6 +66,14 @@
                 <data android:mimeType="application/octet-stream"/>
             </intent-filter>
         </activity>
+        <!-- The image Copy image puts on the clipboard (ImageProvider.kt):
+             not exported; the clipboard lets the app that pastes it read
+             it. -->
+        <provider
+            android:name=".ImageProvider"
+            android:authorities="${applicationId}.images"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

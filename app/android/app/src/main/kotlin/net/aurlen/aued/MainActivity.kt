@@ -1,6 +1,7 @@
 package net.aurlen.aued
 
 import android.Manifest
+import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,6 +19,7 @@ import android.system.Os
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 
 /**
  * The Flutter activity, plus what only Android can do: the system's
@@ -144,7 +146,15 @@ class MainActivity : FlutterActivity() {
         // clipboard can't read (lib/src/clipboard_image.dart).
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aued/clipboard")
             .setMethodCallHandler { call, result ->
-                if (call.method == "image") clipboardImage(result) else result.notImplemented()
+                when (call.method) {
+                    "image" -> clipboardImage(result)
+                    "copyImage" -> copyImage(
+                        call.argument<ByteArray>("bytes"),
+                        call.argument<String>("type") ?: "",
+                        result,
+                    )
+                    else -> result.notImplemented()
+                }
             }
         val storage = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "aued/storage")
         channel = storage
@@ -201,6 +211,8 @@ class MainActivity : FlutterActivity() {
             type = when {
                 name.endsWith(".age", ignoreCase = true) -> "application/octet-stream"
                 name.endsWith(".html", ignoreCase = true) -> "text/html"
+                imageMime(name.substringAfterLast('.', "")) != null ->
+                    imageMime(name.substringAfterLast('.', ""))!!
                 else -> "text/plain"
             }
             putExtra(Intent.EXTRA_TITLE, name)
@@ -241,14 +253,8 @@ class MainActivity : FlutterActivity() {
         val clip = clipboard.primaryClip
         val uri = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
         val type = uri?.let { contentResolver.getType(it) }
-        val extension = when (type) {
-            "image/png" -> "png"
-            "image/jpeg" -> "jpg"
-            "image/gif" -> "gif"
-            "image/webp" -> "webp"
-            "image/bmp" -> "bmp"
-            else -> null
-        }
+        val extension = listOf("png", "jpg", "gif", "webp", "bmp")
+            .firstOrNull { type != null && imageMime(it) == type }
         if (uri == null || extension == null) {
             result.success(null)
             return
@@ -261,6 +267,42 @@ class MainActivity : FlutterActivity() {
                 }
             } catch (e: Exception) {
                 main.post { result.success(null) }
+            }
+        }.start()
+    }
+
+    /**
+     * Copy image: `bytes`, of the kind `type` (`png`, `jpg`…), on the
+     * clipboard, as the address of a copy in the cache that ImageProvider
+     * serves (the copy before it is removed). True once it is there.
+     */
+    private fun copyImage(bytes: ByteArray?, type: String, result: MethodChannel.Result) {
+        val mime = imageMime(type)
+        if (bytes == null || mime == null) {
+            result.success(false)
+            return
+        }
+        Thread {
+            val uri = try {
+                val folder = ImageProvider.folder(this)
+                folder.mkdirs()
+                folder.listFiles()?.forEach { it.delete() }
+                // A new name each time: an app that pasted the last one
+                // may keep its address.
+                val file = File(folder, "image-${System.currentTimeMillis()}.$type")
+                file.writeBytes(bytes)
+                ImageProvider.uriOf(this, file)
+            } catch (e: Exception) {
+                null
+            }
+            main.post {
+                if (uri == null) {
+                    result.success(false)
+                    return@post
+                }
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newUri(contentResolver, "image", uri))
+                result.success(true)
             }
         }.start()
     }
