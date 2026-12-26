@@ -101,6 +101,11 @@ find-previous = 上一个匹配 (Shift+Enter)
 find-next = 下一个匹配 (Enter)
 replace-one = 替换
 replace-all = 全部替换 (Ctrl+A)
+tab-search-label = 在所有标签页中查找
+tab-search-find = 查找 (Enter)
+tab-search-summary = 匹配项：{ $count } · 标签页：{ $tabs } / { $total }
+tab-search-summary-more = 前 { $count } 个匹配项 · 标签页：{ $tabs } / { $total }
+find-all-tabs = 所有标签页
 goto-range = 第 1 到 { $last } 行
 goto-tab-prompt = 转到标签页：
 goto-tab-range = 标签页 1 到 { $last }
@@ -236,6 +241,7 @@ help-text-app =
     Ctrl+G          跳转到行
     Ctrl++ / Ctrl+-  放大 / 缩小此标签页的文字（也可 Ctrl+=；Ctrl+0：恢复默认；也可 Ctrl+滚轮）
     Ctrl+F          查找（高亮匹配项，忽略大小写和重音）
+    Ctrl+Shift+F    在所有标签页中查找（也可用“搜索 ▸ 在所有标签页中查找…”或查找栏中的“所有标签页”）：查找选中的文字，或输入后按 Enter；匹配项按文件列出，单击或用 ↑/↓ 和 Enter 跳转，F4 / Shift+F4 到下一个 / 上一个；在列表中按 Esc 关闭
     Ctrl+R          查找和替换（Tab 切换输入框，Enter 替换并继续，Ctrl+A 全部替换）
     方向键          移动光标（↑/↓ 保持列位置）
     PgUp / PgDn     向上 / 向下移动一屏
@@ -492,6 +498,7 @@ panel-copy-previous-line = 复制上一行
 panel-copy-next-line = 复制下一行
 panel-delete = 向后删除
 menu-find = 查找
+menu-find-tabs = 在所有标签页中查找…
 menu-replace = 替换
 menu-goto = 跳转到行
 menu-read-only = 只读

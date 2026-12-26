@@ -10,7 +10,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 /// The API version this app was written for. Must match the library's.
-const int apiVersion = 19;
+const int apiVersion = 20;
 
 /// An open workspace in the library: opaque on this side.
 final class _Workspace extends Opaque {}
@@ -114,6 +114,19 @@ enum TextEncoding {
   /// Its usual name, as shown.
   final String label;
 }
+
+/// A match of Find in all tabs: its tab's id, its line (0-based), its
+/// chars in the document, and the text to show it with, the match being
+/// its chars from `from` to `to`.
+typedef TabMatch = ({
+  int tab,
+  int line,
+  int start,
+  int end,
+  String text,
+  int from,
+  int to,
+});
 
 /// A cursor movement, as `AuedMotion` in the library (same order).
 enum Motion {
@@ -939,6 +952,23 @@ class AuedLib {
         _Ranges Function(Pointer<_Workspace>, Pointer<Uint8>, Size),
         _Ranges Function(Pointer<_Workspace>, Pointer<Uint8>, int)
       >('aued_doc_find_all');
+  late final _findInTabs = _lib
+      .lookupFunction<
+        _Ranges Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          Size,
+          Pointer<_Str>,
+          Pointer<Bool>,
+        ),
+        _Ranges Function(
+          Pointer<_Workspace>,
+          Pointer<Uint8>,
+          int,
+          Pointer<_Str>,
+          Pointer<Bool>,
+        )
+      >('aued_find_in_tabs');
   late final _docReplaceRange = _lib
       .lookupFunction<
         Bool Function(Pointer<_Workspace>, Size, Size, Pointer<Uint8>, Size),
@@ -2179,6 +2209,37 @@ class Workspace {
     _l._rangesFree(r);
     return ranges;
   }
+
+  /// Every match of `query` in every tab, in the tabs' order; `more` if
+  /// there are more than the library lists.
+  ({List<TabMatch> matches, bool more}) findInTabs(String query) =>
+      _l._withOut(sizeOf<_Str>() + 1, (out) {
+        final texts = out.cast<_Str>();
+        final more = (out + sizeOf<_Str>()).cast<Bool>();
+        final r = _l._withText(
+          query,
+          (p, n) => _l._findInTabs(_ws, p, n, texts, more),
+        );
+        final lines = _l._take(texts.ref).split('\n');
+        if (r.ptr == nullptr) return (matches: const [], more: false);
+        // Three ranges a match: (tab, line), (start, end), (from, to).
+        int at(int match, int i) => r.ptr[6 * match + i];
+        final matches = <TabMatch>[
+          for (var m = 0; m < r.count ~/ 3; m++)
+            (
+              tab: at(m, 0),
+              line: at(m, 1),
+              start: at(m, 2),
+              end: at(m, 3),
+              text: lines[m],
+              from: at(m, 4),
+              to: at(m, 5),
+            ),
+        ];
+        final hasMore = more.value;
+        _l._rangesFree(r);
+        return (matches: matches, more: hasMore);
+      });
 
   bool replaceRange(int start, int end, String text) =>
       _l._withText(text, (p, n) => _l._docReplaceRange(_ws, start, end, p, n));

@@ -105,6 +105,11 @@ find-previous = Coincidencia anterior (Mayús+Enter)
 find-next = Coincidencia siguiente (Enter)
 replace-one = Reemplazar
 replace-all = Reemplazar todo (Ctrl+A)
+tab-search-label = Buscar en todas las pestañas
+tab-search-find = Buscar (Enter)
+tab-search-summary = Coincidencias: { $count } · Pestañas: { $tabs } de { $total }
+tab-search-summary-more = Las primeras { $count } coincidencias · Pestañas: { $tabs } de { $total }
+find-all-tabs = Todas las pestañas
 goto-range = Línea 1 a { $last }
 goto-tab-prompt = Ir a la pestaña:
 goto-tab-range = Pestaña 1 a { $last }
@@ -240,6 +245,7 @@ help-text-app =
     Ctrl+G          Ir a la línea
     Ctrl++ / Ctrl+-  Agrandar / achicar el texto de esta pestaña (también Ctrl+=; Ctrl+0: vuelve al predeterminado; también Ctrl+rueda)
     Ctrl+F          Buscar (resalta coincidencias, ignora mayúsculas y acentos)
+    Ctrl+Mayús+F    Buscar en todas las pestañas (también Buscar ▸ Buscar en todas las pestañas… y Todas las pestañas en la barra de búsqueda): el texto seleccionado, o escribir y Enter; las coincidencias se listan por archivo, un clic o ↑/↓ y Enter va a una, F4 / Mayús+F4 a la siguiente / anterior; Esc en la lista la cierra
     Ctrl+R          Buscar y reemplazar (Tab cambia de campo, Enter reemplaza y avanza, Ctrl+A reemplaza todo)
     Flechas         Mover el cursor (↑/↓ mantienen la columna)
     RePág / AvPág   Subir / bajar una pantalla
@@ -496,6 +502,7 @@ panel-copy-previous-line = Copiar línea anterior
 panel-copy-next-line = Copiar línea siguiente
 panel-delete = Suprimir
 menu-find = Buscar
+menu-find-tabs = Buscar en todas las pestañas…
 menu-replace = Reemplazar
 menu-goto = Ir a la línea
 menu-read-only = Solo lectura

@@ -1046,6 +1046,44 @@ impl Buffer {
         matches
     }
 
+    /// The match `start..end` in its line, to list it: the line's number,
+    /// its text on one line without the indent (of a long line, `shown`
+    /// chars from up to `before` ahead of the match, with `…` where it was
+    /// cut) and the chars of the match in that text.
+    pub(crate) fn around(
+        &self,
+        start: usize,
+        end: usize,
+        before: usize,
+        shown: usize,
+    ) -> (usize, String, usize, usize) {
+        let line = self.rope.char_to_line(start);
+        let line_start = self.rope.line_to_char(line);
+        let line_end = line_start + self.line_len_chars(line);
+        let near = line_start.max(start.saturating_sub(before));
+        // Only a line shown from its start has its indent left out.
+        let indent = if near == line_start {
+            let lead = self.rope.slice(near..start.min(line_end).max(near));
+            lead.chars().take_while(|c| c.is_whitespace()).count()
+        } else {
+            0
+        };
+        let first = near + indent;
+        let last = line_end.min(first + shown).max(first);
+        let mut text = String::new();
+        let cut = usize::from(near > line_start);
+        if cut > 0 {
+            text.push('…');
+        }
+        let part = self.rope.slice(first..last);
+        text.extend(part.chars().map(|c| if c.is_control() { ' ' } else { c }));
+        if last < line_end {
+            text.push('…');
+        }
+        let within = |pos: usize| pos.clamp(first, last) - first + cut;
+        (line, text, within(start), within(end))
+    }
+
     /// Replaces the chars in `start..end` with `replacement`, as a single
     /// undo step. Moves the cursor to just after the replacement. Returns
     /// `false` (doing nothing) if the range is invalid.

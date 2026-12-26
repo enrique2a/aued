@@ -18,7 +18,9 @@ pub mod unsaved;
 mod workspace;
 
 pub use buffer::{Block, BlockMove, Buffer, Caret, PreparedSave, SaveHow};
-pub use workspace::{GroupSide, Workspace, MAX_COLUMNS, MAX_ROWS};
+pub use workspace::{
+    GroupSide, TabMatch, TabMatches, Workspace, MAX_COLUMNS, MAX_ROWS, MAX_TAB_MATCHES,
+};
 
 pub const NAME: &str = "aued-core";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

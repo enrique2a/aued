@@ -67,7 +67,7 @@ void main() {
   test('every help line, in every language, has keys and a description', () {
     for (final (code, _) in lib.languages()) {
       final entries = helpEntries(lib.translate(code, 'help-text-app'));
-      expect(entries.length, 45, reason: code);
+      expect(entries.length, 46, reason: code);
       for (final (keys, what) in entries) {
         expect(keys, isNotEmpty, reason: '$code: $what');
         expect(what, isNotEmpty, reason: '$code: $keys');

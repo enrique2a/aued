@@ -102,6 +102,11 @@ find-previous = Previous match (Shift+Enter)
 find-next = Next match (Enter)
 replace-one = Replace
 replace-all = Replace all (Ctrl+A)
+tab-search-label = Find in all tabs
+tab-search-find = Find (Enter)
+tab-search-summary = Matches: { $count } · Tabs: { $tabs } of { $total }
+tab-search-summary-more = The first { $count } matches · Tabs: { $tabs } of { $total }
+find-all-tabs = All tabs
 goto-range = Line 1 to { $last }
 goto-tab-prompt = Go to tab:
 goto-tab-range = Tab 1 to { $last }
@@ -237,6 +242,7 @@ help-text-app =
     Ctrl+G          Go to line
     Ctrl++ / Ctrl+-  Zoom this tab's text in / out (also Ctrl+=; Ctrl+0: back to the default; also Ctrl+wheel)
     Ctrl+F          Find (highlights matches, ignores case and accents)
+    Ctrl+Shift+F    Find in all tabs (also Search ▸ Find in all tabs… and All tabs in the find bar): the selected text, or type and Enter; the matches are listed by file, a click or ↑/↓ and Enter goes to one, F4 / Shift+F4 to the next / previous; Esc in the list closes it
     Ctrl+R          Find and replace (Tab switches field, Enter replaces and goes on, Ctrl+A replaces all)
     Arrows          Move the cursor (↑/↓ keep the column)
     PgUp / PgDn     Move a screen up / down
@@ -493,6 +499,7 @@ panel-copy-previous-line = Copy line above
 panel-copy-next-line = Copy line below
 panel-delete = Delete ahead
 menu-find = Find
+menu-find-tabs = Find in all tabs…
 menu-replace = Replace
 menu-goto = Go to line
 menu-read-only = Read-only

@@ -59,11 +59,11 @@ use aued_core::settings::{self, Settings};
 use aued_core::strength::{self, Strength, Weakness};
 use aued_core::unsaved::{QuitState, Session, Unsaved};
 use aued_core::BlockMove;
-use aued_core::{Buffer, GroupSide, SaveHow, Workspace, MAX_COLUMNS, MAX_ROWS};
+use aued_core::{Buffer, GroupSide, SaveHow, TabMatches, Workspace, MAX_COLUMNS, MAX_ROWS};
 
 /// The version of this API. The app checks it at start-up and refuses a
 /// library with a different one. Bump it on any incompatible change.
-pub const API_VERSION: u32 = 19;
+pub const API_VERSION: u32 = 20;
 
 /// A UTF-8 string owned by the caller; give it back with
 /// [`aued_str_free`]. The empty string has a null `ptr`.
@@ -252,6 +252,22 @@ unsafe fn in_str<'a>(ptr: *const u8, len: usize) -> Option<&'a str> {
         return (len == 0).then_some("");
     }
     std::str::from_utf8(std::slice::from_raw_parts(ptr, len)).ok()
+}
+
+/// Hands `ranges` to the caller; none have a null `ptr`.
+fn out_ranges(ranges: Vec<(usize, usize)>) -> AuedRanges {
+    if ranges.is_empty() {
+        return AuedRanges {
+            ptr: ptr::null_mut(),
+            count: 0,
+        };
+    }
+    let count = ranges.len();
+    let flat: Box<[usize]> = ranges.into_iter().flat_map(|(s, e)| [s, e]).collect();
+    AuedRanges {
+        ptr: Box::into_raw(flat) as *mut usize,
+        count,
+    }
 }
 
 unsafe fn write<T>(out: *mut T, value: T) {
@@ -2174,23 +2190,43 @@ pub unsafe extern "C" fn aued_doc_find_all(
     query: *const u8,
     len: usize,
 ) -> AuedRanges {
-    let empty = || AuedRanges {
-        ptr: ptr::null_mut(),
-        count: 0,
+    out_ranges(match in_str(query, len) {
+        Some(query) => with_doc(ws, Vec::new(), |doc| doc.find_all(query)),
+        None => Vec::new(),
+    })
+}
+
+/// Every match of `query` in every tab (see `Workspace::find_in_tabs`),
+/// for Find in all tabs. Each match is three ranges in a row: (its tab's
+/// id, its line), its chars in the document, and its chars in the text it
+/// is shown with; so `count` is three times the matches. `texts` gets
+/// those texts, one per line (freed with `aued_str_free`), and `more`
+/// whether there are more matches than listed.
+#[no_mangle]
+pub unsafe extern "C" fn aued_find_in_tabs(
+    ws: *mut Workspace,
+    query: *const u8,
+    len: usize,
+    texts: *mut AuedStr,
+    more: *mut bool,
+) -> AuedRanges {
+    let found = match in_str(query, len) {
+        Some(query) => with_ws(ws, TabMatches::default(), |ws| ws.find_in_tabs(query)),
+        None => TabMatches::default(),
     };
-    let Some(query) = in_str(query, len) else {
-        return empty();
-    };
-    let matches = with_doc(ws, Vec::new(), |doc| doc.find_all(query));
-    if matches.is_empty() {
-        return empty();
+    write(more, found.more);
+    let lines: Vec<&str> = found.matches.iter().map(|m| m.text.as_str()).collect();
+    // Not made for nobody: it would never be freed.
+    if !texts.is_null() {
+        texts.write(out_str(lines.join("\n")));
     }
-    let count = matches.len();
-    let flat: Box<[usize]> = matches.into_iter().flat_map(|(s, e)| [s, e]).collect();
-    AuedRanges {
-        ptr: Box::into_raw(flat) as *mut usize,
-        count,
-    }
+    out_ranges(
+        found
+            .matches
+            .iter()
+            .flat_map(|m| [(m.tab as usize, m.line), (m.start, m.end), (m.from, m.to)])
+            .collect(),
+    )
 }
 
 /// Replaces chars `[start, end)` with `text` and puts the cursor after it.
@@ -3079,6 +3115,32 @@ mod tests {
             aued_str_free(out);
         }
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finding_in_all_tabs_lists_each_match_with_its_line() {
+        unsafe {
+            let ws = aued_workspace_new();
+            insert(ws, "uno\n  dos uno");
+            (*ws).new_tab();
+            insert(ws, "Uno");
+            let mut texts = out_str(String::new());
+            let mut more = true;
+            let q = "uno";
+            let found = aued_find_in_tabs(ws, q.as_ptr(), q.len(), &mut texts, &mut more);
+            assert_eq!(found.count, 9);
+            let flat = std::slice::from_raw_parts(found.ptr, found.count * 2);
+            assert_eq!(
+                flat,
+                [0, 0, 0, 3, 0, 3, 0, 1, 10, 13, 4, 7, 1, 0, 0, 3, 0, 3]
+            );
+            assert_eq!(take(texts), "uno\ndos uno\nUno");
+            assert!(!more);
+            aued_ranges_free(found);
+            let none = aued_find_in_tabs(ws, q.as_ptr(), 0, ptr::null_mut(), ptr::null_mut());
+            assert_eq!(none.count, 0);
+            aued_workspace_free(ws);
+        }
     }
 
     #[test]

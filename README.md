@@ -162,6 +162,19 @@ To paste where a file is (in a chat, a terminal or another program):
   folder: the file manager with the file selected on Windows and macOS,
   its folder on Linux. They are greyed for a tab never saved.
 
+## Find in all tabs
+
+In the app, Ctrl+Shift+F, **Search ▸ Find in all tabs…** or **All tabs** in
+the find bar looks for a text in every open tab, ignoring case and accents:
+the selected text, or one you type and Enter. The matches are listed by
+file below the text (on a phone, over it), with their line numbers; click
+a file's name to fold it.
+
+A click, or ↑/↓ and Enter, goes to a match and selects it; F4 and Shift+F4
+go to the next and the previous one, from the text too. The list keeps up
+as you edit, stops at 5000 matches, and is kept in memory only. Esc in it
+closes it, and its top edge drags to resize it.
+
 ## Text encodings
 
 Most files are UTF-8, and every new one is. A file in another encoding

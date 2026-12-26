@@ -5,8 +5,10 @@ use std::path::{Path, PathBuf};
 use crate::buffer::{Buffer, Caret, PreparedSave, SaveHow};
 use crate::crypt::Keys;
 
+mod find;
 mod groups;
 
+pub use find::{TabMatch, TabMatches, MAX_TAB_MATCHES};
 pub use groups::{GroupSide, MAX_COLUMNS, MAX_ROWS};
 
 /// A collection of open documents (tabs), with one active at a time.

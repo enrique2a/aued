@@ -25,6 +25,7 @@ class FindBar extends StatelessWidget {
     required this.onPrevious,
     required this.onReplace,
     required this.onReplaceAll,
+    required this.onAllTabs,
     required this.onClose,
   });
 
@@ -44,6 +45,7 @@ class FindBar extends StatelessWidget {
   final VoidCallback onPrevious;
   final VoidCallback onReplace;
   final VoidCallback onReplaceAll;
+  final VoidCallback onAllTabs;
   final VoidCallback onClose;
 
   bool _composing(TextEditingController c) {
@@ -172,6 +174,11 @@ class FindBar extends StatelessWidget {
                   child: Text(tr('replace-all')),
                 ),
               ],
+              TextButton(
+                key: const Key('find-all-tabs'),
+                onPressed: onAllTabs,
+                child: Text(tr('find-all-tabs')),
+              ),
               CloseButton(key: const Key('find-close'), onPressed: onClose),
             ],
           ),

@@ -46,6 +46,7 @@ import 'instance.dart';
 import 'storage.dart';
 import 'open_folder.dart';
 import 'settings_folder.dart';
+import 'tab_search.dart';
 import 'tab_strip.dart';
 import 'unsaved_dialog.dart';
 import 'touch.dart';
@@ -344,6 +345,8 @@ class EditorViewState extends State<EditorView>
   final _query = TextEditingController();
   final _replacement = TextEditingController();
   final FocusNode _queryFocus = FocusNode(debugLabel: 'find');
+  final _tabQuery = TextEditingController();
+  final FocusNode _tabQueryFocus = FocusNode(debugLabel: 'find in tabs');
   final FocusNode _replacementFocus = FocusNode(debugLabel: 'replace');
 
   /// What each tab not on screen was showing, by tab id.
@@ -612,6 +615,7 @@ class EditorViewState extends State<EditorView>
     _message = widget.message;
     _focus.addListener(_focusChanged);
     _queryFocus.addListener(_typingChanged);
+    _tabQueryFocus.addListener(_typingChanged);
     _replacementFocus.addListener(_typingChanged);
     _lifecycle = AppLifecycleListener(
       onExitRequested: _onExitRequested,
@@ -877,12 +881,16 @@ class EditorViewState extends State<EditorView>
     _trackpad.dispose();
     _focus.removeListener(_focusChanged);
     _queryFocus.removeListener(_typingChanged);
+    _tabQueryFocus.removeListener(_typingChanged);
     _replacementFocus.removeListener(_typingChanged);
     _focus.dispose();
     _fieldFocus.dispose();
     _query.dispose();
     _replacement.dispose();
     _queryFocus.dispose();
+    _tabQuery.dispose();
+    _tabQueryFocus.dispose();
+    _tabSearchTimer?.cancel();
     _replacementFocus.dispose();
     _browser?.dispose();
     _input?.close();
@@ -1318,6 +1326,7 @@ class EditorViewState extends State<EditorView>
         setState(() {});
       });
     }
+    _tabsChanged();
     _clearLayout();
     _goalX = null;
     _message = null;
@@ -3626,7 +3635,10 @@ class EditorViewState extends State<EditorView>
       return 0;
     }
     final typing =
-        _focus.hasFocus || _queryFocus.hasFocus || _replacementFocus.hasFocus;
+        _focus.hasFocus ||
+        _queryFocus.hasFocus ||
+        _replacementFocus.hasFocus ||
+        _tabQueryFocus.hasFocus;
     return typing ? height * _keyboardSpace / 100 : 0;
   }
 
@@ -4660,6 +4672,202 @@ class EditorViewState extends State<EditorView>
     return '${search.current + 1}/${search.matches.length}';
   }
 
+  // ----------------------------------------------------- find in all tabs
+
+  /// Find in all tabs, while it is open.
+  TabSearch? _tabSearch;
+
+  /// On a phone the list fills the screen: going to a match hides it, and
+  /// Find in all tabs shows it again.
+  bool _tabSearchHidden = false;
+
+  /// The panel's height on a desktop, dragged by its top edge.
+  double _tabSearchHeight = 240;
+
+  /// Finds again a little after the last change in a tab.
+  Timer? _tabSearchTimer;
+  static const _tabSearchDelay = Duration(milliseconds: 400);
+
+  /// Find in all tabs, for tests.
+  @visibleForTesting
+  TabSearch? get tabSearch => _tabSearch;
+
+  /// Ctrl+Shift+F: opens the panel, looking for the selected text if it
+  /// is on one line, else for `text` (the find bar's), if there is one.
+  /// With the list's own match selected, it goes back to the list as is.
+  void _openTabSearch({String text = ''}) {
+    final selected = _ws.hasBlock ? '' : _ws.selectedText ?? '';
+    final wanted =
+        selected.isNotEmpty && !selected.contains('\n') && !_onTabMatch
+        ? selected
+        : text;
+    final search = _tabSearch ??= TabSearch();
+    _tabSearchHidden = false;
+    if (wanted.isNotEmpty) {
+      _tabQuery.text = wanted;
+      if (wanted != search.query) _findInTabs();
+    }
+    _tabQuery.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _tabQuery.text.length,
+    );
+    _message = null;
+    setState(() {});
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _tabQueryFocus.requestFocus();
+    });
+  }
+
+  /// Whether the selection is the match last gone to.
+  bool get _onTabMatch {
+    final search = _tabSearch;
+    if (search == null || search.selected < 0) return false;
+    final match = search.matches[search.selected];
+    return match.tab == _ws.tabId(_ws.activeTab) &&
+        match.start == _ws.mark &&
+        match.end == _ws.cursor;
+  }
+
+  /// The find bar's All tabs: its text, in the panel instead.
+  void _findBarInTabs() {
+    final text = _query.text;
+    _closeFind();
+    _ws.clearMark();
+    _temporaryMark = false;
+    _openTabSearch(text: text);
+  }
+
+  void _findInTabs() {
+    _tabSearchTimer?.cancel();
+    setState(() => _tabSearch?.find(_ws, _tabQuery.text));
+  }
+
+  void _closeTabSearch() {
+    _tabSearchTimer?.cancel();
+    setState(() => _tabSearch = null);
+    _focusEditor();
+  }
+
+  /// A tab's text changed, or tabs came or went: the matches are out of
+  /// date.
+  void _tabsChanged() {
+    if (_tabSearch?.query.isEmpty ?? true) return;
+    _tabSearchTimer?.cancel();
+    _tabSearchTimer = Timer(_tabSearchDelay, _refreshTabSearch);
+  }
+
+  void _refreshTabSearch() {
+    _tabSearchTimer?.cancel();
+    if (mounted) setState(() => _tabSearch?.refresh(_ws));
+  }
+
+  /// Which tabs there are and how long their texts are, to tell a switch
+  /// of tabs from a change in them.
+  String _tabTexts() => [
+    for (var i = 0; i < _ws.tabCount; i++)
+      '${_ws.tabId(i)}:${_ws.tabLengthChars(i)}',
+  ].join(' ');
+
+  /// Goes to match `index` of the list and selects it: in this view if it
+  /// has the tab, else in one that does.
+  void _openTabMatch(int index) {
+    final search = _tabSearch;
+    if (search == null) return;
+    search.selected = index;
+    if (_tabSearchTimer?.isActive ?? false) _refreshTabSearch();
+    if (search.selected < 0) return;
+    search.visited = true;
+    final match = search.matches[search.selected];
+    search.folded.remove(match.tab);
+    final tab = _ws.tabIndexOf(match.tab);
+    if (tab == null) return;
+    if (_browser != null) _closeBrowser();
+    if (!_myTabs.contains(tab)) {
+      for (var g = 0; g < _ws.viewCount; g++) {
+        if (_ws.groupTabs(g).contains(tab)) {
+          _focusView(g);
+          break;
+        }
+      }
+    }
+    _switchTab(tab);
+    if (_preedit.isNotEmpty) _commitIme();
+    _ws.clearBlock();
+    _ws.setMark(match.start);
+    _ws.cursor = match.end;
+    _temporaryMark = true;
+    if (touchPlatform) _tabSearchHidden = true;
+    _moved();
+    _focusEditor();
+  }
+
+  /// F4 and Shift+F4: the next or the previous match of the list, round.
+  void _stepTabMatch(int delta) {
+    final search = _tabSearch!;
+    if (_tabSearchTimer?.isActive ?? false) _refreshTabSearch();
+    if (search.matches.isEmpty) {
+      _say(widget.tr('find-no-matches'));
+      return;
+    }
+    _openTabMatch(search.visited ? search.step(delta) : search.selected);
+  }
+
+  Widget _tabSearchPanel() {
+    final search = _tabSearch!;
+    return TabSearchPanel(
+      tr: widget.tr,
+      search: search,
+      query: _tabQuery,
+      focus: _tabQueryFocus,
+      tabCount: _ws.tabCount,
+      nameOf: (tab) => switch (_ws.tabIndexOf(tab)) {
+        final index? => _tabLabel(index),
+        null => '',
+      },
+      folderOfTab: (tab) => switch (_ws.tabIndexOf(tab)) {
+        // A document's address is no path to show.
+        final index? when !_ws.tabIsDocument(index) => folderOf(
+          _ws.tabPath(index),
+        ),
+        _ => '',
+      },
+      matchColor: _colors.currentMatch,
+      onFind: _findInTabs,
+      onSelect: (match) => setState(() {
+        search.selected = match;
+        search.visited = false;
+      }),
+      onOpen: _openTabMatch,
+      onFold: (tab) => setState(() {
+        if (!search.folded.remove(tab)) search.folded.add(tab);
+      }),
+      onClose: _closeTabSearch,
+    );
+  }
+
+  /// The top edge of the panel, which drags to resize it.
+  Widget _tabSearchEdge(double most, ColorScheme scheme) => MouseRegion(
+    cursor: SystemMouseCursors.resizeRow,
+    child: GestureDetector(
+      key: const Key('tab-search-edge'),
+      behavior: HitTestBehavior.opaque,
+      onVerticalDragUpdate: (d) => setState(() {
+        final now = math.min(_tabSearchHeight, most);
+        _tabSearchHeight = (now - d.delta.dy).clamp(
+          math.min(_tabSearchLeast, most),
+          most,
+        );
+      }),
+      child: SizedBox(
+        height: 8,
+        child: Center(
+          child: Container(height: 1, color: scheme.outlineVariant),
+        ),
+      ),
+    ),
+  );
+  static const _tabSearchLeast = 120.0;
+
   /// Ctrl+G: asks for a line number and goes there.
   Future<void> _goToLine() async {
     final line = await showDialog<int>(
@@ -5180,6 +5388,7 @@ class EditorViewState extends State<EditorView>
     if (_preedit.isNotEmpty) _commitIme();
     final before = _ws.tabId(_ws.activeTab);
     final group = _ws.groupId(_ws.focusedView);
+    final texts = _tabSearch == null ? '' : _tabTexts();
     final mine = _ViewScroll(before, _topLine, _topOffset, _scrollX);
     _tabViews[before] = _TabView(
       _topLine,
@@ -5206,6 +5415,7 @@ class EditorViewState extends State<EditorView>
       if (there != null) _scrollX = there.scrollX;
       _temporaryMark = view?.temporaryMark ?? false;
       _restoreSearch(view?.search);
+      if (_tabSearch != null && _tabTexts() != texts) _tabsChanged();
       _revealCursor = there == null && view == null;
       _goalX = null;
       _message = null;
@@ -5342,6 +5552,13 @@ class EditorViewState extends State<EditorView>
       _nextView(press.shift ? -1 : 1);
       return true;
     }
+    if (press.key == LogicalKeyboardKey.f4 &&
+        !press.ctrl &&
+        !press.alt &&
+        (_tabSearch?.query.isNotEmpty ?? false)) {
+      _stepTabMatch(shift ? -1 : 1);
+      return true;
+    }
     if (!press.ctrl || press.alt) return false;
     switch (press.key) {
       case LogicalKeyboardKey.keyT:
@@ -5356,6 +5573,8 @@ class EditorViewState extends State<EditorView>
       case final key when !shift && _tabDigit(key) != null:
         _numberedTab(_tabDigit(key)!);
       // Not over the file browser, which has the text's place.
+      case LogicalKeyboardKey.keyF when shift && _browser == null:
+        _openTabSearch();
       case LogicalKeyboardKey.keyF when _browser == null:
         _openFind(replace: false);
       case LogicalKeyboardKey.keyR when _browser == null:
@@ -6295,6 +6514,8 @@ class EditorViewState extends State<EditorView>
   Future<void> _onBack() async {
     if (_browser != null) {
       _closeBrowser();
+    } else if (_tabSearch != null && !_tabSearchHidden) {
+      _closeTabSearch();
     } else if (_search != null) {
       _closeFind();
     } else {
@@ -6337,13 +6558,31 @@ class EditorViewState extends State<EditorView>
     double height,
   ) {
     final band = _keyboardBand(height);
+    // Not over the file browser, as the find bar.
+    final tabSearch =
+        _tabSearch != null && !_tabSearchHidden && browser == null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // A phone has the menus behind ⋮ on the tab strip.
         if (!touchPlatform) AppMenuBar(groups: _menuGroups()),
         // Each group has its own tab strip.
-        Expanded(child: _grid(browser)),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              _grid(browser),
+              if (tabSearch && touchPlatform) _tabSearchPanel(),
+            ],
+          ),
+        ),
+        if (tabSearch && !touchPlatform) ...[
+          _tabSearchEdge(height * 0.6, scheme),
+          SizedBox(
+            height: math.min(_tabSearchHeight, height * 0.6),
+            child: _tabSearchPanel(),
+          ),
+        ],
         if (_search != null && browser == null)
           FindBar(
             tr: widget.tr,
@@ -6358,6 +6597,7 @@ class EditorViewState extends State<EditorView>
             onPrevious: () => _step(-1),
             onReplace: _replaceOne,
             onReplaceAll: _replaceAll,
+            onAllTabs: _findBarInTabs,
             onClose: _closeFind,
           ),
         Material(
@@ -6775,6 +7015,11 @@ class EditorViewState extends State<EditorView>
           'menu-find',
           onText(() => _openFind(replace: false)),
           keys: ctrl(LogicalKeyboardKey.keyF, control: true),
+        ),
+        item(
+          'menu-find-tabs',
+          onText(_openTabSearch),
+          keys: ctrl(LogicalKeyboardKey.keyF, control: true, shift: true),
         ),
         item(
           'menu-replace',
