@@ -4982,6 +4982,35 @@ class EditorViewState extends State<EditorView>
     action?.call();
   }
 
+  /// Where view `to` is, seen from view `from`, as the key of its name:
+  /// above or below in the same column, else to the left or right.
+  String _viewSide(int from, int to) {
+    final (column, row) = _ws.groupPlace(from) ?? (0, 0);
+    final (toColumn, toRow) = _ws.groupPlace(to) ?? (0, 0);
+    if (toColumn == column) {
+      return toRow < row ? 'group-side-above' : 'group-side-below';
+    }
+    return toColumn < column ? 'group-side-left' : 'group-side-right';
+  }
+
+  /// View `to` in the menu of a tab of view `from`: where it is and the
+  /// tab it shows, with its number if there are more on that side.
+  String _viewChoice(int from, int to) {
+    final side = _viewSide(from, to);
+    var there = 0;
+    for (var g = 0; g < _ws.viewCount; g++) {
+      if (g != from && _viewSide(from, g) == side) there++;
+    }
+    return widget.tr(
+      there > 1 ? 'group-choice-view-numbered' : 'group-choice-view',
+      {
+        'side': widget.tr(side),
+        'number': '${to + 1}',
+        'name': _tabLabel(_ws.viewTab(to) ?? 0),
+      },
+    );
+  }
+
   /// A tab's Move to… and Clone to…: asks where, another view or a new
   /// one to the right or below, and moves the tab there (out of this
   /// view) or shows it there too, editing there.
@@ -4997,14 +5026,17 @@ class EditorViewState extends State<EditorView>
         Offset.zero & overlay.size,
       ),
       items: [
+        // Which of the two this is: they look the same.
+        PopupMenuItem(
+          key: const Key('group-choice-heading'),
+          enabled: false,
+          child: Text(tr(move ? 'group-choice-move' : 'group-choice-clone')),
+        ),
         for (var g = 0; g < _ws.viewCount; g++)
           if (g != from)
             _menuItem(
               'group-choice-$g',
-              tr('group-choice-view', {
-                'number': '${g + 1}',
-                'name': _tabLabel(_ws.viewTab(g) ?? 0),
-              }),
+              _viewChoice(from, g),
               '',
               () => move
                   ? _ws.moveToGroup(from, index, g)
@@ -5183,8 +5215,12 @@ class EditorViewState extends State<EditorView>
     }
   }
 
+  /// Back to typing in the text, after this frame; not if a menu or a
+  /// dialog opened meanwhile (such as Move to… from a tab's menu), which
+  /// needs the keys: closing it brings the focus back.
   void _focusEditor() => WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (mounted && _browser == null) _focus.requestFocus();
+    if (!mounted || _browser != null) return;
+    if (ModalRoute.of(context)?.isCurrent ?? true) _focus.requestFocus();
   });
 
   /// Closing the window: asks first if any tab has unsaved changes.

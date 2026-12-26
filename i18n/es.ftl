@@ -232,7 +232,7 @@ help-text-app =
     Ctrl+W          Cerrar la pestaña (pregunta si tiene cambios sin guardar)
     Ctrl+Tab        Pestaña siguiente (Ctrl+Mayús+Tab: anterior); arrastra una pestaña para moverla
     Ctrl+1…8        Ir a la pestaña 1 a 8 (Ctrl+9: la última); el menú del clic derecho en una pestaña también va a la primera, la última o una por número
-    Ctrl+\          Una vista nueva a la derecha, hasta 5 columnas (en un teléfono: dividir en dos, otra vez para volver a una); Ver ▸ Dividir abajo apila hasta 3 en una columna y Quitar división junta todas las pestañas en una; cada vista tiene sus propias pestañas (un archivo en dos vistas es un solo documento, con un cursor en cada una; cerrarlo en una deja la otra); el menú de una pestaña (clic derecho) la abre en la vista siguiente; F6 / Mayús+F6 o un clic pasa a la vista siguiente o anterior, y las líneas entre ellas se arrastran para cambiar su tamaño; el menú de una pestaña la mueve (Mover a…) o la muestra también (Clonar en…) en otra vista o en una nueva, y una pestaña arrastrada sobre otra vista se mueve allí
+    Ctrl+\          Una vista nueva a la derecha, hasta 5 columnas (en un teléfono: dividir en dos, otra vez para volver a una); Ver ▸ Dividir abajo apila hasta 3 en una columna y Quitar división junta todas las pestañas en una; cada vista tiene sus propias pestañas (un archivo en dos vistas es un solo documento, con un cursor en cada una; cerrarlo en una deja la otra); el menú de una pestaña (clic derecho) la abre en la vista siguiente; F6 / Mayús+F6 o un clic pasa a la vista siguiente o anterior, y las líneas entre ellas se arrastran para cambiar su tamaño; el menú de una pestaña la mueve (Mover a…) o la muestra también (Clonar en…) en otra vista (nombrada por su posición, como Vista izquierda) o en una nueva, y una pestaña arrastrada sobre otra vista se mueve allí
     Ctrl+S          Guardar (sin nombre: elige carpeta y escribe un nombre)
     Ctrl+Mayús+S    Guardar como
     Ctrl+Z          Deshacer (una palabra a la vez al escribir)
@@ -395,7 +395,14 @@ tab-menu-goto = Ir a la pestaña…
 tab-menu-other-view = Abrir en la otra vista
 tab-menu-move-to = Mover a…
 tab-menu-clone-to = Clonar en…
-group-choice-view = Vista { $number }: { $name }
+group-choice-move = Mover a
+group-choice-clone = Clonar en
+group-choice-view = { $side }: { $name }
+group-choice-view-numbered = { $side } { $number }: { $name }
+group-side-left = Vista izquierda
+group-side-right = Vista derecha
+group-side-above = Vista de arriba
+group-side-below = Vista de abajo
 group-choice-right = Vista nueva a la derecha
 group-choice-below = Vista nueva abajo
 tab-menu-rename = Renombrar…

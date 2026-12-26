@@ -212,12 +212,91 @@ void main() {
     // Clone "uno" from the first view into the second.
     await rightClick(tester, inGroup(0, 'tab-0'));
     await tapKey(tester, 'tab-menu-clone-to');
-    expect(find.text('View 2: [Untitled]'), findsOneWidget);
+    expect(find.text('Clone to'), findsOneWidget);
+    expect(find.text('Right view: [Untitled]'), findsOneWidget);
     await tapKey(tester, 'group-choice-1');
     expect(ws.groupTabs(0), [0], reason: 'still there');
     expect(ws.groupTabs(1), [0, 1]);
     expect((ws.focusedView, ws.activeTab), (1, 0));
     expect(ws.groupsHolding(0), 2);
+  }, variant: desktop);
+
+  /// Closes an open menu, by a click outside it.
+  Future<void> clickAway(WidgetTester tester) async {
+    await tester.tapAt(const Offset(500, 595));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('group-choice-heading')), findsNothing);
+  }
+
+  testWidgets('the views to move or clone a tab to are named by where they '
+      'are, numbered when several are on one side', (tester) async {
+    await show(tester, 'uno');
+    String choice(int g) => tester
+        .widget<Text>(
+          find.descendant(
+            of: find.byKey(Key('group-choice-$g')),
+            matching: find.byType(Text),
+          ),
+        )
+        .data!;
+    Future<void> menuOf(int view, String item) async {
+      await rightClick(tester, inGroup(view, 'tab-0'));
+      await tapKey(tester, item);
+    }
+
+    // Side by side.
+    await ctrlBackslash(tester);
+    await menuOf(1, 'tab-menu-move-to');
+    expect(find.text('Move to'), findsOneWidget);
+    expect(choice(0), 'Left view: [Untitled]');
+    await clickAway(tester);
+    await menuOf(0, 'tab-menu-clone-to');
+    expect(find.text('Clone to'), findsOneWidget);
+    expect(choice(1), 'Right view: [Untitled]');
+    await clickAway(tester);
+
+    // Three columns, each wide enough to show its tab whole.
+    tester.view.physicalSize = const Size(1600, 600);
+    await tester.pumpAndSettle();
+    await ctrlBackslash(tester);
+    expect(ws.groupColumns, [1, 1, 1]);
+    await menuOf(1, 'tab-menu-move-to');
+    expect(choice(0), startsWith('Left view: '));
+    expect(choice(2), startsWith('Right view: '));
+    await clickAway(tester);
+    await menuOf(2, 'tab-menu-move-to');
+    expect(choice(0), startsWith('Left view 1: '));
+    expect(choice(1), startsWith('Left view 2: '));
+    await clickAway(tester);
+  }, variant: desktop);
+
+  testWidgets('stacked views are named above and below', (tester) async {
+    await show(tester, 'uno');
+    await pickMenu(tester, 'menu-group-view', 'menu-split-down');
+    expect(ws.groupColumns, [2]);
+    await rightClick(tester, inGroup(1, 'tab-0'));
+    await tapKey(tester, 'tab-menu-move-to');
+    expect(find.textContaining('View above: '), findsOneWidget);
+    await clickAway(tester);
+    await rightClick(tester, inGroup(0, 'tab-0'));
+    await tapKey(tester, 'tab-menu-clone-to');
+    expect(find.textContaining('View below: '), findsOneWidget);
+    await clickAway(tester);
+  }, variant: desktop);
+
+  testWidgets('Esc closes Move to…, and typing goes back to the text', (
+    tester,
+  ) async {
+    await show(tester, 'uno');
+    bool typing() => FocusManager.instance.primaryFocus?.debugLabel == 'editor';
+    await rightClick(tester, find.byKey(const Key('tab-0')));
+    await tapKey(tester, 'tab-menu-move-to');
+    expect(find.byKey(const Key('group-choice-heading')), findsOneWidget);
+    expect(typing(), isFalse, reason: 'the menu has the keys');
+    await key(tester, LogicalKeyboardKey.escape);
+    expect(find.byKey(const Key('group-choice-heading')), findsNothing);
+    expect(typing(), isTrue);
+    expect(ws.viewCount, 1);
   }, variant: desktop);
 
   testWidgets('a tab dragged onto another view moves there', (tester) async {

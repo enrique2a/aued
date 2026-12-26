@@ -228,7 +228,7 @@ help-text-app =
     Ctrl+W          关闭标签页（有未保存的更改时会询问）
     Ctrl+Tab        下一个标签页（Ctrl+Shift+Tab：上一个）；拖动标签页可移动它
     Ctrl+1…8        转到第 1 到 8 个标签页（Ctrl+9：最后一个）；右键点击标签页的菜单也可转到第一个、最后一个或指定编号的标签页
-    Ctrl+\          在右侧新建一个视图，最多 5 列（手机上：拆分为两个，再按一次恢复为一个）；“视图 ▸ 向下拆分”可在一列中叠放最多 3 个，“取消拆分”把所有标签页合回一个视图；每个视图有自己的标签页（同一文件在两个视图中是同一个文档，各有自己的光标；在一个视图中关闭不影响另一个）；标签页的右键菜单可在下一个视图中打开；F6 / Shift+F6 或单击切换到下一个或上一个视图，拖动它们之间的分隔线可调整大小；标签页的菜单可将其移动（移动到…）或同时显示（克隆到…）到另一个视图或新视图，把标签页拖到另一个视图上即可移动过去
+    Ctrl+\          在右侧新建一个视图，最多 5 列（手机上：拆分为两个，再按一次恢复为一个）；“视图 ▸ 向下拆分”可在一列中叠放最多 3 个，“取消拆分”把所有标签页合回一个视图；每个视图有自己的标签页（同一文件在两个视图中是同一个文档，各有自己的光标；在一个视图中关闭不影响另一个）；标签页的右键菜单可在下一个视图中打开；F6 / Shift+F6 或单击切换到下一个或上一个视图，拖动它们之间的分隔线可调整大小；标签页的菜单可将其移动（移动到…）或同时显示（克隆到…）到另一个视图（按位置命名，如“左侧视图”）或新视图，把标签页拖到另一个视图上即可移动过去
     Ctrl+S          保存（未命名：选择文件夹并输入名称）
     Ctrl+Shift+S    另存为
     Ctrl+Z          撤销（输入时一次撤销一个词）
@@ -391,7 +391,14 @@ tab-menu-goto = 转到标签页…
 tab-menu-other-view = 在另一个视图中打开
 tab-menu-move-to = 移动到…
 tab-menu-clone-to = 克隆到…
-group-choice-view = 视图 { $number }：{ $name }
+group-choice-move = 移动到
+group-choice-clone = 克隆到
+group-choice-view = { $side }：{ $name }
+group-choice-view-numbered = { $side } { $number }：{ $name }
+group-side-left = 左侧视图
+group-side-right = 右侧视图
+group-side-above = 上方视图
+group-side-below = 下方视图
 group-choice-right = 右侧新视图
 group-choice-below = 下方新视图
 tab-menu-rename = 重命名…

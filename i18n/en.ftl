@@ -229,7 +229,7 @@ help-text-app =
     Ctrl+W          Close the tab (asks if it has unsaved changes)
     Ctrl+Tab        Next tab (Ctrl+Shift+Tab: previous); drag a tab to move it
     Ctrl+1…8        Go to tab 1 to 8 (Ctrl+9: the last tab); a tab's right-click menu also goes to the first, the last or a numbered tab
-    Ctrl+\          A new view to the right, up to 5 columns (on a phone: split in two, again to unsplit); View ▸ Split down stacks up to 3 in a column and Unsplit gathers every tab back into one; each view has its own tabs (a file in two views is one document, with a cursor in each; closing it in one view leaves the other); a tab's right-click menu opens it in the next view; F6 / Shift+F6 or a click goes to the next or previous view, and the lines between them drag to resize; a tab's menu moves it (Move to…) or shows it too (Clone to…) in another view or a new one, and a tab dragged onto another view moves there
+    Ctrl+\          A new view to the right, up to 5 columns (on a phone: split in two, again to unsplit); View ▸ Split down stacks up to 3 in a column and Unsplit gathers every tab back into one; each view has its own tabs (a file in two views is one document, with a cursor in each; closing it in one view leaves the other); a tab's right-click menu opens it in the next view; F6 / Shift+F6 or a click goes to the next or previous view, and the lines between them drag to resize; a tab's menu moves it (Move to…) or shows it too (Clone to…) in another view (named by where it is, such as Left view) or a new one, and a tab dragged onto another view moves there
     Ctrl+S          Save (untitled: pick a folder and type a name)
     Ctrl+Shift+S    Save as
     Ctrl+Z          Undo (a word at a time when typing)
@@ -392,7 +392,14 @@ tab-menu-goto = Go to tab…
 tab-menu-other-view = Open in other view
 tab-menu-move-to = Move to…
 tab-menu-clone-to = Clone to…
-group-choice-view = View { $number }: { $name }
+group-choice-move = Move to
+group-choice-clone = Clone to
+group-choice-view = { $side }: { $name }
+group-choice-view-numbered = { $side } { $number }: { $name }
+group-side-left = Left view
+group-side-right = Right view
+group-side-above = View above
+group-side-below = View below
 group-choice-right = New view to the right
 group-choice-below = New view below
 tab-menu-rename = Rename…
